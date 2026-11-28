@@ -321,7 +321,7 @@ export async function renderWaiverPage(request, env, code) {
     main = `${trip}
       <div class="wv-sec" id="quote" style="margin-top:0;padding-top:0;border-top:0;"><h2>Option 1: ask for a quote</h2>
         ${askedNote || `<p class="dim">Would you like travel protection? Tell us and ${esc(advisor)} will send you a quote. Nothing is bought until you say yes.</p>${quoteForm}`}</div>
-      <div class="wv-sec" id="decline"><h2>Option 2: decline in writing</h2></div>
+      <div class="wv-sec" id="decline"><h2>Option 2: decline travel insurance</h2></div>
       <div class="wv-text">${view.paragraphs.map((p) => `<p>${esc(p)}</p>`).join('')}</div>
       <form id="wv-form" novalidate>
         <label class="wv-tick"><input type="checkbox" id="wv-agree"><span>${esc(view.decline)}</span></label>
