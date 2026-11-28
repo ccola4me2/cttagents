@@ -247,7 +247,7 @@ async function loadTrip(env, code) {
             b.return_date, b.gross_cents, b.status, b.cabin, b.cabin_category,
             b.options_open, b.share_code, b.shared_at, b.travellers, b.ghl_contact_id,
             b.client_id, b.deposit_cents, b.deposit_due, b.deposit_refundable, b.final_payment_due,
-            b.group_number, b.accepted_at, b.declined_at, b.quote_sent_at,
+            b.group_number, b.accepted_at, b.declined_at, b.quote_sent_at, b.insurance_status,
             u.first_name, u.last_name, u.email AS advisor_email,
             u.notify_email, u.phone AS advisor_phone, u.agency_name,
             u.seller_of_travel, u.agency_id
@@ -506,20 +506,32 @@ function waiverBlock(trip) {
   if (!w || b.status === 'cancelled') return '';
   const chosen = (trip.options || []).some((o) => o.chosen);
   if (b.status === 'quoted' && !b.accepted_at && !chosen) return '';
-  if (w.signed_at) {
+  const asked = b.insurance_status === 'quote_requested';
+  if (w.signed_at && !asked) {
     return `<section class="card pad" id="insurance">
       <h2>Travel insurance</h2>
       <p class="ochose" style="margin:0 0 .6rem;">You declined travel insurance on ${esc(
     new Date(w.signed_at * 1000).toLocaleDateString('en-US', { month: '2-digit', day: '2-digit', year: 'numeric', timeZone: 'America/New_York' }))}.</p>
-      <p class="small" style="margin:0;"><a href="/w/${esc(w.code)}">View or print your copy</a></p>
+      <p class="small" style="margin:0;"><a href="/w/${esc(w.code)}">View or print your copy</a>
+        &nbsp;&middot;&nbsp; <a href="/w/${esc(w.code)}#quote">Changed your mind? Ask for a quote</a></p>
+    </section>`;
+  }
+  if (asked) {
+    return `<section class="card pad" id="insurance">
+      <h2>Travel insurance</h2>
+      <p class="ochose" style="margin:0 0 .6rem;">You asked for a travel insurance quote. Your advisor will send it to you.</p>
+      <p class="small" style="margin:0;"><a href="/w/${esc(w.code)}#decline">Decided you do not want it after all? Decline it here</a></p>
     </section>`;
   }
   return `<section class="card pad" id="insurance">
     <h2>Travel insurance</h2>
-    <p class="dim">One short form: if you would rather not buy travel protection for this trip, we need you to say so in
-      writing. It takes a minute.</p>
-    <p style="margin:.2rem 0 0;"><a class="obtn" style="display:inline-block;width:auto;text-decoration:none;padding:.55rem 1.3rem;"
-      href="/w/${esc(w.code)}">Complete the insurance form</a></p>
+    <p class="dim">Would you like travel protection for this trip? You can ask us for a quote, or, if you would rather not buy it,
+      tell us so in writing. Either takes a minute.</p>
+    <p style="margin:.2rem 0 0;display:flex;gap:.6rem;flex-wrap:wrap;">
+      <a class="obtn" style="display:inline-block;width:auto;text-decoration:none;padding:.55rem 1.3rem;"
+        href="/w/${esc(w.code)}#quote">Request an insurance quote</a>
+      <a class="obtn" style="display:inline-block;width:auto;text-decoration:none;padding:.55rem 1.3rem;background:transparent;color:var(--navy);border:1.5px solid var(--navy);"
+        href="/w/${esc(w.code)}#decline">Decline insurance</a></p>
   </section>`;
 }
 

@@ -579,6 +579,25 @@ export function sendWaiverSignedEmail(env, { to, firstName, clientName, signerNa
   });
 }
 
+/** Told to the advisor the moment a client asks for a travel insurance quote. */
+export function sendInsuranceQuoteRequestEmail(env, { to, firstName, clientName, tripName, who, email, phone, note, href }) {
+  if (!to) return Promise.resolve({ skipped: true });
+  return send(env, {
+    to,
+    replyTo: email || undefined,
+    subject: `${clientName} wants a travel insurance quote`,
+    html: layout(env, {
+      heading: `${escapeHtml(clientName)} wants an insurance quote`,
+      body: `<p style="margin:0 0 12px;">Hi ${escapeHtml(firstName || 'there')},</p>
+        <p style="margin:0 0 12px;">${escapeHtml(who)} asked for a travel insurance quote for <strong>${escapeHtml(tripName)}</strong>.</p>
+        <p style="margin:0 0 12px;">Reach them at ${escapeHtml(email)}${phone ? ` or ${escapeHtml(phone)}` : ''}.</p>
+        ${note ? `<p style="margin:0 0 12px;">They wrote: ${escapeHtml(note)}</p>` : ''}
+        <p style="margin:0 0 12px;">The reservation now shows insurance as quote requested.</p>`,
+      cta: { label: 'Open the reservation', href },
+    }),
+  });
+}
+
 /** The client's own copy of what they signed, with the link to print it. */
 export function sendWaiverCopyEmail(env, { to, replyTo, name, advisorName, tripName, signedOn, url, brand, agencyId, agencyName }) {
   return send(env, {

@@ -9228,6 +9228,24 @@ async function main() {
     check(trip.status === 200 && trip.raw.includes('id="insurance"') && trip.raw.includes(`/w/${code}`),
       'a booked trip shows the insurance step on the client\'s own page', `status ${trip.status}`);
 
+    // Asking for a quote is the second choice beside declining.
+    check(trip.raw.includes('Request an insurance quote') && trip.raw.includes('Decline insurance'),
+      'the client\'s own page offers both: ask for a quote, or decline');
+    const askPage = await call(null, 'GET', `/w/${code}`);
+    check(askPage.raw.includes('id="wq-form"') && askPage.raw.includes('id="wv-form"'), 'the insurance page has the quote form and the decline form');
+    const qNoMail = await call(null, 'POST', `/w/${code}`, { action: 'quote', name: 'Pat Client', email: 'nope' });
+    check(qNoMail.status === 400, 'a quote request needs an email address to answer', `status ${qNoMail.status}`);
+    const qBot = await call(null, 'POST', `/w/${code}`, { action: 'quote', name: 'Bot', email: 'bot@example.com', company_website: 'spam' });
+    const qBotRec = await call(advisor, 'GET', `/api/bookings/${wid}/record`);
+    check(qBot.status === 200 && qBotRec.data?.booking?.insurance_status !== 'quote_requested', 'a quote request filled in by a bot changes nothing');
+    const qOk = await call(null, 'POST', `/w/${code}`, { action: 'quote', name: 'Pat Client', email: 'pat@example.com', phone: '555 0100', note: 'Two adults' });
+    check(qOk.status === 200 && qOk.data?.ok === true, 'a client can ask for an insurance quote', `status ${qOk.status} ${qOk.raw}`);
+    const qRec = await call(advisor, 'GET', `/api/bookings/${wid}/record`);
+    check(qRec.data?.booking?.insurance_status === 'quote_requested', 'and the reservation shows quote requested', qRec.data?.booking?.insurance_status);
+    check(!qRec.data?.waiver?.signedAt, 'asking for a quote does not sign anything');
+    const qTrip = await call(null, 'GET', `/t/${shared.data?.code}`);
+    check(qTrip.raw.includes('You asked for a travel insurance quote'), 'and the client\'s own page says it is with the advisor');
+
     const noTick = await call(null, 'POST', `/w/${code}`, { agree: false, name: 'Pat Client', email: 'pat@example.com' });
     check(noTick.status === 400, 'signing needs the box ticked', `status ${noTick.status}`);
     const noName = await call(null, 'POST', `/w/${code}`, { agree: true, name: '', email: 'pat@example.com' });
@@ -9259,6 +9277,10 @@ async function main() {
     check(renewSigned.status === 400, 'nor replaced', `status ${renewSigned.status}`);
     const tripAfter = await call(null, 'GET', `/t/${shared.data?.code}`);
     check(tripAfter.raw.includes('You declined travel insurance'), 'and the client\'s own page says it is done');
+    const changed = await call(null, 'POST', `/w/${code}`, { action: 'quote', name: 'Pat Client', email: 'pat@example.com' });
+    const changedRec = await call(advisor, 'GET', `/api/bookings/${wid}/record`);
+    check(changed.status === 200 && changedRec.data?.booking?.insurance_status === 'quote_requested'
+      && Boolean(changedRec.data?.waiver?.signedAt), 'somebody who declined can still ask for a quote, and the signed record stays');
     await dropBooking(wid);
     const gone = await call(null, 'GET', `/w/${code}`);
     check(gone.status === 404, 'deleting the reservation takes its waiver with it', `status ${gone.status}`);

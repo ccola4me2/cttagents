@@ -421,6 +421,7 @@ const INSURANCE = {
   declined: '<span class="badge badge-navy">client declined</span>',
   covered_elsewhere: '<span class="badge badge-navy">covered elsewhere</span>',
   purchased_outside: '<span class="badge badge-navy">bought elsewhere</span>',
+  quote_requested: '<span class="badge badge-amber">quote requested</span>',
 };
 const AMENITY_TONE = { requested: 'badge-amber', confirmed: 'badge-navy', applied: 'badge-green', declined: 'badge-red' };
 // How the client settled it. Deliberately plainer than a vendor's own words:
@@ -552,9 +553,12 @@ function drawWaiver() {
   const when = (ts) => new Date(ts * 1000).toLocaleString('en-US', {
     month: '2-digit', day: '2-digit', year: 'numeric', hour: 'numeric', minute: '2-digit' });
 
+  const asked = (d.booking || {}).insurance_status === 'quote_requested';
+  const askedLine = asked ? `<p style="margin:0 0 .8rem;padding:.6rem .8rem;background:#fff6e0;border-radius:8px;"><strong>The client asked for an insurance quote.</strong>
+      Their name, email and any note are in the Discussion below. When you have sent it, set Insurance on the reservation to purchased or declined.</p>` : '';
   if (w.signedAt) {
-    state.innerHTML = '<span class="badge badge-green">Signed</span>';
-    host.innerHTML = `<p style="margin:0 0 .6rem;"><strong>${esc(w.signerName)}</strong> declined travel
+    state.innerHTML = asked ? '<span class="badge badge-amber">Quote requested</span>' : '<span class="badge badge-green">Signed</span>';
+    host.innerHTML = `${askedLine}<p style="margin:0 0 .6rem;"><strong>${esc(w.signerName)}</strong> declined travel
         insurance on ${esc(when(w.signedAt))}${w.signerEmail ? `, from ${esc(w.signerEmail)}` : ''}.</p>
       <p class="muted" style="margin:0 0 .8rem;font-size:.9rem;">Insurance on this reservation was marked
         declined when they signed, and they were emailed a copy.</p>
@@ -562,10 +566,10 @@ function drawWaiver() {
     return;
   }
 
-  state.innerHTML = '<span class="badge badge-amber">Not signed</span>';
-  host.innerHTML = `
-    <p style="margin:0 0 .7rem;">Send this link to the client to sign that they decline travel insurance. Nothing
-      to log in to: they open it, tick the box, and type their name and email.</p>
+  state.innerHTML = asked ? '<span class="badge badge-amber">Quote requested</span>' : '<span class="badge badge-amber">Not signed</span>';
+  host.innerHTML = `${askedLine}
+    <p style="margin:0 0 .7rem;">Send this link to the client so they can ask for an insurance quote or decline it in writing. Nothing
+      to log in to: they open it and either request a quote or tick the box and type their name and email.</p>
     <div style="display:flex;gap:.6rem;align-items:center;flex-wrap:wrap;">
       <code style="font-size:.92rem;">${esc(w.url)}</code>
       <button class="btn btn-ghost btn-sm" id="waiver-copy">Copy link</button>
@@ -635,6 +639,9 @@ function drawNextSteps(trip) {
             : n === 0 ? 'is due today' : `is due ${dateFmt(p.due_date)}, in ${n} ${n === 1 ? 'day' : 'days'}`}.` });
       });
     if (!(d.travellers || []).length) items.push({ tone: 'amber', text: 'Nobody is listed as travelling yet.', label: 'Add the travellers', jump: 'sec-travellers' });
+    if (b.insurance_status === 'quote_requested') {
+      items.push({ tone: 'red', text: 'The client asked for a travel insurance quote. Send it, then mark insurance bought or declined.', label: 'See the request', jump: 'sec-waiver' });
+    }
     if (d.waiver && !d.waiver.signedAt && (!b.insurance_status || b.insurance_status === 'unknown')) {
       items.push({ tone: 'amber', text: 'Travel insurance has not been dealt with. Send the client the waiver, or mark it bought.', label: 'Open the waiver', jump: 'sec-waiver' });
     }
@@ -985,6 +992,7 @@ function drawDocuments() {
 const OPT_LABEL = {
   event_ticket: 'Event ticket', visa_passport: 'Visa or passport', car: 'Car rental',
   covered_elsewhere: 'Covered elsewhere', purchased_outside: 'Bought elsewhere',
+  quote_requested: 'Quote requested',
   unknown: 'Not discussed yet',
   // Otherwise this reads as the bare word "None", which beside Pending and
   // Received looks like a value nobody chose rather than one somebody did.

@@ -19,7 +19,7 @@ import { appUrl, page, looksAutomatic } from './share.js';
 import {
   waiverCode, waiverWords, waiverView, waiverRecord, ensureWaiver,
 } from './waiverdata.js';
-import { sendWaiverEmail, sendWaiverSignedEmail, sendWaiverCopyEmail } from './email.js';
+import { sendWaiverEmail, sendWaiverSignedEmail, sendWaiverCopyEmail, sendInsuranceQuoteRequestEmail } from './email.js';
 import * as db from './db.js';
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -145,7 +145,7 @@ async function loadWaiver(env, code) {
             b.client_name, b.supplier, b.product_name, b.destination, b.itinerary, b.confirmation_number,
             b.depart_date, b.return_date,
             u.first_name, u.last_name, u.email AS advisor_email, u.notify_email, u.phone AS advisor_phone,
-            u.agency_name, u.agency_id
+            u.agency_name, u.agency_id, b.insurance_status
        FROM insurance_waivers w
        JOIN bookings b ON b.id = w.booking_id AND b.user_id = w.user_id
        JOIN users u ON u.id = w.user_id
@@ -169,6 +169,10 @@ const STYLE = `<style>
   .wv-go:disabled{opacity:.55;cursor:not-allowed}
   .wv-err{margin:.8rem 0 0;padding:.6rem .8rem;background:#fdeeec;border-radius:8px;color:#b3382a;font-size:.9rem}
   .wv-done{padding:1rem 1.1rem;background:#f1f9f5;border:1px solid #cfe5dc;border-radius:10px;margin:0 0 1.2rem}
+  .wv-sec{margin:1.6rem 0 0;padding-top:1.2rem;border-top:1px solid var(--line)}
+  .wv-sec h2{margin:0 0 .5rem;font-size:1.15rem}
+  .wv-ask{padding:1rem 1.1rem;background:#eaf6f8;border:1px solid #b9dde3;border-radius:10px;margin:0 0 1.2rem}
+  .wv-field textarea{width:100%;padding:.65rem .75rem;font:inherit;border:1px solid #c7d9e9;border-radius:8px;min-height:4.5rem}
   .wv-hp{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
   @media print{.wv-go,.wv-noprint{display:none !important}}
 </style>`;
@@ -203,6 +207,38 @@ const SIGN_SCRIPT = `<scr${''}ipt>
       err.hidden = false;
       go.disabled = false;
       go.textContent = 'Submit';
+    }
+  });
+  var qf = document.getElementById('wq-form');
+  if (qf) qf.addEventListener('submit', async function (e) {
+    e.preventDefault();
+    var qerr = document.getElementById('wq-err');
+    var qgo = document.getElementById('wq-go');
+    qerr.hidden = true;
+    qgo.disabled = true;
+    qgo.textContent = 'One moment...';
+    try {
+      var r2 = await fetch(location.pathname, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          action: 'quote',
+          name: document.getElementById('wq-name').value,
+          email: document.getElementById('wq-email').value,
+          phone: document.getElementById('wq-phone').value,
+          note: document.getElementById('wq-note').value,
+          company_website: document.getElementById('wq-hp').value,
+        }),
+      });
+      var d2 = await r2.json();
+      if (!r2.ok || d2.error) throw new Error(d2.error || 'That did not go through.');
+      location.hash = '';
+      location.reload();
+    } catch (ex) {
+      qerr.textContent = ex.message;
+      qerr.hidden = false;
+      qgo.disabled = false;
+      qgo.textContent = 'Request a quote';
     }
   });
   var pr = document.getElementById('wv-print');
@@ -250,6 +286,24 @@ export async function renderWaiverPage(request, env, code) {
     </dl>`;
 
   const contact = w.notify_email || w.advisor_email;
+  const asked = w.insurance_status === 'quote_requested';
+  // The second choice, beside declining: ask for a quote. Name and email so the advisor can answer; the rest
+  // is optional. Shown on an unsigned page and, for somebody who has changed their mind, on a signed one.
+  const quoteForm = `<form id="wq-form" novalidate>
+        <div class="wv-field"><label for="wq-name"><span style="color:#b3382a;">*</span> Your name</label>
+          <input id="wq-name" autocomplete="name" maxlength="120" value="${esc(w.client_name || '')}"></div>
+        <div class="wv-field"><label for="wq-email"><span style="color:#b3382a;">*</span> Your email address</label>
+          <input id="wq-email" type="email" autocomplete="email" maxlength="254" inputmode="email"></div>
+        <div class="wv-field"><label for="wq-phone">Phone (optional)</label>
+          <input id="wq-phone" type="tel" autocomplete="tel" maxlength="40" inputmode="tel"></div>
+        <div class="wv-field"><label for="wq-note">Anything we should know? (optional)</label>
+          <textarea id="wq-note" maxlength="1000" placeholder="Who is travelling, ages, anything you want covered"></textarea></div>
+        <div class="wv-hp" aria-hidden="true"><label>Company website<input id="wq-hp" tabindex="-1" autocomplete="off"></label></div>
+        <button class="wv-go" id="wq-go" type="submit">Request a quote</button>
+        <p class="wv-err" id="wq-err" hidden></p>
+      </form>`;
+  const askedNote = asked
+    ? `<div class="wv-ask"><strong>Quote requested.</strong> ${esc(advisor)} has your request and will send you a travel insurance quote.</div>` : '';
   let main;
   if (w.signed_at) {
     // The record, as it was signed. The stored words, not today's: a later edit to the wording must not
@@ -260,9 +314,14 @@ export async function renderWaiverPage(request, env, code) {
       <div class="wv-text dim">${paragraphs.map((p) => `<p>${esc(p)}</p>`).join('')}</div>
       <p class="wv-noprint"><button type="button" class="wv-go" id="wv-print" style="background:var(--navy)">Print or save a copy</button></p>
       <p class="dim small wv-noprint">Changed your mind? Tell ${esc(advisor)} and they will send you a quote.${
-  contact ? ` <a href="mailto:${esc(contact)}">${esc(contact)}</a>` : ''}</p>`;
+  contact ? ` <a href="mailto:${esc(contact)}">${esc(contact)}</a>` : ''}</p>
+      <div class="wv-sec wv-noprint" id="quote"><h2>Changed your mind?</h2>
+        ${askedNote || `<p class="dim">Ask for a quote and ${esc(advisor)} will send you one. Your signed copy above stays on file.</p>${quoteForm}`}</div>`;
   } else {
     main = `${trip}
+      <div class="wv-sec" id="quote" style="margin-top:0;padding-top:0;border-top:0;"><h2>Option 1: ask for a quote</h2>
+        ${askedNote || `<p class="dim">Would you like travel protection? Tell us and ${esc(advisor)} will send you a quote. Nothing is bought until you say yes.</p>${quoteForm}`}</div>
+      <div class="wv-sec" id="decline"><h2>Option 2: decline in writing</h2></div>
       <div class="wv-text">${view.paragraphs.map((p) => `<p>${esc(p)}</p>`).join('')}</div>
       <form id="wv-form" novalidate>
         <label class="wv-tick"><input type="checkbox" id="wv-agree"><span>${esc(view.decline)}</span></label>
@@ -277,13 +336,13 @@ export async function renderWaiverPage(request, env, code) {
         <button class="wv-go" id="wv-go" type="submit">Submit</button>
         <p class="wv-err" id="wv-err" hidden></p>
       </form>
-      ${contact ? `<p class="dim small" style="margin-top:1.4rem;">Want a quote for insurance instead? Write to <a href="mailto:${esc(contact)}">${esc(contact)}</a>${
+      ${contact ? `<p class="dim small" style="margin-top:1.4rem;">Prefer to talk it through? Write to <a href="mailto:${esc(contact)}">${esc(contact)}</a>${
   w.advisor_phone ? ` or call <a href="tel:${esc(String(w.advisor_phone).replace(/[^\d+]/g, ''))}">${esc(w.advisor_phone)}</a>` : ''}.</p>` : ''}`;
   }
 
   return html(page('Travel insurance', `${STYLE}<div class="card pad">
       <p class="eyebrow">${w.signed_at ? 'Travel insurance' : 'One last step'}</p>
-      <h1>${w.signed_at ? 'Travel insurance declined' : 'Decline travel insurance'}</h1>
+      <h1>${w.signed_at ? 'Travel insurance declined' : 'Travel insurance'}</h1>
       ${main}</div>${SIGN_SCRIPT}`, brand));
 }
 
@@ -293,6 +352,8 @@ export async function handleSignWaiver(request, env, code) {
   if (!w) return notFound('This page is not available.');
   const body = await readJson(request);
   if (clean(body.company_website, 200)) return json({ ok: true });
+
+  if (body.action === 'quote') return handleQuoteRequest(request, env, w, body);
 
   if (w.signed_at) return badRequest('This has already been signed.');
   if (body.agree !== true) return badRequest('Tick the box to say you decline, then sign below.');
@@ -322,7 +383,7 @@ export async function handleSignWaiver(request, env, code) {
   // form about declining one.
   await env.DB.prepare(
     `UPDATE bookings SET insurance_status = 'declined', updated_at = ?
-      WHERE id = ? AND user_id = ? AND (insurance_status IS NULL OR insurance_status = 'unknown')`
+      WHERE id = ? AND user_id = ? AND (insurance_status IS NULL OR insurance_status IN ('unknown', 'quote_requested'))`
   ).bind(ts, w.booking_id, w.user_id).run();
 
   await env.DB.prepare(
@@ -359,6 +420,60 @@ export async function handleSignWaiver(request, env, code) {
     });
   } catch (e) {
     console.error('waiver copy mail', e);
+  }
+  return json({ ok: true });
+}
+
+/**
+ * A client asks for a travel insurance quote instead of declining. Marks the reservation's insurance as quote
+ * requested (unless something firmer than "not discussed" or "declined" is already there: a policy bought is
+ * not undone by a request), leaves a note in the conversation, and tells the advisor at once. It does not
+ * touch a signed waiver, which stays as the record.
+ */
+async function handleQuoteRequest(request, env, w, body) {
+  const name = clean(body.name, 120);
+  if (name.length < 2) return badRequest('Type your name.');
+  const email = clean(body.email, 254).toLowerCase();
+  if (!EMAIL.test(email)) return badRequest('Type your email address so we can send the quote.');
+  const phone = clean(body.phone, 40);
+  const note = clean(body.note, 1000);
+  const ts = now();
+
+  // A few at an hour is a person changing a word; more is somebody leaning on the button.
+  const recent = await env.DB.prepare(
+    `SELECT COUNT(*) AS n FROM trip_messages WHERE booking_id = ? AND user_id = ? AND body LIKE 'Asked for a travel insurance quote%' AND created_at > ?`
+  ).bind(w.booking_id, w.user_id, ts - 3600).first();
+  if (recent && recent.n >= 3) return badRequest('Your request is already with us. We will be in touch.');
+
+  const ip = request.headers.get('CF-Connecting-IP') || '';
+  const ipHash = ip ? (await sha256Hex(`waiver:${w.id}:${ip}`)).slice(0, 32) : null;
+
+  await env.DB.prepare(
+    `UPDATE bookings SET insurance_status = 'quote_requested', updated_at = ?
+      WHERE id = ? AND user_id = ? AND (insurance_status IS NULL OR insurance_status IN ('unknown', 'declined'))`
+  ).bind(ts, w.booking_id, w.user_id).run();
+
+  const said = `Asked for a travel insurance quote: ${name}, ${email}${phone ? `, ${phone}` : ''}.${note ? ` They wrote: ${note}` : ''}`;
+  await env.DB.prepare(
+    `INSERT INTO trip_messages (id, booking_id, user_id, body, ip_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)`
+  ).bind(uid(), w.booking_id, w.user_id, said, ipHash, ts).run();
+  await db.logActivity(env, w.user_id, 'waiver.quote_requested', `${w.client_name} asked for a travel insurance quote`,
+    { id: w.booking_id });
+
+  try {
+    await sendInsuranceQuoteRequestEmail(env, {
+      to: w.notify_email || w.advisor_email,
+      firstName: w.first_name,
+      clientName: w.client_name,
+      tripName: tripLine(w),
+      who: name,
+      email,
+      phone,
+      note,
+      href: `${appUrl(env)}/app/reservation?id=${encodeURIComponent(w.booking_id)}`,
+    });
+  } catch (e) {
+    console.error('insurance quote request mail', e);
   }
   return json({ ok: true });
 }

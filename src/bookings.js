@@ -59,7 +59,7 @@ const RECEIVED_BY_AGENCY = 'Only the agency records that commission has arrived.
 const BOOKING_METHODS = ['direct', 'portal', 'phone', 'group', 'onboard', 'other'];
 // 'unknown' leads because oneOf falls back to the first entry, and not having
 // asked is the honest default. Recording a decline is a deliberate act.
-const INSURANCE_STATUS = ['unknown', 'purchased', 'declined', 'covered_elsewhere', 'purchased_outside'];
+const INSURANCE_STATUS = ['unknown', 'purchased', 'declined', 'covered_elsewhere', 'purchased_outside', 'quote_requested'];
 
 // Whether a deposit comes back if the trip is cancelled. A deposit has to say which.
 const DEPOSIT_KINDS = ['refundable', 'nonrefundable'];

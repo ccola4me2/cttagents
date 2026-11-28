@@ -53,6 +53,7 @@ const form = document.getElementById('new-form');
 const OPT_LABEL = {
   event_ticket: 'Event ticket', visa_passport: 'Visa or passport', car: 'Car rental',
   covered_elsewhere: 'Covered elsewhere', purchased_outside: 'Bought elsewhere',
+  quote_requested: 'Quote requested',
   unknown: 'Not discussed yet',
 };
 const optionText = (v) => OPT_LABEL[v] || (v ? v[0].toUpperCase() + v.slice(1) : '');
