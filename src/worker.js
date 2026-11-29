@@ -46,7 +46,7 @@ import { handleProposals, handleMarkBooked, handleSetDeclined } from './proposal
 } from './catalogmirror.js'; import {
   remindTasks,
 } from './taskmail.js'; import {
-  runOwnerBookingReport,
+  runOwnerBookingReport, handleSendOwnerReport,
 } from './ownerreport.js'; import {
   nudgeQuotes,
 } from './quotenudge.js'; import {
@@ -1439,6 +1439,8 @@ async function routeApi(request, env, path, method) {
   if (path === '/api/trip-emails/settings' && method === 'PUT') return handleSaveTripEmailSettings(request, env);
   if (path === '/api/trip-emails/test' && method === 'POST') return handleTestTripEmail(request, env);
   if (heldEmailMatch && method === 'POST') return handleHeldTripEmail(request, env, heldEmailMatch[1]);
+  // Yesterday's new reservations, emailed now to an owner who asks for it, outside the 7:00 am run.
+  if (path === '/api/admin/owner-report' && method === 'POST') return handleSendOwnerReport(request, env);
   if (path === '/api/waiver-wording' && method === 'GET') return handleGetWaiverWording(request, env);
   if (path === '/api/waiver-wording' && method === 'PUT') return handleSaveWaiverWording(request, env);
   if (path === '/api/waiver-wording' && method === 'DELETE') return handleResetWaiverWording(request, env);

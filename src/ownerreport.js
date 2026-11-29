@@ -12,7 +12,8 @@
 // Runs on the ordinary five minute tick and does almost nothing until seven o'clock Eastern, so it lands within five minutes of 7:00. Once a day per
 // owner is kept in app_settings (no table of its own), claimed before the work so an address that bounces fails once.
 
-import { now } from './util.js';
+import { now, json, badRequest, notFound } from './util.js';
+import { requireAdmin } from './auth.js';
 import { sendOwnerBookingReportEmail } from './email.js';
 
 // One time for every owner, by decision: the report is a 7:00 am Eastern email.
@@ -86,48 +87,88 @@ export async function runOwnerBookingReport(env, { at = now(), force = false } =
     ).bind(KEY + o.id, today, at, at).run();
     if (!force && !(claim.meta && claim.meta.changes)) continue;
 
-    const yesterday = addDays(today, -1);
-    const from = dayStart(zone, yesterday);
-    const until = dayStart(zone, today);
-
-    // The agency's reservations, by whose they are. user_id is named so the statement is plainly bounded to
-    // advisors of this owner's agency and nobody else's.
-    const { results: rows } = await env.DB.prepare(
-      `SELECT b.id, b.user_id, b.client_name, b.supplier, b.product_name, b.destination, b.depart_date,
-              b.gross_cents, b.commission_cents, b.personal, b.created_at, b.accepted_at,
-              u.first_name AS advisor_first, u.last_name AS advisor_last, u.email AS advisor_email
-         FROM bookings b JOIN users u ON u.id = b.user_id
-        WHERE u.agency_id = ? AND b.status IN ('booked', 'travelled')
-          AND ((b.created_at >= ? AND b.created_at < ?) OR (b.accepted_at >= ? AND b.accepted_at < ?))
-        ORDER BY COALESCE(b.accepted_at, b.created_at) ASC
-        LIMIT 200`
-    ).bind(o.agency_id, from, until, from, until).all();
-    // A quiet day still sends a short "no new reservations" note, so a quiet inbox means a quiet day and not a broken report.
-
     const to = o.notify_email || o.email;
     if (!to) continue;
     out.owners += 1;
     try {
-      await sendOwnerBookingReportEmail(env, {
-        to,
-        firstName: o.first_name,
-        agencyName: o.agency_name || '',
-        dayIso: yesterday,
-        rows: rows.map((r) => ({
-          id: r.id,
-          client: r.client_name,
-          trip: [r.supplier, r.product_name].filter(Boolean).join(' ') || r.destination || '',
-          departs: r.depart_date || '',
-          advisor: [r.advisor_first, r.advisor_last].filter(Boolean).join(' ') || r.advisor_email || '',
-          grossCents: r.gross_cents || 0,
-          commissionCents: r.commission_cents || 0,
-          personal: Boolean(r.personal),
-        })),
-      });
+      await sendReportFor(env, o, today);
       out.sent += 1;
     } catch (e) {
       console.error('owner booking report', o.id, e);
     }
   }
   return out;
+}
+
+/**
+ * Yesterday's reservations for one owner's agency, emailed to them. The day is the Eastern day before `today`. The loop above
+ * and the "send it now" handler both come through here, so what is sent is the same however it was asked for.
+ */
+async function sendReportFor(env, o, today) {
+  const yesterday = addDays(today, -1);
+  const from = dayStart(REPORT_ZONE, yesterday);
+  const until = dayStart(REPORT_ZONE, today);
+
+  // The agency's reservations, by whose they are. user_id is named so the statement is plainly bounded to
+  // advisors of this owner's agency and nobody else's.
+  const { results: rows } = await env.DB.prepare(
+    `SELECT b.id, b.user_id, b.client_name, b.supplier, b.product_name, b.destination, b.depart_date,
+            b.gross_cents, b.commission_cents, b.personal, b.created_at, b.accepted_at,
+            u.first_name AS advisor_first, u.last_name AS advisor_last, u.email AS advisor_email
+       FROM bookings b JOIN users u ON u.id = b.user_id
+      WHERE u.agency_id = ? AND b.status IN ('booked', 'travelled')
+        AND ((b.created_at >= ? AND b.created_at < ?) OR (b.accepted_at >= ? AND b.accepted_at < ?))
+      ORDER BY COALESCE(b.accepted_at, b.created_at) ASC
+      LIMIT 200`
+  ).bind(o.agency_id, from, until, from, until).all();
+
+  // A quiet day still sends a short "no new reservations" note, so a quiet inbox means a quiet day and not a broken report.
+  return sendOwnerBookingReportEmail(env, {
+    to: o.notify_email || o.email,
+    firstName: o.first_name,
+    agencyName: o.agency_name || '',
+    dayIso: yesterday,
+    rows: (rows || []).map((r) => ({
+      id: r.id,
+      client: r.client_name,
+      trip: [r.supplier, r.product_name].filter(Boolean).join(' ') || r.destination || '',
+      departs: r.depart_date || '',
+      advisor: [r.advisor_first, r.advisor_last].filter(Boolean).join(' ') || r.advisor_email || '',
+      grossCents: r.gross_cents || 0,
+      commissionCents: r.commission_cents || 0,
+      personal: Boolean(r.personal),
+    })),
+  });
+}
+
+/**
+ * POST /api/admin/owner-report { email }
+ *
+ * Sends yesterday's report to one owner now, outside the morning run and without touching its once-a-day record. An owner
+ * may send it to an owner of their own agency; the platform owner to any. The same answer for somebody who is not an owner
+ * as for somebody who does not exist, so one agency cannot learn who is at another.
+ */
+export async function handleSendOwnerReport(request, env) {
+  const { user, response } = await requireAdmin(request, env);
+  if (response) return response;
+  let body = {};
+  try { body = await request.json(); } catch (e) { body = {}; }
+  const email = String(body.email || '').trim().toLowerCase();
+  if (!email) return badRequest('Whose email address should it go to?');
+  const target = await env.DB.prepare(
+    `SELECT u.id, u.first_name, u.email, u.notify_email, u.agency_id, u.role, u.status,
+            COALESCE(a.name, u.agency_name) AS agency_name
+       FROM users u LEFT JOIN agencies a ON a.id = u.agency_id
+      WHERE lower(u.email) = ? AND u.role = 'admin' AND u.status = 'active'
+        AND u.agency_id IS NOT NULL AND u.agency_id <> ''
+      ORDER BY u.created_at ASC`
+  ).bind(email).all();
+  const allowed = (target.results || []).filter((t) => user.platform_owner || t.agency_id === user.agency_id);
+  if (!allowed.length) return notFound('There is no owner with that address.');
+  const out = [];
+  for (const t of allowed) {
+    const sent = await sendReportFor(env, t, isoOf(zoneParts(REPORT_ZONE, now())));
+    out.push({ agency: t.agency_name || t.agency_id, to: t.notify_email || t.email, sent: !(sent && sent.skipped) });
+  }
+  return json({ ok: true, sent: out });
 }
