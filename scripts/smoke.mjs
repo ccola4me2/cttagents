@@ -1498,6 +1498,33 @@ async function main() {
   // which is the thing a due date exists to save you from.
   step('A lead with a follow-up date is something due');
 
+  // A rough dollar figure on a lead without a quote, and a list that keeps people taken off the board.
+  {
+    const eName = `Estimate Lead ${stamp}`;
+    const made = await call(advisor, 'POST', '/api/leads', { name: eName, email: `est-${stamp}@example.com`, estimate: '4500' });
+    const flatE = async () => ((await call(advisor, 'GET', '/api/leads')).data?.stages || []).flatMap((x) => x.leads || []);
+    const one = (await flatE()).find((l) => l.name === eName);
+    check(made.status === 201 && one?.valueCents === 450000, 'a lead can carry a rough dollar amount without a quote', JSON.stringify([made.status, one?.valueCents]));
+    if (one) {
+      const keep = await call(advisor, 'PUT', `/api/leads/${one.id}`, { name: eName, stage: 'talking' });
+      const kept = (await flatE()).find((l) => l.name === eName);
+      check(keep.status === 200 && kept?.valueCents === 450000, 'a save that does not mention the amount leaves it alone', JSON.stringify([keep.status, kept?.valueCents]));
+      await call(advisor, 'PUT', `/api/leads/${one.id}`, { name: eName, stage: 'talking', estimate: '1200.50' });
+      const changed = (await flatE()).find((l) => l.name === eName);
+      check(changed?.valueCents === 120050, 'and it can be changed to dollars and cents', JSON.stringify(changed?.valueCents));
+      const off = await call(advisor, 'DELETE', `/api/leads/${one.id}`);
+      const after = (await call(advisor, 'GET', '/api/leads')).data;
+      const onBoard = (after?.stages || []).flatMap((x) => x.leads || []).some((l) => l.name === eName);
+      const kept2 = (after?.offBoard || []).find((l) => l.name === eName);
+      check(off.status === 200 && !onBoard && kept2 && kept2.email === `est-${stamp}@example.com` && kept2.valueCents === 120050,
+        'somebody taken off the board is kept on the list of people taken off, with their details and figure', JSON.stringify([off.status, onBoard, kept2 && kept2.valueCents]));
+      const back = await call(advisor, 'POST', `/api/leads/${one.id}/stage`, { stage: 'new' });
+      const again = (await flatE()).find((l) => l.name === eName);
+      const stillOff = ((await call(advisor, 'GET', '/api/leads')).data?.offBoard || []).some((l) => l.name === eName);
+      check(back.status === 200 && again?.stage === 'new' && !stillOff, 'and putting them back moves them off that list and onto the board', JSON.stringify([back.status, again?.stage, stillOff]));
+    }
+  }
+
   const dueLead = await call(advisor, 'POST', '/api/leads', {
     name: `Due Lead ${stamp}`, email: `duelead-${stamp}@test.dev`,
     stage: 'in_conversation', nextStep: 'Ring about the Alaska cabins',

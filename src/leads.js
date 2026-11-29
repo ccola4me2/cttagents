@@ -24,7 +24,7 @@ import { layout, sendHtml } from './email.js';
 import { brandForUser } from './brand.js';
 import { isSuppressed } from './suppression.js';
 import { fillWords, wordingFor, greeting, LEAD_HELLO, LEAD_FOLLOWUP } from './tripemails.js';
-import { escapeHtml, PermanentError } from './util.js';
+import { escapeHtml, PermanentError, toCents } from './util.js';
 import { SOURCE_KINDS, SOURCE_KIND_IDS } from './attribution.js';
 import { dayInZone, zoneOfUser } from './eventzone.js';
 import { readTrip, tripTotals } from './quicktrip.js';
@@ -67,6 +67,8 @@ function shape(r) {
     referredByName: r.referred_by_name || '',
     stage: r.lead_stage,
     askedAbout: r.lead_asked_about || '',
+    // A figure typed in by hand, for somebody not worth a full quote yet. A real quote, when there is one, takes its place.
+    valueCents: r.lead_value_cents || 0,
     nextStep: r.lead_next_step || '',
     nextStepOn: r.lead_next_step_on || '',
     since: r.lead_at || r.created_at,
@@ -102,7 +104,7 @@ export async function handleLeadBoard(request, env) {
             -- than an id nobody can read.
             (SELECT r.name FROM clients r WHERE r.id = c.referred_by_client_id
                AND r.user_id = c.user_id) AS referred_by_name,
-            c.lead_stage, c.lead_at, c.lead_asked_about, c.lead_next_step, c.lead_next_step_on,
+            c.lead_stage, c.lead_at, c.lead_asked_about, c.lead_next_step, c.lead_next_step_on, c.lead_value_cents,
             (SELECT COUNT(*) FROM bookings b
               WHERE b.client_id = c.id AND b.status IN ('booked','travelled')) AS trips
        FROM clients c
@@ -112,6 +114,24 @@ export async function handleLeadBoard(request, env) {
   ).bind(...binds).all();
 
   const everyone = (results || []).map(shape);
+
+  // People taken off the board. Taking somebody off clears their stage and nothing else, so the person, what they asked
+  // about, how they found us and any figure typed in all stay; this is the list that says so. Anybody who has ever been a
+  // lead (lead_at is set) and is not on the board now. Same fence as the board, and the same search.
+  const { results: offRows } = await env.DB.prepare(
+    `SELECT c.id, c.user_id, c.name, c.email, c.phone, c.source, c.created_at,
+            c.source_kind, c.referred_by_client_id,
+            (SELECT r.name FROM clients r WHERE r.id = c.referred_by_client_id
+               AND r.user_id = c.user_id) AS referred_by_name,
+            c.lead_stage, c.lead_at, c.lead_asked_about, c.lead_next_step, c.lead_next_step_on, c.lead_value_cents,
+            (SELECT COUNT(*) FROM bookings b
+              WHERE b.client_id = c.id AND b.status IN ('booked','travelled')) AS trips
+       FROM clients c
+      WHERE ${scoped.sql} AND c.lead_stage IS NULL AND c.lead_at IS NOT NULL ${search}
+      ORDER BY c.updated_at DESC
+      LIMIT 500`
+  ).bind(...binds).all();
+  const offBoard = (offRows || []).map(shape);
 
   // What each lead has been quoted. The newest quote that has a price and has not been turned down or turned into a
   // reservation, so a revised quote replaces the old figure and the column does not count the same trip twice. Only the
@@ -155,7 +175,8 @@ export async function handleLeadBoard(request, env) {
 
   const stages = LEAD_STAGES.map((st, i) => {
     const items = open.filter((l) => l.stage === st.id);
-    return { ...st, position: i, count: items.length, leads: items, quoteCents: items.reduce((a, l) => a + (l.quoteCents || 0), 0) };
+    return { ...st, position: i, count: items.length, leads: items, quoteCents: items.reduce((a, l) => a + (l.quoteCents || 0), 0),
+      valueCents: items.reduce((a, l) => a + (l.quoteCents ? 0 : (l.valueCents || 0)), 0) };
   });
 
   return json({
@@ -177,6 +198,8 @@ export async function handleLeadBoard(request, env) {
     // because overdue at least means somebody made a plan.
     untouched: open.filter((l) => l.interest === 'request' && l.stage === 'new' && !l.nextStepOn).length,
     converted: converted.length,
+    // Kept, not deleted: everybody who was a lead and is off the board now.
+    offBoard,
     // Everyone who became a client, not a sample, because the tile that counts them opens the list.
     convertedRecent: converted,
     today,
@@ -207,6 +230,9 @@ function parse(body) {
       askedAbout: cleanText(body.askedAbout, 500) || null,
       nextStep: clean(body.nextStep, 160) || null,
       nextStepOn: on || null,
+      // A rough dollar figure without a quote. Blank clears it; a save that does not mention it leaves it alone.
+      valueGiven: Object.prototype.hasOwnProperty.call(body, 'estimate'),
+      valueCents: body.estimate === undefined || body.estimate === null || String(body.estimate).trim() === '' ? null : toCents(body.estimate),
     },
   };
 }
@@ -255,11 +281,11 @@ export async function handleAddLead(request, env) {
     `INSERT INTO clients
        (id, user_id, name, email, phone, source, source_kind, referred_by_client_id,
         lead_stage, lead_at,
-        lead_asked_about, lead_next_step, lead_next_step_on, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        lead_asked_about, lead_next_step, lead_next_step_on, lead_value_cents, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).bind(id, user.id, fields.name, fields.email, fields.phone, fields.source,
          fields.sourceKind, fields.referredBy,
-         fields.stage, ts, fields.askedAbout, fields.nextStep, fields.nextStepOn,
+         fields.stage, ts, fields.askedAbout, fields.nextStep, fields.nextStepOn, fields.valueCents,
          ts, ts).run();
 
   await db.logActivity(env, user.id, 'lead.add', `${fields.name} got in touch`);
@@ -291,11 +317,13 @@ export async function handleUpdateLead(request, env, id) {
     `UPDATE clients
         SET name = ?, email = ?, phone = ?, source = ?,
             source_kind = ?, referred_by_client_id = ?, lead_stage = ?,
-            lead_asked_about = ?, lead_next_step = ?, lead_next_step_on = ?, updated_at = ?
+            lead_asked_about = ?, lead_next_step = ?, lead_next_step_on = ?,
+            lead_value_cents = CASE WHEN ? = 1 THEN ? ELSE lead_value_cents END, updated_at = ?
       WHERE id = ? AND user_id = ?`
   ).bind(fields.name, fields.email, fields.phone, fields.source,
          fields.sourceKind, fields.referredBy, fields.stage,
-         fields.askedAbout, fields.nextStep, fields.nextStepOn, now(), id, owner.id).run();
+         fields.askedAbout, fields.nextStep, fields.nextStepOn,
+         fields.valueGiven ? 1 : 0, fields.valueCents, now(), id, owner.id).run();
   if (!res.meta || res.meta.changes === 0) return notFound('That lead is not here.');
   return json({ ok: true });
 }

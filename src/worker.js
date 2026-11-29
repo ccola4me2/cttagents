@@ -46,6 +46,8 @@ import { handleProposals, handleMarkBooked, handleSetDeclined } from './proposal
 } from './catalogmirror.js'; import {
   remindTasks,
 } from './taskmail.js'; import {
+  runOwnerBookingReport,
+} from './ownerreport.js'; import {
   nudgeQuotes,
 } from './quotenudge.js'; import {
   remindDuePayments,
@@ -709,6 +711,10 @@ export default {
     job('task reminders', () => remindTasks(env));
     // A quote that has gone three days without an answer becomes a follow-up on the advisor's list.
     job('quote follow-ups', () => nudgeQuotes(env));
+
+    // What was booked yesterday, to each agency owner once their morning has started. Sends nothing on a day with
+    // nothing new, so on almost every tick this is two cheap reads.
+    job('owner booking report', () => runOwnerBookingReport(env));
 
     // And the same thing for anybody who asked to be told on their phone.
     // Timeliness is the only reason this exists, so it runs on the ordinary

@@ -444,6 +444,51 @@ export function sendTaskDigestEmail(env, { to, firstName, due = [], late = [], c
   });
 }
 
+/**
+ * The owners' morning report: the reservations made yesterday across the agency, with the trip total and commission on
+ * each and a total at the foot. Only sent when there was something to report.
+ */
+export function sendOwnerBookingReportEmail(env, { to, firstName, agencyName, dayIso, rows = [] }) {
+  if (!to || !rows.length) return Promise.resolve({ skipped: true });
+  const money = (cents) => `$${((cents || 0) / 100).toLocaleString('en-US', {
+    minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const gross = rows.reduce((n, r) => n + (r.grossCents || 0), 0);
+  const commission = rows.reduce((n, r) => n + (r.commissionCents || 0), 0);
+  const count = `${rows.length} new reservation${rows.length === 1 ? '' : 's'}`;
+  const cell = 'padding:8px 6px;border-bottom:1px solid #e2ebf4;vertical-align:top;';
+  const lines = rows.map((r) => `<tr>
+      <td style="${cell}"><a href="${escapeHtml(`${appUrl(env)}/app/reservation?id=${encodeURIComponent(r.id)}`)}"
+        style="color:${BRAND_NAVY};font-weight:600;text-decoration:none;">${escapeHtml(r.client || 'No name')}</a>${
+  r.personal ? ' <span style="color:#5c7286;">(personal)</span>' : ''}<br>
+        <span style="color:#5c7286;font-size:13px;">${escapeHtml(r.trip)}${r.departs ? `, ${escapeHtml(usDate(r.departs))}` : ''}</span></td>
+      <td style="${cell}color:#2f4459;">${escapeHtml(r.advisor)}</td>
+      <td style="${cell}text-align:right;white-space:nowrap;">${money(r.grossCents)}</td>
+      <td style="${cell}text-align:right;white-space:nowrap;">${r.commissionCents ? money(r.commissionCents) : '-'}</td>
+    </tr>`).join('');
+  const head = 'padding:6px;border-bottom:2px solid #12315e;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:#5c7286;text-align:';
+  return send(env, {
+    to,
+    subject: `${count} yesterday, ${money(gross)}`,
+    html: layout(env, {
+      heading: 'Yesterday\'s new reservations',
+      body: `<p style="margin:0 0 6px;">Morning ${escapeHtml(firstName || 'there')}.</p>
+        <p style="margin:0 0 16px;color:#2f4459;">${escapeHtml(count)}${agencyName ? ` at ${escapeHtml(agencyName)}` : ''} on
+          ${escapeHtml(usDate(dayIso))}: <strong>${money(gross)}</strong> in trip total and
+          <strong>${money(commission)}</strong> in commission.</p>
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;font-size:14px;">
+          <tr><th style="${head}left;">Client and trip</th><th style="${head}left;">Advisor</th>
+            <th style="${head}right;">Trip total</th><th style="${head}right;">Commission</th></tr>
+          ${lines}
+          <tr><td style="padding:10px 6px;font-weight:600;" colspan="2">Total</td>
+            <td style="padding:10px 6px;text-align:right;font-weight:600;white-space:nowrap;">${money(gross)}</td>
+            <td style="padding:10px 6px;text-align:right;font-weight:600;white-space:nowrap;">${money(commission)}</td></tr>
+        </table>`,
+      footer: settingsFooter(env),
+      cta: { label: 'Open the reservations', href: `${appUrl(env)}/app/reservations` },
+    }),
+  });
+}
+
 /** The call list as email blocks: five short lists, each with its own reason to ring. */
 function callListBlocks(lists) {
   // Grouped, because these run to five figures and $12480.00 is a number you

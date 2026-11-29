@@ -36,6 +36,7 @@
         <select id="view" aria-label="How to show them" style="width:auto;">
           <option value="board">Board</option>
           <option value="list">List</option>
+          <option value="off">Taken off the board</option>
         </select>
         <button class="btn btn-secondary btn-sm" id="new-quote">New quote</button>
         <button class="btn btn-primary btn-sm" id="add">Somebody called</button>
@@ -114,6 +115,9 @@
           <input id="source" name="source" maxlength="120"
             placeholder="Which form, whose party, which post"></div>
       </div>
+      <div class="field"><label for="estimate">What it might be worth ($)</label>
+        <input id="estimate" name="estimate" inputmode="decimal" maxlength="14" placeholder="e.g. 4500">
+        <p class="field-hint">A rough figure, without starting a quote. It shows on the board until a real quote replaces it.</p></div>
       <div class="field-row">
         <div class="field"><label for="nextStep">Next step</label>
           <input id="nextStep" name="nextStep" maxlength="160" placeholder="Ring back with two options"></div>
@@ -181,7 +185,7 @@ document.getElementById('interest').addEventListener('click', (e) => {
 
 try {
   const saved = localStorage.getItem('leads-view');
-  if (saved === 'board' || saved === 'list') view.value = saved;
+  if (saved === 'board' || saved === 'list' || saved === 'off') view.value = saved;
 } catch { /* the default is fine */ }
 
 // Filled from the response. The server decides what the columns are and a
@@ -219,7 +223,7 @@ function card(l) {
       l.nextStepOn ? ` &middot; ${esc(dateFmt(l.nextStepOn))}` : ''}</div>`
       : l.interest === 'guide' ? '<div class="n">On the email list</div>'
       : '<div class="n due">No next step</div>'}
-    ${l.quoteCents ? `<div class="q">Quote ${usd(l.quoteCents)}${l.quoteCount > 1 ? ` &middot; ${l.quoteCount} quotes` : ''}</div>` : ''}
+    ${l.quoteCents ? `<div class="q">Quote ${usd(l.quoteCents)}${l.quoteCount > 1 ? ` &middot; ${l.quoteCount} quotes` : ''}</div>` : l.valueCents ? `<div class="q">About ${usd(l.valueCents)}</div>` : ''}
     <div class="w">${esc(cameFrom(l))} &middot; ${esc(timeAgo(l.since))}</div>
     <div style="margin-top:.45rem;"><button type="button" class="btn btn-ghost btn-sm" data-quote="${esc(l.id)}">${l.quoteCount ? 'Another quote' : 'Start a quote'}</button></div>
   </article>`;
@@ -360,8 +364,39 @@ function render() {
   fillStages();
   renderBanner();
   renderSummary();
-  panel.innerHTML = view.value === 'list' ? list() : board();
+  panel.innerHTML = view.value === 'off' ? offList() : view.value === 'list' ? list() : board();
   wire();
+  panel.querySelectorAll('[data-putback]').forEach((b) => b.addEventListener('click', async () => {
+    b.disabled = true;
+    try {
+      await api(`/api/leads/${encodeURIComponent(b.dataset.putback)}/stage`, { method: 'POST', body: { stage: 'new' } });
+      await load();
+    } catch (e) { b.disabled = false; showError(err, e); }
+  }));
+}
+
+// Everybody who was a lead and is not on the board now. Taking somebody off only clears their stage, so the person and
+// everything known about them is still here: who they are, how to reach them, what they asked about, where they came from
+// and any figure that was put on them. Putting one back starts them again under New.
+function offList() {
+  const rows = data.offBoard || [];
+  if (!rows.length) {
+    return `<div class="empty"><h3>Nobody has been taken off the board</h3>
+      <p>Somebody you take off the board stays on this list, with everything you knew about them, so you can find them again.</p></div>`;
+  }
+  return `<p class="muted" style="margin:0 0 .6rem;">${rows.length} ${rows.length === 1 ? 'person' : 'people'} off the board. Kept, not deleted.</p>
+    <div class="table-wrap"><table class="grid">
+    <thead><tr><th>Name</th><th>How to reach them</th><th>Asked about</th><th>Came from</th><th>Came in</th>
+      <th class="num">Worth</th><th></th></tr></thead>
+    <tbody>${rows.map((l) => `<tr>
+      <td><a href="${esc(l.href)}"><strong>${esc(l.name)}</strong></a>${l.trips ? `<div class="muted" style="font-size:.74rem;">${l.trips} ${l.trips === 1 ? 'trip' : 'trips'} booked</div>` : ''}</td>
+      <td>${reach(l) || '<span class="muted">-</span>'}</td>
+      <td class="muted">${esc(l.askedAbout || '')}</td>
+      <td class="muted">${esc(cameFrom(l))}</td>
+      <td class="muted">${esc(timeAgo(l.since))}</td>
+      <td class="num">${l.valueCents ? usd(l.valueCents) : '<span class="muted">-</span>'}</td>
+      <td class="num"><button class="btn btn-ghost btn-sm" type="button" data-putback="${esc(l.id)}">Put back on the board</button></td>
+    </tr>`).join('')}</tbody></table></div>`;
 }
 
 function board() {
@@ -370,6 +405,7 @@ function board() {
       <h3>${esc(s.name)}</h3>
       <p class="col-meta">${s.count}</p>
       ${s.quoteCents ? `<p class="col-total">Quotes ${usd(s.quoteCents)}</p>` : ''}
+      ${s.valueCents ? `<p class="col-total">Estimated ${usd(s.valueCents)}</p>` : ''}
       ${s.leads.map(card).join('')
         || '<p class="muted" style="font-size:.78rem;">Nobody here.</p>'}
     </div>`).join('')}</div>`;
@@ -399,7 +435,7 @@ function list() {
             : l.interest === 'guide' ? '<span class="muted">on the email list</span>'
             : '<span style="color:var(--red-600);">nothing planned</span>'}</td>
         <td>${esc(l.stageName)}</td>
-        <td class="num">${l.quoteCents ? `${usd(l.quoteCents)}${l.quoteCount > 1 ? `<div class="muted" style="font-size:.74rem;">${l.quoteCount} quotes</div>` : ''}` : '<span class="muted">-</span>'}</td>
+        <td class="num">${l.quoteCents ? `${usd(l.quoteCents)}${l.quoteCount > 1 ? `<div class="muted" style="font-size:.74rem;">${l.quoteCount} quotes</div>` : ''}` : l.valueCents ? `about ${usd(l.valueCents)}` : '<span class="muted">-</span>'}</td>
         <td class="num"><button class="btn btn-ghost btn-sm" data-quote="${esc(l.id)}">${l.quoteCount ? 'Another quote' : 'Quote'}</button>
           <button class="btn btn-ghost btn-sm" data-edit="${esc(l.id)}">Open</button></td>
       </tr>`;
@@ -475,6 +511,7 @@ function open(l) {
   f.elements.phone.value = l ? l.phone : '';
   f.elements.email.value = l ? l.email : '';
   f.elements.askedAbout.value = l ? l.askedAbout : '';
+  f.elements.estimate.value = l && l.valueCents ? (l.valueCents / 100).toFixed(2) : '';
   f.elements.source.value = l ? l.source : '';
   fillKinds();
   f.elements.sourceKind.value = l ? (l.sourceKind || '') : '';
