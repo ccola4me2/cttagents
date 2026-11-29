@@ -449,9 +449,22 @@ export function sendTaskDigestEmail(env, { to, firstName, due = [], late = [], c
  * each and a total at the foot. Only sent when there was something to report.
  */
 export function sendOwnerBookingReportEmail(env, { to, firstName, agencyName, dayIso, rows = [] }) {
-  if (!to || !rows.length) return Promise.resolve({ skipped: true });
+  if (!to) return Promise.resolve({ skipped: true });
   const money = (cents) => `$${((cents || 0) / 100).toLocaleString('en-US', {
     minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  if (!rows.length) {
+    return send(env, {
+      to,
+      subject: 'No new reservations yesterday',
+      html: layout(env, {
+        heading: 'No new reservations yesterday',
+        body: `<p style="margin:0 0 6px;">Morning ${escapeHtml(firstName || 'there')}.</p>
+          <p style="margin:0;color:#2f4459;">No new reservations were made${agencyName ? ` at ${escapeHtml(agencyName)}` : ''} on ${escapeHtml(usDate(dayIso))}.</p>`,
+        footer: settingsFooter(env),
+        cta: { label: 'Open the reservations', href: `${appUrl(env)}/app/reservations` },
+      }),
+    });
+  }
   const gross = rows.reduce((n, r) => n + (r.grossCents || 0), 0);
   const commission = rows.reduce((n, r) => n + (r.commissionCents || 0), 0);
   const count = `${rows.length} new reservation${rows.length === 1 ? '' : 's'}`;
