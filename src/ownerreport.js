@@ -5,28 +5,20 @@
 // the reservations made the previous day across their agency, with the trip total and the commission on each and a
 // total at the foot. A day with nothing new sends nothing, so the email is never noise.
 //
-// "Yesterday" is the owner's own calendar day in their own time zone (Eastern if none is set), not UTC, so a booking
-// made at nine at night is on the right day's report. A reservation counts on the day it was made, and also on the day
+// "Yesterday" is the calendar day in Eastern time, not UTC, so a booking made at nine at night is on the right day's
+// report, and the email goes out at 7:00 am Eastern whatever zone an owner's own account is set to. A reservation counts on the day it was made, and also on the day
 // a client said yes to a quote, because that is the day it became a booking.
 //
-// Runs on the ordinary five minute tick and does almost nothing until the owner's local seven o'clock. Once a day per
+// Runs on the ordinary five minute tick and does almost nothing until seven o'clock Eastern, so it lands within five minutes of 7:00. Once a day per
 // owner is kept in app_settings (no table of its own), claimed before the work so an address that bounces fails once.
 
 import { now } from './util.js';
 import { sendOwnerBookingReportEmail } from './email.js';
 
-const DEFAULT_ZONE = 'America/New_York';
+// One time for every owner, by decision: the report is a 7:00 am Eastern email.
+const REPORT_ZONE = 'America/New_York';
 const FIRST_LOCAL_HOUR = 7;
 const KEY = 'owner_booking_report:';
-
-function validZone(zone) {
-  try {
-    new Intl.DateTimeFormat('en-US', { timeZone: zone });
-    return zone;
-  } catch (e) {
-    return DEFAULT_ZONE;
-  }
-}
 
 /** The wall clock in a zone at an instant: { y, m, d, h, min, s }. */
 export function zoneParts(zone, ts) {
@@ -61,7 +53,7 @@ export function dayStart(zone, iso) {
 }
 
 /**
- * One pass. Safe on every tick: it sends nothing before an owner's local seven, nothing twice in a day, and nothing at
+ * One pass. Safe on every tick: it sends nothing before seven o'clock Eastern, nothing twice in a day, and nothing at
  * all when there was nothing new yesterday.
  */
 export async function runOwnerBookingReport(env, { at = now(), force = false } = {}) {
@@ -79,7 +71,7 @@ export async function runOwnerBookingReport(env, { at = now(), force = false } =
 
   const out = { sent: 0, owners: 0 };
   for (const o of owners) {
-    const zone = validZone(o.timezone || DEFAULT_ZONE);
+    const zone = REPORT_ZONE;
     const local = zoneParts(zone, at);
     if (!force && local.h < FIRST_LOCAL_HOUR) continue;
     const today = isoOf(local);
