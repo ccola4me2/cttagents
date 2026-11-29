@@ -58,9 +58,10 @@ export function dayStart(zone, iso) {
  */
 export async function runOwnerBookingReport(env, { at = now(), force = false } = {}) {
   const { results: owners } = await env.DB.prepare(
-    `SELECT id, first_name, email, notify_email, agency_id, agency_name
-       FROM users
-      WHERE role = 'admin' AND status = 'active' AND agency_id IS NOT NULL AND agency_id <> ''`
+    `SELECT u.id, u.first_name, u.email, u.notify_email, u.agency_id,
+            COALESCE(a.name, u.agency_name) AS agency_name
+       FROM users u LEFT JOIN agencies a ON a.id = u.agency_id
+      WHERE u.role = 'admin' AND u.status = 'active' AND u.agency_id IS NOT NULL AND u.agency_id <> ''`
   ).all();
   if (!(owners || []).length) return { sent: 0 };
 

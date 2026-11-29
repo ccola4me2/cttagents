@@ -455,7 +455,7 @@ export function sendOwnerBookingReportEmail(env, { to, firstName, agencyName, da
   if (!rows.length) {
     return send(env, {
       to,
-      subject: 'No new reservations yesterday',
+      subject: `${agencyName ? `${agencyName}: ` : ''}No new reservations yesterday`,
       html: layout(env, {
         heading: 'No new reservations yesterday',
         body: `<p style="margin:0 0 6px;">Morning ${escapeHtml(firstName || 'there')}.</p>
@@ -481,7 +481,7 @@ export function sendOwnerBookingReportEmail(env, { to, firstName, agencyName, da
   const head = 'padding:6px;border-bottom:2px solid #12315e;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:#5c7286;text-align:';
   return send(env, {
     to,
-    subject: `${count} yesterday, ${money(gross)}`,
+    subject: `${agencyName ? `${agencyName}: ` : ''}${count} yesterday, ${money(gross)}`,
     html: layout(env, {
       heading: 'Yesterday\'s new reservations',
       body: `<p style="margin:0 0 6px;">Morning ${escapeHtml(firstName || 'there')}.</p>
