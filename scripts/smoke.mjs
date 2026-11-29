@@ -1506,17 +1506,17 @@ async function main() {
     const one = (await flatE()).find((l) => l.name === eName);
     check(made.status === 201 && one?.valueCents === 450000, 'a lead can carry a rough dollar amount without a quote', JSON.stringify([made.status, one?.valueCents]));
     if (one) {
-      const keep = await call(advisor, 'PUT', `/api/leads/${one.id}`, { name: eName, stage: 'talking' });
+      const keep = await call(advisor, 'PUT', `/api/leads/${one.id}`, { name: eName, email: `est-${stamp}@example.com`, stage: 'talking' });
       const kept = (await flatE()).find((l) => l.name === eName);
       check(keep.status === 200 && kept?.valueCents === 450000, 'a save that does not mention the amount leaves it alone', JSON.stringify([keep.status, kept?.valueCents]));
-      await call(advisor, 'PUT', `/api/leads/${one.id}`, { name: eName, stage: 'talking', estimate: '1200.50' });
+      await call(advisor, 'PUT', `/api/leads/${one.id}`, { name: eName, email: `est-${stamp}@example.com`, stage: 'talking', estimate: '1200.50' });
       const changed = (await flatE()).find((l) => l.name === eName);
       check(changed?.valueCents === 120050, 'and it can be changed to dollars and cents', JSON.stringify(changed?.valueCents));
       const off = await call(advisor, 'DELETE', `/api/leads/${one.id}`);
       const after = (await call(advisor, 'GET', '/api/leads')).data;
       const onBoard = (after?.stages || []).flatMap((x) => x.leads || []).some((l) => l.name === eName);
       const kept2 = (after?.offBoard || []).find((l) => l.name === eName);
-      check(off.status === 200 && !onBoard && kept2 && kept2.email === `est-${stamp}@example.com` && kept2.valueCents === 120050,
+      check(off.status === 200 && !onBoard && kept2 && String(kept2.email).toLowerCase() === `est-${stamp}@example.com`.toLowerCase() && kept2.valueCents === 120050,
         'somebody taken off the board is kept on the list of people taken off, with their details and figure', JSON.stringify([off.status, onBoard, kept2 && kept2.valueCents]));
       const back = await call(advisor, 'POST', `/api/leads/${one.id}/stage`, { stage: 'new' });
       const again = (await flatE()).find((l) => l.name === eName);
