@@ -242,8 +242,7 @@ export async function statementFingerprint(statement) {
  */
 /**
  * The travel insurance form, as a block in a quote. One trip gets a button, several get a link each. It
- * says what the form is for without presuming a decline: the client may want a quote for insurance
- * instead, and the answer to that is a reply.
+ * offers both answers: ask for a quote, or decline in writing. Each button goes to its own half of the page.
  */
 function insuranceBlock(env, items) {
   if (!items.length) return '';
@@ -251,14 +250,17 @@ function insuranceBlock(env, items) {
   const link = (i) => `${appUrl(env)}/w/${i.code}`;
   return `<div style="margin:18px 0 0;padding:16px 18px;border:1px solid #e2ebf4;border-radius:10px;">
       <p style="margin:0 0 8px;font-weight:600;color:#12315e;">Travel insurance</p>
-      <p style="margin:0 0 12px;color:#2f4459;">Travel protection is strongly recommended. If you would like a quote for it, reply
-        to this email. If you would rather decline it, ${several ? 'complete the short form for each trip' : 'complete this short form'},
-        which takes a minute.</p>
+      <p style="margin:0 0 12px;color:#2f4459;">Travel protection is strongly recommended. ${several
+    ? 'For each trip, you can ask us for an insurance quote, or decline it in writing, which takes a minute.'
+    : 'You can ask us for an insurance quote, or, if you would rather decline it, tell us so in writing. Either takes a minute.'}</p>
       ${several
-    ? items.map((i) => `<p style="margin:6px 0;"><a href="${escapeHtml(link(i))}" style="color:#12315e;font-weight:600;">${
-      escapeHtml(i.label)}</a></p>`).join('')
-    : `<a href="${escapeHtml(link(items[0]))}" style="display:inline-block;background:#12315e;color:#ffffff;text-decoration:none;
-        font-weight:600;padding:11px 22px;border-radius:8px;">Travel insurance form</a>`}
+    ? items.map((i) => `<p style="margin:6px 0;color:#12315e;font-weight:600;">${escapeHtml(i.label)}:
+        <a href="${escapeHtml(link(i))}#quote" style="color:#12315e;">Request a quote</a> &middot;
+        <a href="${escapeHtml(link(i))}#decline" style="color:#12315e;">Decline insurance</a></p>`).join('')
+    : `<a href="${escapeHtml(link(items[0]))}#quote" style="display:inline-block;background:#12315e;color:#ffffff;text-decoration:none;
+        font-weight:600;padding:11px 22px;border-radius:8px;margin:0 8px 8px 0;">Request an insurance quote</a>
+      <a href="${escapeHtml(link(items[0]))}#decline" style="display:inline-block;background:#ffffff;color:#12315e;text-decoration:none;
+        font-weight:600;padding:9px 20px;border-radius:8px;border:2px solid #12315e;margin:0 0 8px 0;">Decline insurance</a>`}
     </div>`;
 }
 

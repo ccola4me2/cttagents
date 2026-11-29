@@ -9420,8 +9420,8 @@ async function main() {
     const rec = await call(advisor, 'GET', `/api/bookings/${qid}/record`);
     const wcode = rec.data?.waiver?.code;
     check(pre.status === 200 && pre.data?.statement?.mode === 'quote' && Boolean(wcode)
-      && (pre.data?.html || '').includes(`/w/${wcode}`) && (pre.data?.html || '').includes('Travel insurance form'),
-    'a quote email has a button to the travel insurance form', `status ${pre.status}`);
+      && (pre.data?.html || '').includes(`/w/${wcode}`) && (pre.data?.html || '').includes('Request an insurance quote') && (pre.data?.html || '').includes('Decline insurance'),
+    'a quote email has buttons to ask for an insurance quote or decline it', `status ${pre.status}`);
     check(pre.data?.fingerprint && pre.data.fingerprint === (await call(advisor, 'POST', `/api/bookings/${qid}/statement`, { preview: true })).data?.fingerprint,
       'and the button does not change what the quote says it was sent as');
     // Dropped here: an unsent quote left on the book changes what the dashboard lists as waiting on the advisor.
