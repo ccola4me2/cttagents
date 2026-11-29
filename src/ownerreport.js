@@ -3,7 +3,7 @@
 // An owner who is not on every reservation has no quick way to see what the agency did the day before, short of
 // opening the reservations list and sorting it. This sends it: one email each morning to every active owner, listing
 // the reservations made the previous day across their agency, with the trip total and the commission on each and a
-// total at the foot. A day with nothing new sends nothing, except to the platform owner, who gets a one line "no new reservations" note.
+// total at the foot. A day with nothing new sends a one line "no new reservations" note instead.
 //
 // "Yesterday" is the calendar day in Eastern time, not UTC, so a booking made at nine at night is on the right day's
 // report, and the email goes out at 7:00 am Eastern whatever zone an owner's own account is set to. A reservation counts on the day it was made, and also on the day
@@ -54,11 +54,11 @@ export function dayStart(zone, iso) {
 
 /**
  * One pass. Safe on every tick: it sends nothing before seven o'clock Eastern, nothing twice in a day, and nothing at
- * all when there was nothing new yesterday (the platform owner is told that too).
+ * all when there was nothing new yesterday, and a quiet day sends a short note saying so.
  */
 export async function runOwnerBookingReport(env, { at = now(), force = false } = {}) {
   const { results: owners } = await env.DB.prepare(
-    `SELECT id, first_name, email, notify_email, agency_id, agency_name, platform_owner
+    `SELECT id, first_name, email, notify_email, agency_id, agency_name
        FROM users
       WHERE role = 'admin' AND status = 'active' AND agency_id IS NOT NULL AND agency_id <> ''`
   ).all();
@@ -101,9 +101,7 @@ export async function runOwnerBookingReport(env, { at = now(), force = false } =
         ORDER BY COALESCE(b.accepted_at, b.created_at) ASC
         LIMIT 200`
     ).bind(o.agency_id, from, until, from, until).all();
-    // A quiet day sends nothing to most owners, and a short "no new reservations" note to the platform owner, who asked
-    // to be told the report ran.
-    if (!(rows || []).length && !o.platform_owner) continue;
+    // A quiet day still sends a short "no new reservations" note, so a quiet inbox means a quiet day and not a broken report.
 
     const to = o.notify_email || o.email;
     if (!to) continue;
