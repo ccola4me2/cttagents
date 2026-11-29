@@ -97,7 +97,7 @@ for (const column of ['agreed_split_pct', 'agreed_lead_split_pct']) {
 // somebody's stage and their next call every time a passport number was saved:
 // the same bug the vendor star entry above exists for.
 for (const column of ['lead_stage', 'lead_at', 'lead_asked_about',
-  'lead_next_step', 'lead_next_step_on']) {
+  'lead_next_step', 'lead_next_step_on', 'lead_value_cents']) {
   ALLOWED.push([`clients:${column}`, 'SET name = ?, email = ?, phone = ?, notes = ?',
     'the client edit form has no lead fields; the lead board owns them']);
   ALLOWED.push([`clients:${column}`, 'INSERT INTO clients',
@@ -132,9 +132,9 @@ ALLOWED.push(['clients:lead_at', 'SET name = ?, email = ?, phone = ?, source = ?
 // A form knows what somebody asked about. It does not know when to ring them,
 // and inventing a follow-up date nobody chose is worse than leaving it for the
 // advisor to set on the board.
-for (const column of ['lead_next_step', 'lead_next_step_on']) {
+for (const column of ['lead_next_step', 'lead_next_step_on', 'lead_value_cents']) {
   ALLOWED.push([`clients:${column}`, "SET email = COALESCE(NULLIF(email, ''), ?)",
-    'a form submission has no follow-up date; the advisor sets one on the board']);
+    'a form submission has no follow-up date or dollar figure; the advisor sets them on the board']);
 }
 
 // The partner list is what a supplier's own record says about them, and the
