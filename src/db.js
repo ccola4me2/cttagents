@@ -2281,6 +2281,64 @@ export async function productionByVendorYears(env, scope, { today, zone, include
   return { today, years, rows };
 }
 
+/**
+ * The commissionable cruise fare by vendor and year of departure, with how many reservations made it up.
+ *
+ * Commissionable fare is the part of the price a vendor pays commission on: the priced lines marked commissionable (the fare
+ * itself, never taxes, port fees, gratuities, insurance or non-commissionable fare). It is read from the reservation's price
+ * breakdown, so a reservation with no breakdown has no fare to count and is reported as missing rather than guessed at from the
+ * trip total. Three windows come back together, on the date the reservation was taken: everything on the books, booked since
+ * January 1, and booked since the first of the month, in the reader's own calendar.
+ */
+export async function cruiseFareByVendorYears(env, scope, { today, zone, includePersonal = false } = {}) {
+  const thisYear = Number(today.slice(0, 4));
+  const years = [thisYear, thisYear + 1];
+  const monthStart = zoneDayStartTs(zone, `${today.slice(0, 7)}-01`);
+  const yearStart = zoneDayStartTs(zone, `${thisYear}-01-01`);
+  const end = zoneDayStartTs(zone, isoPlusDays(today, 1));
+
+  const merged = new Map();
+  let missing = 0;
+  const blank = () => ({ all: { n: 0, fareCents: 0 }, ytd: { n: 0, fareCents: 0 }, mtd: { n: 0, fareCents: 0 } });
+  for (const year of years) {
+    const scoped = scopeWhere(scope);
+    const { results } = await env.DB.prepare(
+      `SELECT vendor,
+              COUNT(*) AS all_n, COALESCE(SUM(fare), 0) AS all_fare,
+              COALESCE(SUM(CASE WHEN created_at >= ? AND created_at < ? THEN 1 ELSE 0 END), 0) AS ytd_n,
+              COALESCE(SUM(CASE WHEN created_at >= ? AND created_at < ? THEN fare ELSE 0 END), 0) AS ytd_fare,
+              COALESCE(SUM(CASE WHEN created_at >= ? AND created_at < ? THEN 1 ELSE 0 END), 0) AS mtd_n,
+              COALESCE(SUM(CASE WHEN created_at >= ? AND created_at < ? THEN fare ELSE 0 END), 0) AS mtd_fare,
+              COALESCE(SUM(CASE WHEN fare = 0 THEN 1 ELSE 0 END), 0) AS no_fare
+         FROM (
+           SELECT COALESCE(NULLIF(TRIM(supplier), ''), 'Unrecorded') AS vendor, created_at,
+                  (SELECT COALESCE(SUM(p.amount_cents), 0) FROM booking_pricing p
+                    WHERE p.booking_id = bookings.id AND p.user_id = bookings.user_id AND p.commissionable = 1) AS fare
+             FROM bookings
+            WHERE ${scoped.sql} AND status IN ('booked','travelled')${personalFilter(includePersonal)}
+              AND depart_date IS NOT NULL AND depart_date BETWEEN ? AND ?
+         )
+        GROUP BY vendor LIMIT 300`
+    ).bind(yearStart, end, yearStart, end, monthStart, end, monthStart, end,
+      ...scoped.binds, `${year}-01-01`, `${year}-12-31`).all();
+    for (const r of results || []) {
+      const id = String(r.vendor).toLowerCase();
+      if (!merged.has(id)) merged.set(id, { vendor: r.vendor, years: {} });
+      const row = merged.get(id);
+      const cur = row.years[year] || blank();
+      cur.all.n += r.all_n || 0; cur.all.fareCents += r.all_fare || 0;
+      cur.ytd.n += r.ytd_n || 0; cur.ytd.fareCents += r.ytd_fare || 0;
+      cur.mtd.n += r.mtd_n || 0; cur.mtd.fareCents += r.mtd_fare || 0;
+      row.years[year] = cur;
+      missing += r.no_fare || 0;
+    }
+  }
+  const rows = [...merged.values()];
+  const total = (r) => years.reduce((n, y) => n + (r.years[y] ? r.years[y].all.fareCents : 0), 0);
+  rows.sort((a, b) => (total(b) - total(a)) || a.vendor.localeCompare(b.vendor));
+  return { today, years, rows, missing };
+}
+
 /** A percentage change, or null when there is no base to compare against. */
 function change(now, prev) {
   if (!prev) return null;

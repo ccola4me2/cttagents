@@ -51,6 +51,19 @@
           </span></div>
         <div class="card-pad" id="vendors"><p class="spinner">Loading...</p></div>
       </section>
+      <section class="card" id="fare-card">
+        <div class="card-head"><h2>Cruise fare by vendor</h2>
+          <span>
+            <select id="fare-window" aria-label="Which reservations" style="width:auto;">
+              <option value="all">Everything on the books</option>
+              <option value="ytd">Booked this year</option>
+              <option value="mtd">Booked this month</option>
+            </select>
+            <button class="btn btn-ghost btn-sm" type="button" id="fare-csv">Download</button>
+            <button class="btn btn-ghost btn-sm" type="button" id="fare-print">Print</button>
+          </span></div>
+        <div class="card-pad" id="fare"><p class="spinner">Loading...</p></div>
+      </section>
       <section class="card">
         <div class="card-head"><h2>This year against last</h2></div>
         <div class="card-pad" id="comparison"></div>
@@ -275,6 +288,8 @@ function render(data) {
   }
 
   drawVendors(data);
+  lastFareData = data;
+  drawFare(data);
   drawComparison(data);
   drawMix(data);
 
@@ -333,6 +348,7 @@ document.getElementById('advisor-csv').addEventListener('click', downloadAdvisor
 document.getElementById('advisor-print').addEventListener('click', () => window.print());
 
 let vendorReport = null;
+let lastFareData = null;
 
 /**
  * Totals by vendor for each sailing year: booked this month, booked so far this year, and everything on the books for that
@@ -387,6 +403,89 @@ document.getElementById('vendor-csv').addEventListener('click', () => {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = `vendor-production-${when}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+});
+
+let fareReport = null;
+let fareWindow = 'all';
+try {
+  const saved = localStorage.getItem('prod-fare-window');
+  if (saved === 'all' || saved === 'ytd' || saved === 'mtd') fareWindow = saved;
+} catch { /* the default is fine */ }
+document.getElementById('fare-window').value = fareWindow;
+
+/**
+ * The commissionable cruise fare by vendor, by the year the trips sail, with how many reservations are behind each figure.
+ * Fare here is the priced lines marked commissionable on each reservation, which is what a vendor counts toward a level;
+ * taxes, port fees, gratuities and insurance are not in it. A reservation with no price breakdown has no fare to count, and the
+ * note under the table says how many.
+ */
+function drawFare(data) {
+  const host = document.getElementById('fare');
+  const v = data.fare;
+  if (!v || !v.rows.length) {
+    host.innerHTML = '<p class="muted" style="margin:0;">No reservations to show yet.</p>';
+    fareReport = null;
+    return;
+  }
+  const [y1, y2] = v.years;
+  const win = fareWindow;
+  const part = (r, y) => (r.years[y] ? r.years[y][win] : { n: 0, fareCents: 0 });
+  const rows = v.rows.filter((r) => part(r, y1).n || part(r, y2).n);
+  if (!rows.length) {
+    host.innerHTML = '<p class="muted" style="margin:0;">Nothing booked in that period.</p>';
+    fareReport = null;
+    return;
+  }
+  const bookings = (r) => part(r, y1).n + part(r, y2).n;
+  const fare = (r) => part(r, y1).fareCents + part(r, y2).fareCents;
+  const cell = (p) => `<td class="num">${p.fareCents ? money(p.fareCents) : '<span class="muted">-</span>'}${
+    p.n ? `<div class="muted" style="font-size:.74rem;">${p.n} ${p.n === 1 ? 'booking' : 'bookings'}</div>` : ''}</td>`;
+  const sumN = (y) => rows.reduce((n, r) => n + part(r, y).n, 0);
+  const sumF = (y) => rows.reduce((n, r) => n + part(r, y).fareCents, 0);
+  const allN = rows.reduce((n, r) => n + bookings(r), 0);
+  const allF = rows.reduce((n, r) => n + fare(r), 0);
+  const note = { all: 'Everything on the books for each sailing year.',
+    ytd: 'Only reservations taken since January 1.', mtd: 'Only reservations taken since the first of this month.' }[win];
+  host.innerHTML = `<p class="field-hint" style="margin:0 0 .8rem;">Commissionable cruise fare by the year the trips sail.
+      ${esc(note)} Taxes, port fees, gratuities and insurance are not in the fare.${
+    v.missing ? ` ${v.missing} ${v.missing === 1 ? 'reservation has' : 'reservations have'} no price breakdown, so no fare is counted for ${v.missing === 1 ? 'it' : 'them'}.` : ''}</p>
+    <div class="table-wrap"><table class="grid">
+      <thead><tr><th>Vendor</th><th class="num">Bookings</th>
+        <th class="num">${esc(String(y1))} cruise fare</th><th class="num">${esc(String(y2))} cruise fare</th>
+        <th class="num">Total cruise fare</th></tr></thead>
+      <tbody>${rows.map((r) => `<tr><td>${esc(r.vendor)}</td><td class="num">${bookings(r)}</td>
+        ${cell(part(r, y1))}${cell(part(r, y2))}<td class="num">${money(fare(r))}</td></tr>`).join('')}</tbody>
+      <tfoot><tr><td><strong>All vendors</strong></td><td class="num"><strong>${allN}</strong></td>
+        <td class="num"><strong>${money(sumF(y1))}</strong><div class="muted" style="font-size:.74rem;">${sumN(y1)} bookings</div></td>
+        <td class="num"><strong>${money(sumF(y2))}</strong><div class="muted" style="font-size:.74rem;">${sumN(y2)} bookings</div></td>
+        <td class="num"><strong>${money(allF)}</strong></td></tr></tfoot>
+    </table></div>`;
+  const cents = (n) => (n / 100).toFixed(2);
+  fareReport = {
+    columns: ['Vendor', 'Bookings', `${y1} bookings`, `${y1} cruise fare`, `${y2} bookings`, `${y2} cruise fare`, 'Total cruise fare'],
+    rows: rows.map((r) => [r.vendor, bookings(r), part(r, y1).n, cents(part(r, y1).fareCents), part(r, y2).n, cents(part(r, y2).fareCents), cents(fare(r))]),
+    total: ['All vendors', allN, sumN(y1), cents(sumF(y1)), sumN(y2), cents(sumF(y2)), cents(allF)],
+  };
+}
+
+document.getElementById('fare-window').addEventListener('change', (e) => {
+  fareWindow = e.target.value;
+  try { localStorage.setItem('prod-fare-window', fareWindow); } catch { /* nothing to do */ }
+  if (lastFareData) drawFare(lastFareData);
+});
+document.getElementById('fare-print').addEventListener('click', () => window.print());
+document.getElementById('fare-csv').addEventListener('click', () => {
+  if (!fareReport) return;
+  const when = new Date().toISOString().slice(0, 10);
+  const lines = [fareReport.columns, ...fareReport.rows, fareReport.total].map((row) => row.map(csvField).join(','));
+  const blob = new Blob([`\ufeff${lines.join('\r\n')}\r\n`], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `cruise-fare-by-vendor-${fareWindow}-${when}.csv`;
   document.body.appendChild(a);
   a.click();
   a.remove();
