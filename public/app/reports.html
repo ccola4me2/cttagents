@@ -43,6 +43,14 @@
         <div class="card-head"><h2>Monthly production</h2></div>
         <div id="chart" class="card-pad"><p class="spinner">Loading...</p></div>
       </section>
+      <section class="card" id="vendors-card">
+        <div class="card-head"><h2>Production by vendor</h2>
+          <span>
+            <button class="btn btn-ghost btn-sm" type="button" id="vendor-csv">Download</button>
+            <button class="btn btn-ghost btn-sm" type="button" id="vendor-print">Print</button>
+          </span></div>
+        <div class="card-pad" id="vendors"><p class="spinner">Loading...</p></div>
+      </section>
       <section class="card">
         <div class="card-head"><h2>This year against last</h2></div>
         <div class="card-pad" id="comparison"></div>
@@ -266,6 +274,7 @@ function render(data) {
           <th></th></tr></tbody></table></div>`;
   }
 
+  drawVendors(data);
   drawComparison(data);
   drawMix(data);
 
@@ -322,6 +331,67 @@ function downloadAdvisorReport() {
 
 document.getElementById('advisor-csv').addEventListener('click', downloadAdvisorReport);
 document.getElementById('advisor-print').addEventListener('click', () => window.print());
+
+let vendorReport = null;
+
+/**
+ * Totals by vendor for each sailing year: booked this month, booked so far this year, and everything on the books for that
+ * year. Trip totals only. The date range at the top does not move this, because it is always the current month and year.
+ */
+function drawVendors(data) {
+  const host = document.getElementById('vendors');
+  const v = data.vendors;
+  if (!v || !v.rows.length) {
+    host.innerHTML = '<p class="muted" style="margin:0;">No reservations to show yet.</p>';
+    vendorReport = null;
+    return;
+  }
+  const [y1, y2] = v.years;
+  const cell = (n) => `<td class="num">${n ? money(n) : '<span class="muted">-</span>'}</td>`;
+  const get = (r, y, k) => (r.years[y] ? r.years[y][k] : 0);
+  const sum = (y, k) => v.rows.reduce((n, r) => n + get(r, y, k), 0);
+  const tot = (n) => `<td class="num"><strong>${money(n)}</strong></td>`;
+  host.innerHTML = `<p class="field-hint" style="margin:0 0 .8rem;">Trip totals by the year the trips sail.
+      <strong>Booked this month</strong> and <strong>booked this year</strong> are the part of that year's sailings reserved
+      since the first of this month and since January 1. <strong>On the books</strong> is everything for that sailing year,
+      whenever it was booked.</p>
+    <div class="table-wrap"><table class="grid">
+      <thead>
+        <tr><th rowspan="2">Vendor</th>
+          <th class="num" colspan="3" style="text-align:center;">${esc(String(y1))} sailings</th>
+          <th class="num" colspan="3" style="text-align:center;">${esc(String(y2))} sailings</th></tr>
+        <tr><th class="num">Booked this month</th><th class="num">Booked this year</th><th class="num">On the books</th>
+          <th class="num">Booked this month</th><th class="num">Booked this year</th><th class="num">On the books</th></tr>
+      </thead>
+      <tbody>${v.rows.map((r) => `<tr><td>${esc(r.vendor)}</td>
+        ${[y1, y2].map((y) => `${cell(get(r, y, 'mtdCents'))}${cell(get(r, y, 'ytdCents'))}${cell(get(r, y, 'allCents'))}`).join('')}</tr>`).join('')}</tbody>
+      <tfoot><tr><td><strong>All vendors</strong></td>
+        ${[y1, y2].map((y) => `${tot(sum(y, 'mtdCents'))}${tot(sum(y, 'ytdCents'))}${tot(sum(y, 'allCents'))}`).join('')}</tr></tfoot>
+    </table></div>`;
+  const cents = (n) => (n / 100).toFixed(2);
+  const heads = [y1, y2].flatMap((y) => [`${y} booked this month`, `${y} booked this year`, `${y} on the books`]);
+  vendorReport = {
+    columns: ['Vendor', ...heads],
+    rows: v.rows.map((r) => [r.vendor, ...[y1, y2].flatMap((y) =>
+      [cents(get(r, y, 'mtdCents')), cents(get(r, y, 'ytdCents')), cents(get(r, y, 'allCents'))])]),
+    total: ['All vendors', ...[y1, y2].flatMap((y) => [cents(sum(y, 'mtdCents')), cents(sum(y, 'ytdCents')), cents(sum(y, 'allCents'))])],
+  };
+}
+
+document.getElementById('vendor-print').addEventListener('click', () => window.print());
+document.getElementById('vendor-csv').addEventListener('click', () => {
+  if (!vendorReport) return;
+  const when = new Date().toISOString().slice(0, 10);
+  const lines = [vendorReport.columns, ...vendorReport.rows, vendorReport.total].map((row) => row.map(csvField).join(','));
+  const blob = new Blob([`\ufeff${lines.join('\r\n')}\r\n`], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `vendor-production-${when}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+});
 
 function drawComparison(data) {
   const c = data.comparison;

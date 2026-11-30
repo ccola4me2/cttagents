@@ -14,6 +14,7 @@ import { statusShown } from './paydates.js';
 import { tenantFor } from './tenant.js';
 import { requireUser, isAdmin } from './auth.js';
 import * as db from './db.js';
+import { dayInZone, zoneOfUser } from './eventzone.js';
 import { readLayout, PANELS } from './prefs.js';
 import { dueLeads } from './tasks.js';
 import { dueAppointments, zoneOf } from './appointments.js';
@@ -376,8 +377,13 @@ export async function handleProduction(request, env) {
     db.salesMix(env, scope, { from: `${today.slice(0, 4)}-01-01`, to: today, includePersonal }),
   ]);
 
+  // Each vendor's totals for this sailing year and the next, in the reader's own calendar.
+  const vendorZone = zoneOfUser(env, user) || 'America/New_York';
+  const vendors = await db.productionByVendorYears(env, scope, {
+    today: dayInZone(vendorZone, 0), zone: vendorZone, includePersonal });
+
   return json({
-    months, since, byMonth, stats, cashflow, payments: payStats, collectionRate,
+    months, since, byMonth, vendors, stats, cashflow, payments: payStats, collectionRate,
     // What was actually asked for, so the screen can say it rather than
     // keeping its own copy of the range and drifting from it.
     from: since, to: until, by, custom: Boolean(from || to),

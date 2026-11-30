@@ -2209,6 +2209,78 @@ export async function periodTotals(env, scope, basis, from, to, { includePersona
   };
 }
 
+/**
+ * Totals by vendor for this sailing year and the next: what was booked this month, what was booked so far this year, and
+ * everything on the books for that sailing year.
+ *
+ * A vendor's levels are won on the trips that sail in a year, so the columns are sailing years. Within each, "booked this
+ * month" and "booked this year" say how much of it the selling of this month and this year produced, which is the figure to
+ * watch while a level is being chased. The month and year are the reader's own calendar, so a booking made at nine at night
+ * on the last day of a month is in that month: the window is read as instants, not as a UTC date.
+ *
+ * Trip totals only. Vendors are the supplier text on the reservation, merged without regard to case and stray spaces so
+ * "Royal Caribbean " and "royal caribbean" are one line. Cancelled and quoted reservations are not counted.
+ */
+function zoneDayStartTs(zone, iso) {
+  const offsetAt = (ts) => {
+    const fmt = new Intl.DateTimeFormat('en-US', {
+      timeZone: zone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const p = {};
+    for (const x of fmt.formatToParts(new Date(ts * 1000))) p[x.type] = Number(x.value);
+    return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) / 1000 - ts;
+  };
+  const [y, m, d] = iso.split('-').map(Number);
+  const guess = Date.UTC(y, m - 1, d) / 1000;
+  let t = guess - offsetAt(guess);
+  t = guess - offsetAt(t);
+  return t;
+}
+
+const isoPlusDays = (iso, n) => {
+  const [y, m, d] = iso.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
+};
+
+export async function productionByVendorYears(env, scope, { today, zone, includePersonal = false } = {}) {
+  const thisYear = Number(today.slice(0, 4));
+  const years = [thisYear, thisYear + 1];
+  const monthStart = zoneDayStartTs(zone, `${today.slice(0, 7)}-01`);
+  const yearStart = zoneDayStartTs(zone, `${thisYear}-01-01`);
+  const end = zoneDayStartTs(zone, isoPlusDays(today, 1));
+
+  const merged = new Map();
+  for (const year of years) {
+    const scoped = scopeWhere(scope);
+    const { results } = await env.DB.prepare(
+      `SELECT COALESCE(NULLIF(TRIM(supplier), ''), 'Unrecorded') AS vendor,
+              COALESCE(SUM(CASE WHEN created_at >= ? AND created_at < ? THEN gross_cents ELSE 0 END), 0) AS mtd_cents,
+              COALESCE(SUM(CASE WHEN created_at >= ? AND created_at < ? THEN gross_cents ELSE 0 END), 0) AS ytd_cents,
+              COALESCE(SUM(gross_cents), 0) AS all_cents
+         FROM bookings
+        WHERE ${scoped.sql} AND status IN ('booked','travelled')${personalFilter(includePersonal)}
+          AND depart_date IS NOT NULL AND depart_date BETWEEN ? AND ?
+        GROUP BY vendor LIMIT 300`
+    ).bind(monthStart, end, yearStart, end, ...scoped.binds, `${year}-01-01`, `${year}-12-31`).all();
+    for (const r of results || []) {
+      const id = String(r.vendor).toLowerCase();
+      if (!merged.has(id)) merged.set(id, { vendor: r.vendor, years: {} });
+      const row = merged.get(id);
+      const cur = row.years[year] || { mtdCents: 0, ytdCents: 0, allCents: 0 };
+      cur.mtdCents += r.mtd_cents || 0;
+      cur.ytdCents += r.ytd_cents || 0;
+      cur.allCents += r.all_cents || 0;
+      row.years[year] = cur;
+    }
+  }
+  const rows = [...merged.values()].filter((r) => Object.values(r.years).some((y) => y.allCents));
+  rows.sort((a, b) => {
+    const t = (r) => (r.years[years[0]]?.allCents || 0) + (r.years[years[1]]?.allCents || 0);
+    return (t(b) - t(a)) || a.vendor.localeCompare(b.vendor);
+  });
+  return { today, years, rows };
+}
+
 /** A percentage change, or null when there is no base to compare against. */
 function change(now, prev) {
   if (!prev) return null;
