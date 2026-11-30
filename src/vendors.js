@@ -269,6 +269,12 @@ function parseVendor(body) {
       bdmEmail: clean(body.bdmEmail, 160) || null,
       bdmPhone: clean(body.bdmPhone, 40) || null,
       accountNumber: clean(body.accountNumber, 60) || null,
+      // Both arrive from the partner list import and are also editable now. A save that does not mention one leaves it alone;
+      // a blank one clears it.
+      vendorLogin: cleanText(body.vendorLogin, 1000) || null,
+      vendorLoginGiven: Object.prototype.hasOwnProperty.call(body, 'vendorLogin'),
+      budgetCategory: clean(body.budgetCategory, 100) || null,
+      budgetCategoryGiven: Object.prototype.hasOwnProperty.call(body, 'budgetCategory'),
       phonesJson: phones.length ? JSON.stringify(phones) : null,
       commissionStructure: cleanText(body.commissionStructure, 4000) || null,
       registrationInstructions: cleanText(body.registrationInstructions, 4000) || null,
@@ -768,7 +774,9 @@ export async function handleUpdateVendor(request, env, id) {
        phone = ?, email = ?, portal_url = ?, notes = ?, category = ?,
        bdm_name = ?, bdm_email = ?, bdm_phone = ?, signup_url = ?, website = ?,
        account_number = ?, phones_json = ?, commission_structure = ?,
-       registration_instructions = ?, booking_instructions = ?, updated_at = ?
+       registration_instructions = ?, booking_instructions = ?,
+       vendor_login = CASE WHEN ? = 1 THEN ? ELSE vendor_login END,
+       budget_category = CASE WHEN ? = 1 THEN ? ELSE budget_category END, updated_at = ?
      WHERE id = ? AND ${vScope.sql}`
     // favourite is deliberately absent. It has its own endpoint, and writing
     // it here from a form that has no star field cleared the star every time
@@ -779,6 +787,8 @@ export async function handleUpdateVendor(request, env, id) {
          fields.signupUrl, fields.website, fields.accountNumber,
          fields.phonesJson, fields.commissionStructure,
          fields.registrationInstructions, fields.bookingInstructions,
+         fields.vendorLoginGiven ? 1 : 0, fields.vendorLogin,
+         fields.budgetCategoryGiven ? 1 : 0, fields.budgetCategory,
          now(), id, ...vScope.binds).run();
   if (!res.meta || res.meta.changes === 0) return notFound('Vendor not found.');
 

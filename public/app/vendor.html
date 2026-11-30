@@ -311,6 +311,14 @@ function editView() {
               <input id="accountNumber" name="accountNumber" maxlength="60"
                 value="${val(v.account_number)}"></div>
           </div>
+
+          <div class="field-row">
+            <div class="field"><label for="vendorLogin">Login</label>
+              <textarea id="vendorLogin" name="vendorLogin" maxlength="1000" rows="2">${val(v.vendor_login)}</textarea>
+              <p class="field-hint">Came across from the partner list. Clear the box and save to remove it.</p></div>
+            <div class="field"><label for="budgetCategory">Price bracket</label>
+              <input id="budgetCategory" name="budgetCategory" maxlength="100" value="${val(v.budget_category)}"></div>
+          </div>
         </div>
       </section>
 
