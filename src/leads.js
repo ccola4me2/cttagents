@@ -69,8 +69,8 @@ const MONTH_NUMBER = { january: 1, february: 2, march: 3, april: 4, may: 5, june
  */
 function sailingDateOf(data) {
   const d = data || {};
-  const link = String(d.guide_link || '').match(/[?&]d=(\d{4})-(\d{2})-(\d{2})(?:&|$)/);
-  const text = String(d.sailing_date || '');
+  const link = String(d['guide_link'] || '').match(/[?&]d=(\d{4})-(\d{2})-(\d{2})(?:&|$)/);
+  const text = String(d['sailing_date'] || '');
   let y; let m; let day;
   if (link) { [, y, m, day] = link.map(Number); }
   else {
