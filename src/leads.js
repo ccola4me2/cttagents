@@ -67,7 +67,7 @@ const MONTH_NUMBER = { january: 1, february: 2, march: 3, april: 4, may: 5, june
  * the exact one, so it is read first; the words are the fallback, and a hand-corrected answer on the Forms page is read the same
  * way. A date that does not parse is left blank rather than guessed at.
  */
-export function sailingDateOf(data) {
+function sailingDateOf(data) {
   const d = data || {};
   const link = String(d.guide_link || '').match(/[?&]d=(\d{4})-(\d{2})-(\d{2})(?:&|$)/);
   const text = String(d.sailing_date || '');
@@ -91,7 +91,7 @@ export function sailingDateOf(data) {
 }
 
 /** The last day that still counts as hot: HOT_MONTHS from today. */
-export function hotCutoff(todayIso) {
+function hotCutoff(todayIso) {
   // The day of the month is held at the end of a shorter month, so May 31 plus nine months is Feb 28, not March 3.
   const [y, m, d] = todayIso.split('-').map(Number);
   const last = new Date(Date.UTC(y, m - 1 + HOT_MONTHS + 1, 0));
