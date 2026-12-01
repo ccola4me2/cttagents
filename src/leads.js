@@ -19,6 +19,7 @@
 import { json, badRequest, notFound, uid, now, clean, cleanText, cleanDate, oneOf, oneOfOrNull, readJson }
   from './util.js';
 import { requireUser } from './auth.js';
+import { tenantFor } from './tenant.js';
 import * as db from './db.js';
 import { layout, sendHtml } from './email.js';
 import { brandForUser } from './brand.js';
@@ -51,6 +52,51 @@ const STAGE_IDS = LEAD_STAGES.map((s) => s.id);
 // form they came in on, since that is what they actually did.
 const GUIDE_SOURCE = /free guide|deal alerts/i;
 const interestOf = (source) => (GUIDE_SOURCE.test(String(source || '')) ? 'guide' : 'request');
+
+// A lead who sails soon is the one worth a call. "Soon" is this many months out: far enough that a booking is still a real
+// possibility, near enough that a guest who has picked a date is shopping rather than dreaming.
+const HOT_MONTHS = 9;
+
+const MONTH_NUMBER = { january: 1, february: 2, march: 3, april: 4, may: 5, june: 6, july: 7, august: 8, september: 9, october: 10,
+  november: 11, december: 12 };
+
+/**
+ * The sailing date somebody chose on a form, as YYYY-MM-DD, or '' when there is none or it cannot be read.
+ *
+ * The guide builder saves the date twice: as words ("Saturday, July 3, 2027") and inside the guide link (d=2027-07-03). The link is
+ * the exact one, so it is read first; the words are the fallback, and a hand-corrected answer on the Forms page is read the same
+ * way. A date that does not parse is left blank rather than guessed at.
+ */
+export function sailingDateOf(data) {
+  const d = data || {};
+  const link = String(d.guide_link || '').match(/[?&]d=(\d{4})-(\d{2})-(\d{2})(?:&|$)/);
+  const text = String(d.sailing_date || '');
+  let y; let m; let day;
+  if (link) { [, y, m, day] = link.map(Number); }
+  else {
+    const iso = text.match(/(\d{4})-(\d{1,2})-(\d{1,2})/);
+    const us = text.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+    const words = text.match(/([A-Za-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})/);
+    if (iso) { y = Number(iso[1]); m = Number(iso[2]); day = Number(iso[3]); }
+    else if (us) { m = Number(us[1]); day = Number(us[2]); y = Number(us[3]); }
+    else if (words) {
+      const key = Object.keys(MONTH_NUMBER).find((n) => n.startsWith(words[1].toLowerCase()) && words[1].length >= 3);
+      if (key) { m = MONTH_NUMBER[key]; day = Number(words[2]); y = Number(words[3]); }
+    }
+  }
+  if (!y || !m || !day || m > 12 || day > 31 || y < 2000 || y > 2100) return '';
+  const back = new Date(Date.UTC(y, m - 1, day));
+  if (back.getUTCMonth() !== m - 1) return '';
+  return back.toISOString().slice(0, 10);
+}
+
+/** The last day that still counts as hot: HOT_MONTHS from today. */
+export function hotCutoff(todayIso) {
+  // The day of the month is held at the end of a shorter month, so May 31 plus nine months is Feb 28, not March 3.
+  const [y, m, d] = todayIso.split('-').map(Number);
+  const last = new Date(Date.UTC(y, m - 1 + HOT_MONTHS + 1, 0));
+  return new Date(Date.UTC(last.getUTCFullYear(), last.getUTCMonth(), Math.min(d, last.getUTCDate()))).toISOString().slice(0, 10);
+}
 
 function shape(r) {
   return {
@@ -173,8 +219,31 @@ export async function handleLeadBoard(request, env) {
   const converted = everyone.filter((l) => l.trips);
   const today = new Date().toISOString().slice(0, 10);
 
+  // When each lead is sailing, from the date they picked on a form (the free guide asks for one). Newest submission wins, so a
+  // corrected answer is the one that counts. The form belongs to the agency, so the agency is the fence; only people already on
+  // this board are given a date, so nobody else's submission is shown.
+  const { results: subRows } = await env.DB.prepare(
+    `SELECT s.contact_id, s.data_json FROM form_submissions s
+      WHERE s.agency_id = ? AND s.contact_id IS NOT NULL AND s.data_json LIKE '%sailing_date%'
+      ORDER BY s.created_at DESC LIMIT 3000`
+  ).bind(tenantFor(env, user)).all().catch(() => ({ results: [] }));
+  const sails = new Map();
+  for (const r of subRows || []) {
+    if (sails.has(r.contact_id)) continue;
+    let parsed = {};
+    try { parsed = JSON.parse(r.data_json || '{}') || {}; } catch { parsed = {}; }
+    sails.set(r.contact_id, sailingDateOf(parsed));
+  }
+  const cutoff = hotCutoff(today);
+  for (const l of everyone) {
+    l.sailsOn = sails.get(l.id) || '';
+    l.hot = !!(l.sailsOn && l.sailsOn >= today && l.sailsOn <= cutoff && l.stage !== 'lost' && l.stage !== 'booked' && !l.trips);
+  }
+  // Within a column the hot ones come first, soonest sailing first; everyone else keeps the order they were in.
+  const hotFirst = (a, b) => (a.hot === b.hot ? 0 : a.hot ? -1 : 1) || (a.hot && b.hot ? a.sailsOn.localeCompare(b.sailsOn) : 0);
+
   const stages = LEAD_STAGES.map((st, i) => {
-    const items = open.filter((l) => l.stage === st.id);
+    const items = open.filter((l) => l.stage === st.id).sort(hotFirst);
     return { ...st, position: i, count: items.length, leads: items, quoteCents: items.reduce((a, l) => a + (l.quoteCents || 0), 0),
       valueCents: items.reduce((a, l) => a + (l.quoteCents ? 0 : (l.valueCents || 0)), 0) };
   });
@@ -189,6 +258,9 @@ export async function handleLeadBoard(request, env) {
     total: open.filter((l) => l.stage !== 'booked').length,
     counts,
     interest,
+    // Live leads sailing within hotMonths months, so the tile and the tag cannot disagree.
+    hot: open.filter((l) => l.hot).length,
+    hotMonths: HOT_MONTHS,
     // The ones who have not been answered. A pipeline exists to produce this
     // number and most of them make it hard to find.
     // Readers are left out of both numbers: a guide signup is emailed, not rung, so it is never owed a call.

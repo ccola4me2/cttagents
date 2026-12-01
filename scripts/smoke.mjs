@@ -1576,6 +1576,10 @@ async function main() {
     'and asking for one kind leaves the other off the board');
     check(both.data?.counts && both.data.counts.request + both.data.counts.guide === both.data.counts.all,
       'with the two counts adding up to everyone', JSON.stringify(both.data?.counts));
+    // Hot is a lead sailing within nine months, read from the date they chose on a form. A lead with no date is never hot.
+    check(both.data?.hotMonths === 9 && Number.isInteger(both.data?.hot)
+      && flatOf(both).every((l) => !l.hot || /^\d{4}-\d{2}-\d{2}$/.test(l.sailsOn || '')),
+    'the board counts the hot leads, and only somebody with a sailing date can be hot', JSON.stringify([both.data?.hot, both.data?.hotMonths]));
   }
 
   // A lead can be marked booked without a reservation: it stays on the board in its own column, is not live, and loses its follow-up.
