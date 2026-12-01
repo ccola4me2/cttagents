@@ -55,7 +55,7 @@ const interestOf = (source) => (GUIDE_SOURCE.test(String(source || '')) ? 'guide
 
 // A lead who sails soon is the one worth a call. "Soon" is this many months out: far enough that a booking is still a real
 // possibility, near enough that a guest who has picked a date is shopping rather than dreaming.
-const HOT_MONTHS = 9;
+const HOT_MONTHS = 3;
 
 const MONTH_NUMBER = { january: 1, february: 2, march: 3, april: 4, may: 5, june: 6, july: 7, august: 8, september: 9, october: 10,
   november: 11, december: 12 };
@@ -92,7 +92,7 @@ function sailingDateOf(data) {
 
 /** The last day that still counts as hot: HOT_MONTHS from today. */
 function hotCutoff(todayIso) {
-  // The day of the month is held at the end of a shorter month, so May 31 plus nine months is Feb 28, not March 3.
+  // The day of the month is held at the end of a shorter month, so Nov 30 plus three months is Feb 28, not March 2.
   const [y, m, d] = todayIso.split('-').map(Number);
   const last = new Date(Date.UTC(y, m - 1 + HOT_MONTHS + 1, 0));
   return new Date(Date.UTC(last.getUTCFullYear(), last.getUTCMonth(), Math.min(d, last.getUTCDate()))).toISOString().slice(0, 10);
