@@ -2107,8 +2107,22 @@ function openPay(ds) {
   payDlg.showModal();
 }
 $('pay-close').addEventListener('click', () => payDlg.close());
+let paySaving = false;
 $('pay-form').addEventListener('submit', async (e) => {
   e.preventDefault();
+  // A second click or Enter while the first is still being recorded would pay the same money twice.
+  if (paySaving) return;
+  paySaving = true;
+  $('pay-save').disabled = true;
+  try {
+    await submitPay();
+  } finally {
+    paySaving = false;
+    $('pay-save').disabled = false;
+  }
+});
+
+async function submitPay() {
   if (editingPayout) {
     try {
       const inputs = [...document.querySelectorAll('#pay-lines [data-payline]')];
@@ -2132,7 +2146,7 @@ $('pay-form').addEventListener('submit', async (e) => {
     errEl.innerHTML = `<div class="notice notice-ok">Recorded as paid.</div>`;
     await load();
   } catch (err) { showError($('pay-err'), err); }
-});
+}
 
 // ---------------------------------------------------------------------------
 // Recording a check
