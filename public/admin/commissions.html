@@ -1930,6 +1930,8 @@ async function load() {
     d.checks.forEach((c) => { c.lineItems = lines[c.id] || []; });
     year = d.year;
     all = null;
+    // A statement that is open was read before this change; read it again so it cannot show what was owed before a payment.
+    if (stmt.advisor) await loadStatement(stmt.advisor);
     await loadRecall();
     $('year').innerHTML = d.years.map((y) => `<option ${y === year ? 'selected' : ''}>${esc(y)}</option>`).join('');
     draw();
@@ -2357,7 +2359,7 @@ function openCheckDialog(existing) {
     l.amount = existing.unmatched_cents > 0 ? plain(existing.unmatched_cents) : '';
     lines = [l];
   } else {
-    ['vendorName', 'reference', 'statement', 'fee', 'feeNote', 'feeKind', 'notes', 'receivedOn'].forEach((k) => { $(k).disabled = false; });
+    ['vendorName', 'reference', 'statement', 'fee', 'feeNote', 'feeKind', 'notes', 'receivedOn', 'payMethod', 'traceNumber'].forEach((k) => { $(k).disabled = false; });
     lines = [blankLine()];
   }
   drawLines();
@@ -2682,8 +2684,22 @@ document.addEventListener('paste', (e) => {
 
 // ---- Saving ---------------------------------------------------------------
 
+let chkSaving = false;
 $('chk-form').addEventListener('submit', async (e) => {
   e.preventDefault();
+  // A second click while the first is still saving would record the same check, and the same money, twice.
+  if (chkSaving) return;
+  chkSaving = true;
+  $('chk-save').disabled = true;
+  try {
+    await submitCheck();
+  } finally {
+    chkSaving = false;
+    $('chk-save').disabled = false;
+  }
+});
+
+async function submitCheck() {
   const err = $('chk-err');
   err.hidden = true;
   const payload = lines.filter((l) => l.bookingId || cents(l.amount)).map((l) => ({
@@ -2739,7 +2755,7 @@ $('chk-form').addEventListener('submit', async (e) => {
     err.textContent = ex.message;
     err.hidden = false;
   }
-});
+}
 
 api('/api/vendors').then((v) => {
   $('vendor-names').innerHTML = (v.vendors || []).map((x) => `<option value="${esc(x.name)}"></option>`).join('');
