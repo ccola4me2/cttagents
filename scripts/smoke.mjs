@@ -714,15 +714,15 @@ async function main() {
     };
     const part = await call(advisor, 'POST', '/api/bookings', {
       clientName: `Tick Part ${stamp}`, supplier: 'Carnival', productType: 'cruise', departDate: isoDay(200),
-      gross: '2000', deposit: '500', depositDue: isoDay(10), finalPaymentDue: isoDay(150), status: 'booked',
+      gross: '2000', deposit: '500', depositDue: isoDay(10), finalPaymentDue: isoDay(150), depositRefundable: 'refundable', status: 'booked',
     });
     const whole = await call(advisor, 'POST', '/api/bookings', {
       clientName: `Tick Whole ${stamp}`, supplier: 'Carnival', productType: 'cruise', departDate: isoDay(40),
-      gross: '2000', deposit: '2000', depositDue: isoDay(2), finalPaymentDue: isoDay(2), status: 'booked',
+      gross: '2000', deposit: '2000', depositDue: isoDay(2), finalPaymentDue: isoDay(2), depositRefundable: 'refundable', status: 'booked',
     });
     const partId = part.data?.booking?.id;
     const wholeId = whole.data?.booking?.id;
-    if (check(partId && wholeId, 'two reservations are made for it', `${part.status} ${whole.status}`)) {
+    if (check(partId && wholeId, 'two reservations are made for it', `${part.status} ${whole.status} ${part.data?.error || ''} ${whole.data?.error || ''}`)) {
       for (const [bid, who, due] of [[partId, `Tick Part ${stamp}`, isoDay(10)], [wholeId, `Tick Whole ${stamp}`, isoDay(2)]]) {
         await call(advisor, 'POST', '/api/tasks', { title: `Deposit due for ${who}`, dueDate: due, bookingId: bid });
         await call(advisor, 'POST', '/api/tasks', { title: `Final payment due for ${who}`, dueDate: due, bookingId: bid });
