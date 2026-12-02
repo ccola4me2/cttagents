@@ -242,7 +242,8 @@ async function saveTermsAndTasks(call, bookingId, body, rows, guests) {
   const who = body.clientName || 'the client';
   const dates = [];
   if (body.depositDue) dates.push([body.depositDue, `Deposit due for ${who}`]);
-  if (body.finalPaymentDue) dates.push([body.finalPaymentDue, `Final payment due for ${who}`]);
+  // The same day as the deposit means one payment, the whole fare, so one task: a second would never have a payment of its own.
+  if (body.finalPaymentDue && body.finalPaymentDue !== body.depositDue) dates.push([body.finalPaymentDue, `Final payment due for ${who}`]);
   for (const r of rows) {
     if (r.date) dates.push([r.date, r.kind === 'amt' ? `Cancelling now costs ${r.value.toFixed(2)} a guest for ${who}` : `Cancelling now costs ${r.value}% for ${who}`]);
   }

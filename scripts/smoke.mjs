@@ -703,6 +703,51 @@ async function main() {
     }
   }
 
+  // ---------------------------------------------- a posted payment ticks its to-do --
+  step('A payment that is posted ticks the to-do that was waiting on it');
+  {
+    const tickTasks = async () => ((await call(advisor, 'GET', `/api/tasks?state=all&q=${encodeURIComponent(stamp)}`)).data?.tasks || []);
+    const postDeposit = async (bid) => {
+      const rs = (await call(advisor, 'GET', `/api/bookings/${bid}/record`)).data?.payments || [];
+      const dep = rs.find((p) => p.kind === 'deposit' && p.payment_class === 'hard');
+      return dep ? call(advisor, 'POST', `/api/payments/${dep.id}/paid`, { paidDate: isoDay(0) }) : null;
+    };
+    const part = await call(advisor, 'POST', '/api/bookings', {
+      clientName: `Tick Part ${stamp}`, supplier: 'Carnival', productType: 'cruise', departDate: isoDay(200),
+      gross: '2000', deposit: '500', depositDue: isoDay(10), finalPaymentDue: isoDay(150), status: 'booked',
+    });
+    const whole = await call(advisor, 'POST', '/api/bookings', {
+      clientName: `Tick Whole ${stamp}`, supplier: 'Carnival', productType: 'cruise', departDate: isoDay(40),
+      gross: '2000', deposit: '2000', depositDue: isoDay(2), finalPaymentDue: isoDay(2), status: 'booked',
+    });
+    const partId = part.data?.booking?.id;
+    const wholeId = whole.data?.booking?.id;
+    if (check(partId && wholeId, 'two reservations are made for it', `${part.status} ${whole.status}`)) {
+      for (const [bid, who, due] of [[partId, `Tick Part ${stamp}`, isoDay(10)], [wholeId, `Tick Whole ${stamp}`, isoDay(2)]]) {
+        await call(advisor, 'POST', '/api/tasks', { title: `Deposit due for ${who}`, dueDate: due, bookingId: bid });
+        await call(advisor, 'POST', '/api/tasks', { title: `Final payment due for ${who}`, dueDate: due, bookingId: bid });
+      }
+      const openOf = (all, who, opening) => all.find((t) => t.title === `${opening} for ${who}`);
+      const before = await tickTasks();
+      check(openOf(before, `Tick Part ${stamp}`, 'Deposit due') && !openOf(before, `Tick Part ${stamp}`, 'Deposit due').done_at
+        && openOf(before, `Tick Whole ${stamp}`, 'Deposit due') && !openOf(before, `Tick Whole ${stamp}`, 'Deposit due').done_at,
+        'the to-dos start out open');
+
+      const paidPart = await postDeposit(partId);
+      const paidWhole = await postDeposit(wholeId);
+      check(paidPart && paidPart.status === 200 && paidWhole && paidWhole.status === 200, 'both deposits are posted',
+        `${paidPart && paidPart.status} ${paidWhole && paidWhole.status}`);
+      const after = await tickTasks();
+      check(openOf(after, `Tick Part ${stamp}`, 'Deposit due')?.done_at,
+        'posting a deposit ticks its "Deposit due" to-do');
+      check(!openOf(after, `Tick Part ${stamp}`, 'Final payment due')?.done_at,
+        'and leaves the final payment to-do open while a final balance is still to come');
+      check(openOf(after, `Tick Whole ${stamp}`, 'Deposit due')?.done_at && openOf(after, `Tick Whole ${stamp}`, 'Final payment due')?.done_at,
+        'a deposit that is the whole fare ticks the final payment to-do too, since there is no final balance to wait for');
+    }
+    for (const bid of [partId, wholeId]) if (bid) await dropBooking(bid);
+  }
+
   // ------------------------------------------------------- part payments --
   step('A payment that arrives in two pieces');
   {

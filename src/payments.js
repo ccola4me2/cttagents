@@ -300,6 +300,40 @@ export async function handlePaymentReminder(request, env, id) {
   return json({ ok: true, sentTo: to });
 }
 
+/**
+ * Tick off the to-do that was waiting on a payment.
+ *
+ * A reservation puts "Deposit due for ..." and "Final payment due for ..." on the task list, and the morning list is made from the
+ * task list. Posting the payment used to leave them open, so the morning list went on asking for money that had already been
+ * recorded. Once the last unpaid vendor deadline of that kind on the reservation is posted, the matching task is done.
+ *
+ * A part payment leaves a line still due, so nothing is ticked until the rest arrives. A deposit that is the whole fare has no final
+ * balance row at all, so the "Final payment due" task, which would never have a payment of its own, goes with it. Only open tasks on
+ * this reservation with those exact openings are touched, and nothing is ever reopened.
+ */
+async function tickPaymentTasks(env, ownerId, bookingId, kind) {
+  if (kind !== 'deposit' && kind !== 'final') return;
+  const stillDue = await env.DB.prepare(
+    `SELECT COUNT(*) AS n FROM booking_payments
+      WHERE booking_id = ? AND user_id = ? AND kind = ? AND payment_class = 'hard' AND paid_date IS NULL`
+  ).bind(bookingId, ownerId, kind).first().catch(() => null);
+  if (!stillDue || stillDue.n > 0) return;
+  const openings = [kind === 'deposit' ? 'Deposit due for %' : 'Final payment due for %'];
+  if (kind === 'deposit') {
+    const finals = await env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM booking_payments WHERE booking_id = ? AND user_id = ? AND kind = 'final'"
+    ).bind(bookingId, ownerId).first().catch(() => null);
+    if (finals && finals.n === 0) openings.push('Final payment due for %');
+  }
+  const ts = now();
+  for (const opening of openings) {
+    await env.DB.prepare(
+      `UPDATE tasks SET done_at = ?, updated_at = ?
+        WHERE booking_id = ? AND user_id = ? AND done_at IS NULL AND title LIKE ?`
+    ).bind(ts, ts, bookingId, ownerId, opening).run().catch(() => null);
+  }
+}
+
 export async function handleCreatePayment(request, env) {
   const { user, response } = await requireUser(request, env);
   if (response) return response;
@@ -323,6 +357,7 @@ export async function handleCreatePayment(request, env) {
 
   const payment = await db.createPayment(env, owner.id, fields);
   await settleCredit(env, owner.id, payment, null);
+  if (fields.paidDate) await tickPaymentTasks(env, owner.id, fields.bookingId, fields.kind);
   await db.logActivity(env, owner.id, 'payment.create',
     db.byHand(
       `${fields.paidDate ? 'Recorded' : 'Scheduled'} ${fields.kind} for ${booking.client_name}`,
@@ -394,6 +429,7 @@ export async function handleUpdatePayment(request, env, id) {
   const payment = await db.updatePayment(env, id, owner.id, fields);
   if (!payment) return notFound('Payment not found.');
   await settleCredit(env, owner.id, payment, existing.credit_id || null);
+  if (fields.paidDate) await tickPaymentTasks(env, owner.id, fields.bookingId, fields.kind);
   // The same resync Mark paid does. Editing a row to fill in its paid date is
   // the other way money gets recorded, and it left the reminder behind: the
   // vendor's line was settled, its soft twin was not, and the balance went on
@@ -571,6 +607,7 @@ export async function handleMarkPaid(request, env, id) {
   }
 
   await syncSoftReminder(env, owner, existing.booking_id, existing.kind);
+  await tickPaymentTasks(env, owner.id, existing.booking_id, existing.kind);
 
   await db.logActivity(env, owner.id, 'payment.paid',
     db.byHand(remainder > 0

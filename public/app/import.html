@@ -852,7 +852,8 @@ async function savePenalties(bookingId, body) {
     const who = body.clientName || 'the client';
     const dates = [];
     if (body.depositDue) dates.push([body.depositDue, `Deposit due for ${who}`]);
-    if (body.finalPaymentDue) dates.push([body.finalPaymentDue, `Final payment due for ${who}`]);
+    // The same day as the deposit means one payment, the whole fare, so one task.
+    if (body.finalPaymentDue && body.finalPaymentDue !== body.depositDue) dates.push([body.finalPaymentDue, `Final payment due for ${who}`]);
     for (const [due, title] of dates.filter(([d]) => d >= today)) {
       try { await api('/api/tasks', { method: 'POST', body: { title, dueDate: due, bookingId } }); } catch { failed.push('a task'); }
     }
