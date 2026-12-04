@@ -228,6 +228,34 @@ async function penaltyRowsFor(call, read) {
 
 const sayDay = (iso) => `${iso.slice(5, 7)}/${iso.slice(8, 10)}/${iso.slice(0, 4)}`;
 
+/**
+ * Which of the to-dos about to be made are not wanted. A payment that is already posted has nothing left to chase, and a to-do
+ * of the same name that is already open on the reservation would only be a second copy of it (a confirmation uploaded again).
+ * Posting the payment first and making the to-do afterwards left "Deposit due" open for money that had already arrived.
+ */
+async function unwantedTasks(call, bookingId, who) {
+  const skip = new Set();
+  try {
+    const rec = await call('GET', `/api/bookings/${encodeURIComponent(bookingId)}/record`);
+    const pays = (rec && rec.payments) || [];
+    for (const [kind, opening] of [['deposit', 'Deposit due for'], ['final', 'Final payment due for']]) {
+      const hard = pays.filter((p) => p.kind === kind && p.payment_class === 'hard');
+      if (hard.length && hard.every((p) => p.paid_date)) skip.add(opening);
+    }
+    // A deposit that is the whole fare is posted as paid with no final balance row, so its final payment to-do is moot too.
+    const deps = pays.filter((p) => p.kind === 'deposit' && p.payment_class === 'hard');
+    if (deps.length && deps.every((p) => p.paid_date) && !pays.some((p) => p.kind === 'final')) skip.add('Final payment due for');
+  } catch { /* nothing known, so nothing skipped */ }
+  const open = new Set();
+  try {
+    const t = await call('GET', `/api/tasks?state=open&q=${encodeURIComponent(`due for ${who}`)}`);
+    for (const x of (t && t.tasks) || []) {
+      if (!x.done_at && (x.booking_id || x.bookingId) === bookingId) open.add(x.title);
+    }
+  } catch { /* the same */ }
+  return { skip, open };
+}
+
 /** Saves the cancellation terms and puts the deposit, the final payment and each cancellation date on the task list. */
 async function saveTermsAndTasks(call, bookingId, body, rows, guests) {
   const failed = [];
@@ -247,7 +275,8 @@ async function saveTermsAndTasks(call, bookingId, body, rows, guests) {
   for (const r of rows) {
     if (r.date) dates.push([r.date, r.kind === 'amt' ? `Cancelling now costs ${r.value.toFixed(2)} a guest for ${who}` : `Cancelling now costs ${r.value}% for ${who}`]);
   }
-  for (const [due, title] of dates.filter(([d]) => d >= today)) {
+  const no = await unwantedTasks(call, bookingId, who);
+  for (const [due, title] of dates.filter(([d, t]) => d >= today && !no.open.has(t) && ![...no.skip].some((o) => t.startsWith(o)))) {
     try { await call('POST', '/api/tasks', { title, dueDate: due, bookingId }); } catch { failed.push('a task'); }
   }
   return failed;
