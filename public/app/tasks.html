@@ -188,7 +188,7 @@ function render(d) {
               t.steps ? `<span class="badge ${t.steps_done === t.steps ? 'badge-green' : 'badge-navy'}">${t.steps_done}/${t.steps} steps</span>` : '',
               t.repeat_rule && t.repeat_rule !== 'none'
                 ? `<span class="badge badge-navy">${esc(t.repeat_rule)}</span>` : '',
-              t.client_name ? esc(t.client_name) : '',
+              t.client_name ? (t.client_id ? `<a class="row-link" href="/app/client?id=${esc(encodeURIComponent(t.client_id))}">${esc(t.client_name)}</a>` : esc(t.client_name)) : '',
               // A task against a reservation opens it. Half of these say "ring
               // them about the balance", and the balance is on that page.
               t.booking_client ? `<a class="row-link" href="/app/reservation?id=${

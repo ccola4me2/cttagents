@@ -923,7 +923,7 @@ function mountTodo(sidebar, user) {
           aria-label="Mark the follow-up with ${esc(t.client_name)} done">
         <span>
           <span class="t">${esc(t.title)}</span>
-          <span class="who">${esc(t.client_name)}</span>
+          <span class="who"><a class="row-link" href="${esc(openTarget(t).href)}">${esc(t.client_name)}</a></span>
           <span class="marks">
             <span class="when${late ? ' late' : ''}">${esc(whenWords(t.due_date))}</span>
             <span class="tag">Lead</span>
@@ -933,8 +933,8 @@ function mountTodo(sidebar, user) {
         </span>
       </label>
       <div class="row-tools">
-        <a class="pin" href="/app/leads" aria-label="Open the lead board"
-           title="Open the lead board">
+        <a class="pin" href="${esc(openTarget(t).href)}" aria-label="${esc(openTarget(t).label)}"
+           title="${esc(openTarget(t).label)}">
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
                stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M5 12h13m-5-5 5 5-5 5"/></svg>
@@ -984,6 +984,18 @@ function mountTodo(sidebar, user) {
     </li>`;
   }
 
+  /**
+   * Where a row on this list goes when somebody wants the thing it is about: the lead, the reservation, the client or the group.
+   * Nothing at all for a task that is about nobody, since there is nowhere to go.
+   */
+  function openTarget(t) {
+    if (t.lead) return { href: `/app/client?id=${encodeURIComponent(t.client_id)}`, label: `Open ${t.client_name || 'the lead'}` };
+    if (t.booking_id) return { href: `/app/reservation?id=${encodeURIComponent(t.booking_id)}`, label: 'Open the reservation' };
+    if (t.client_id) return { href: `/app/client?id=${encodeURIComponent(t.client_id)}`, label: `Open ${t.client_name || 'the client'}` };
+    if (t.group_id) return { href: `/app/group?id=${encodeURIComponent(t.group_id)}`, label: 'Open the group' };
+    return null;
+  }
+
   function row(t) {
     const late = t.due_date && t.due_date < today;
     if (t.lead) return leadRow(t, late);
@@ -992,6 +1004,7 @@ function mountTodo(sidebar, user) {
     // first one that exists: three of these on one line is a paragraph, and
     // the drawer is meant to be scanned.
     const about = [t.client_name, t.booking_client, t.group_name].filter(Boolean)[0];
+    const to = openTarget(t);
     const marks = [
       t.due_date
         ? `<span class="when${late ? ' late' : ''}">${esc(whenWords(t.due_date))}${
@@ -1012,11 +1025,15 @@ function mountTodo(sidebar, user) {
           ${settled.has(t.id) ? 'checked' : ''}>
         <span>
           <span class="t">${esc(t.title)}</span>
-          ${about ? `<span class="who">${esc(about)}</span>` : ''}
+          ${about ? `<span class="who">${to ? `<a class="row-link" href="${esc(to.href)}">${esc(about)}</a>` : esc(about)}</span>` : ''}
           ${marks ? `<span class="marks">${marks}</span>` : ''}
         </span>
       </label>
       <div class="row-tools">
+        ${to ? `<a class="pin" href="${esc(to.href)}" aria-label="${esc(to.label)}" title="${esc(to.label)}">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+               stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M5 12h13m-5-5 5 5-5 5"/></svg></a>` : ''}
         <button type="button" class="pin${t.pinned_at ? ' on' : ''}" data-pin="${esc(t.id)}"
           aria-pressed="${Boolean(t.pinned_at)}" aria-label="${t.pinned_at ? 'Unpin' : 'Pin'} ${esc(t.title)}">
           <svg viewBox="0 0 24 24" width="14" height="14" fill="${t.pinned_at ? 'currentColor' : 'none'}"
