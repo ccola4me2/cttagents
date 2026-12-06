@@ -280,7 +280,19 @@ const shape = (r) => {
 export async function handleListInbox(request, env) {
   const { user, response } = await requireUser(request, env);
   if (response) return response;
-  if (borrowedSeat(user)) return badRequest('Stop working as an advisor first. Their inbox is theirs.');
+  if (borrowedSeat(user)) {
+    // An owner showing an advisor how forwarding works may see the advisor's address.
+    // What is waiting in the inbox stays the advisor's, so no items go out.
+    const domain = inviteDomain(env);
+    return json({
+      items: [],
+      acting: true,
+      ready: Boolean(domain),
+      address: addressOf(env, user),
+      why: domain ? null
+        : 'Forwarding is not set up for this portal yet. The office has to point an address at it first.',
+    });
+  }
 
   const { results } = await env.DB.prepare(
     `SELECT id, from_addr, subject, source, summary_json, created_at FROM inbox_confirmations

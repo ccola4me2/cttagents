@@ -660,12 +660,15 @@ async function loadInbox() {
     addr.innerHTML = `<div style="display:flex;gap:.6rem;align-items:center;flex-wrap:wrap;">
         <code id="inbox-addr" style="font-size:.92rem;">${esc(d.address)}</code>
         <button class="btn btn-ghost btn-sm" type="button" id="inbox-copy">Copy</button></div>
-      <p class="field-hint" style="margin:.5rem 0 0;">This address is yours alone. Anyone who has it can send to
-        it, so keep it to yourself.</p>`;
+      <p class="field-hint" style="margin:.5rem 0 0;">${d.acting
+        ? 'This is the address of the advisor you are working as. What they forward stays in their own inbox, which only they can open.'
+        : 'This address is yours alone. Anyone who has it can send to it, so keep it to yourself.'}</p>`;
     document.getElementById('inbox-copy').addEventListener('click', async (e) => {
       try { await navigator.clipboard.writeText(d.address); e.target.textContent = 'Copied'; }
       catch { e.target.textContent = 'Select it and copy'; }
     });
+  } else if (d.acting) {
+    addr.innerHTML = '<p class="muted" style="margin:0;">This advisor has not made their address yet. They get it by opening this page themselves.</p>';
   } else {
     addr.innerHTML = '<button class="btn btn-secondary btn-sm" type="button" id="inbox-make">Get my address</button>';
     document.getElementById('inbox-make').addEventListener('click', async (e) => {
@@ -686,7 +689,7 @@ async function loadInbox() {
         <span><button class="btn btn-primary btn-sm" data-review="${esc(it.id)}">Make the reservation</button>
           <button class="btn btn-ghost btn-sm" data-dismiss="${esc(it.id)}">Dismiss</button></span></div></li>`;
     }).join('')}</ul>`
-    : (d.ready && d.address ? '<p class="muted" style="margin:0;">Nothing waiting.</p>' : '');
+    : (d.acting ? '' : (d.ready && d.address ? '<p class="muted" style="margin:0;">Nothing waiting.</p>' : ''));
 
   list.querySelectorAll('[data-review]').forEach((b) => b.addEventListener('click', async () => {
     b.disabled = true;
