@@ -390,6 +390,16 @@ export async function handleListGroups(request, env) {
   });
   await useSheetCounts(env, user, groups);
 
+  // Who is waiting on an answer, so the advisor whose group it is sees it from the list and not only by opening each group.
+  try {
+    const { results: asks } = await env.DB.prepare(
+      `SELECT a.group_id, COUNT(*) AS n FROM group_access a
+        WHERE a.status = 'pending' AND a.agency_id = ? GROUP BY a.group_id`
+    ).bind(user.agency_id || '').all();
+    const asking = new Map((asks || []).map((x) => [x.group_id, x.n]));
+    for (const g of groups) g.pending_requests = g.user_id === user.id || user.role === 'admin' ? (asking.get(g.id) || 0) : 0;
+  } catch { /* the list is the same without it */ }
+
   const today = new Date().toISOString().slice(0, 10);
   const open = groups.filter((g) => g.status === 'open');
   return json({

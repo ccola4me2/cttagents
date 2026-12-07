@@ -30,6 +30,7 @@
         </select>
       </div>
       <section class="card" id="panel"><p class="spinner">Loading groups...</p></section>
+      <section class="card" id="others" hidden style="margin-top:1.5rem;"></section>
     </div>
   </div>
 </div>
@@ -86,6 +87,7 @@ function render(d) {
           <div class="muted">${esc([g.group_code, g.product_name].filter(Boolean).join(' / '))}</div>
           ${clashes.has(g.group_code) ? '<div><span class="badge badge-red">code used twice</span></div>' : ''}
           ${g.registration_open || g.ctt_open ? '<div><span class="badge badge-green">taking sign-ups</span></div>' : ''}
+          ${g.pending_requests ? `<div><a class="badge badge-amber" href="${href}">${g.pending_requests} advisor${g.pending_requests === 1 ? '' : 's'} asking to sell</a></div>` : ''}
           ${me.desk ? '' : `<div><span class="badge ${g.selling === 'open' ? 'badge-green' : g.selling === 'request' ? 'badge-amber' : 'badge-navy'}">${
   g.selling === 'open' ? 'Open to agency' : g.selling === 'request' ? 'By request' : 'Private'}</span></div>`}</td>
         ${showAdvisor ? `<td class="muted">${esc(g.advisor_name || '-')}</td>` : ''}
@@ -114,6 +116,48 @@ async function load() {
 
 statusFilter.addEventListener('change', load);
 
+// Groups other advisors in the agency are selling: the open ones any advisor may sell into, and the ones that
+// take requests, with where this advisor's request stands. Owners have the advisor picker for this.
+const others = document.getElementById('others');
+async function loadOthers() {
+  if (me.desk || me.role === 'admin') return;
+  let list = [];
+  try { list = ((await api('/api/groups/bookable')).groups || []).filter((g) => !g.mine && g.selling !== 'private'); }
+  catch { return; }
+  if (!list.length) { others.hidden = true; return; }
+  others.hidden = false;
+  const state = (g) => (g.selling === 'open' ? '<span class="badge badge-green">Open to every advisor</span>'
+    : g.access === 'approved' ? '<span class="badge badge-green">You can sell into it</span>'
+    : g.access === 'pending' ? '<span class="badge badge-amber">Waiting for an answer</span>'
+    : g.access === 'declined' ? '<span class="badge badge-red">Not approved</span>'
+    : '<span class="badge badge-amber">By request</span>');
+  const action = (g) => (g.selling === 'request' && (g.access === 'none' || g.access === 'declined')
+    ? `<button class="btn btn-primary btn-sm" type="button" data-ask="${esc(g.id)}">${g.access === 'declined' ? 'Ask again' : 'Request access'}</button>` : '');
+  others.innerHTML = `<div style="padding:1rem 1rem .25rem;"><h2 style="margin:0;font-size:1.05rem;">Groups other advisors are selling</h2>
+      <p class="muted" style="margin:.25rem 0 0;">Open groups take your reservations straight away. For the rest, ask the advisor who holds the group, and this list shows where your request stands.</p></div>
+    <div id="others-err"></div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Group</th><th>Advisor</th><th>Vendor</th><th>Departing</th><th class="num">Left</th><th></th><th></th></tr></thead>
+      <tbody>${list.map((g) => `<tr>
+        <td><span class="name">${esc(g.name)}</span>
+          <div class="muted">${esc(g.code || '')}</div>
+          ${g.notes ? `<div class="muted" style="max-width:34rem;">${esc(g.notes)}</div>` : ''}</td>
+        <td class="muted">${esc(g.advisor || '-')}</td>
+        <td>${esc(g.vendor || '-')}</td>
+        <td>${esc(short(g.departs))}</td>
+        <td class="num"><strong>${g.left}</strong></td>
+        <td>${state(g)}</td>
+        <td class="num">${action(g)}</td></tr>`).join('')}</tbody></table></div>`;
+  others.querySelectorAll('[data-ask]').forEach((b) => b.addEventListener('click', async () => {
+    b.disabled = true;
+    try {
+      await api(`/api/groups/${encodeURIComponent(b.dataset.ask)}/access-request`, { method: 'POST', body: {} });
+      await loadOthers();
+    } catch (e) { showError(document.getElementById('others-err'), e); b.disabled = false; }
+  }));
+}
+
 await load();
+await loadOthers();
 </script>
 </body></html>
