@@ -1042,7 +1042,8 @@ export async function handleCommissionDesk(request, env) {
               COALESCE((SELECT SUM(r.amount_cents) FROM commission_receipts r
                          WHERE r.booking_id = b.id AND r.user_id = b.user_id), 0) AS received_cents
          FROM bookings b LEFT JOIN users u ON u.id = b.user_id
-        WHERE ${scopeB.sql} AND b.status IN ('booked','travelled') AND b.commission_cents > 0
+        WHERE ${scopeB.sql} AND b.status IN ('booked','travelled')
+          AND (b.commission_cents > 0 OR EXISTS (SELECT 1 FROM commission_receipts x WHERE x.booking_id = b.id))
           AND b.commission_status != 'none'
         ORDER BY COALESCE(b.return_date, b.depart_date, '9999-12-31') ASC
         LIMIT 3000`

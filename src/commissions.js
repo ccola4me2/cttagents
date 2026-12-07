@@ -70,7 +70,10 @@ export async function handleListCommissions(request, env) {
   // business until its turn. See paydates.js.
   const shown = receiptShown('r', scope.hideAfter);
   const statusNow = statusShown('b', scope.hideAfter);
-  const where = [scoped.sql, "b.status IN ('booked','travelled')", 'b.commission_cents > 0'];
+  // A reservation whose expected commission was never entered still belongs here once money has arrived for it:
+  // leaving it out made a received line vanish from the advisor's statement and the pay run.
+  const where = [scoped.sql, "b.status IN ('booked','travelled')",
+    '(b.commission_cents > 0 OR EXISTS (SELECT 1 FROM commission_receipts x WHERE x.booking_id = b.id))'];
   const binds = [...scoped.binds];
   if (status) {
     where.push(`${statusNow} = ?`);
