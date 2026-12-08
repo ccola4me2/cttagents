@@ -372,6 +372,10 @@ ${head}
     background:#eef5fb;border-left:3px solid var(--navy)}
   .extra-guests span{font-size:.88rem;color:var(--ink)}
   .extra-guests b{font-size:1rem;color:var(--navy)}
+  .cabin-price{margin:.75rem 0 0;display:flex;justify-content:space-between;align-items:baseline;gap:1rem;padding:.55rem .8rem;border-radius:8px;
+    background:#f3f7fb;border-top:1px solid var(--line)}
+  .cabin-price span{font-size:.9rem;color:var(--ink)}
+  .cabin-price b{font-size:1.08rem;color:var(--navy);font-variant-numeric:tabular-nums}
   .rate-foot{display:flex;justify-content:space-between;align-items:center;gap:.8rem;
              flex-wrap:wrap;margin-top:.7rem}
   .left{display:inline-block;font-size:.72rem;font-weight:700;letter-spacing:.06em;
@@ -731,6 +735,20 @@ export function occupancyWords(text) {
   return `${kind} occupancy: ${parts.join(' and ')}`;
 }
 
+/**
+ * What one whole cabin costs, taxes and fees included: the first two guests at the main price, anybody beyond them at their own, and
+ * everybody paying the tax. A solo rate is one guest. Zero when the grade has no price yet. Returns the guest count too, so the page can
+ * say how many people the figure is for.
+ */
+export function cabinPrice(r) {
+  const base = Number(r.per_guest_cents) || 0;
+  if (!base) return { cents: 0, guests: 0 };
+  const tax = Number(r.taxes_cents) || 0;
+  if (/single/i.test(String(r.occupancy || ''))) return { cents: base + tax, guests: 1 };
+  const more = extraGuestsOf(r);
+  return { cents: 2 * (base + tax) + more.reduce((n, e) => n + e.cents + tax, 0), guests: 2 + more.length };
+}
+
 const ordinalOf = (n) => `${n}${({ 1: 'st', 2: 'nd', 3: 'rd' })[n] || 'th'}`;
 
 export function rateCards(rates, base, state, contact = {}) {
@@ -741,7 +759,7 @@ export function rateCards(rates, base, state, contact = {}) {
   const open = state === 'open' || state === 'full';
   return `<div class="card"><h2>Cabins and rates</h2>
     <p class="muted" style="margin:-.4rem 0 .7rem;">Prices are per guest and include taxes and
-      fees. Gratuities are not included, and neither is anything bought separately. The trip is
+      fees, and each cabin shows what the whole cabin comes to. Gratuities are not included, and neither is anything bought separately. The trip is
       paid to the travel supplier through us, and never on this page.</p>${
   // Said only when it is true of every cabin on offer: a group that does sell a solo rate must not be told it has none.
   rates.some((r) => /single/i.test(String(r.occupancy || ''))) ? '' : `<p class="occ-note"><b>Occupancy.</b> Every stateroom is offered at a minimum
@@ -755,6 +773,9 @@ export function rateCards(rates, base, state, contact = {}) {
       ? `<div class="extra-guests">${more.map((e) => `<div><span>${ordinalOf(e.nth)} guest${e.kind ? ` (${e.kind})` : ''}</span><b>${
         esc(money(e.cents + (Number(r.taxes_cents) || 0)))}</b></div>`).join('')}</div>`
       : '';
+    const cabin = out ? { cents: 0 } : cabinPrice(r);
+    const wholeCabin = cabin.cents
+      ? `<div class="cabin-price"><span>Whole cabin, ${cabin.guests} guest${cabin.guests === 1 ? '' : 's'}</span><b>${esc(money(cabin.cents))}</b></div>` : '';
     const price = !out && r.per_guest_cents
       ? `<span class="price">${money(r.per_guest_cents + (Number(r.taxes_cents) || 0))}<span class="unit">per guest</span><span class="per">guests 1 and 2</span></span>`
       : '<span class="price call">Call for pricing</span>';
@@ -767,6 +788,7 @@ export function rateCards(rates, base, state, contact = {}) {
       <div class="rate-top"><div class="rate-name"><b>${esc(r.room_type)}</b>${occupancy ? `<span class="occ">${esc(occupancy)}</span>` : ''}</div>
         ${price}</div>
       ${extras}
+      ${wholeCabin}
       ${action ? `<div class="rate-foot">${action}</div>` : ''}
     </div>`;
   }).join('')
@@ -1144,7 +1166,9 @@ export function ratePicker(rates, wanted = '') {
     const out = r.metered && r.left === 0;
     // What a guest pays for the cabin, taxes and fees included, as the page says everywhere.
     const all = !out && r.per_guest_cents ? r.per_guest_cents + (Number(r.taxes_cents) || 0) : 0;
-    const priceLine = all ? `${money(all)} per guest, taxes and fees included` : 'Call for pricing';
+    const cabin = out ? { cents: 0 } : cabinPrice(r);
+    const priceLine = all ? `${money(all)} per guest, taxes and fees included${
+      cabin.cents ? `<br>Whole cabin for ${cabin.guests} guest${cabin.guests === 1 ? '' : 's'}: <b>${money(cabin.cents)}</b>` : ''}` : 'Call for pricing';
     const occupancy = occupancyWords(r.occupancy);
     return `<label class="pick${out ? ' gone' : ''}">
       <input type="radio" name="rate" value="${esc(r.id)}"${out ? ' disabled' : ''}${
