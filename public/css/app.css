@@ -1765,6 +1765,13 @@ code { overflow-wrap: anywhere; }
   .rates-grid .total { grid-column: 1 / -1; margin-top: .25rem; padding-top: .35rem; border-top: 1px solid var(--navy-100); }
 }
 
+/* The whole-group line under the rates: set apart from the rows, and on a phone laid out like the others without empty cells. */
+.rates-grid tfoot td { border-top: 2px solid var(--navy-100); background: var(--navy-50, transparent); }
+@media (max-width: 640px) {
+  .rates-grid tfoot { display: block; }
+  .rates-grid tfoot td:empty { display: none; }
+}
+
 /* The "what is on the page" summary on a group: a label and what it holds. The value may be a long web address, so it may break anywhere
    instead of pushing the whole page wider than the card, or than a phone. */
 .onpage-row { display: grid; grid-template-columns: 11rem minmax(0, 1fr); gap: .2rem 1rem; padding: .7rem 0; border-top: 1px solid var(--navy-100); }

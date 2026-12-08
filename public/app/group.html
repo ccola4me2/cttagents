@@ -500,19 +500,36 @@ function drawRates(rates) {
     return `${lead}${more.map((e) =>
       `<span class="pg-extra"><span>${ordinalOf(e.nth)} guest${e.kind ? ` (${e.kind})` : ''}</span><b>${cash(e.cents)}</b></span>`).join('')}`;
   };
+  // The vendor's Total is for every cabin on the row. A row of three balconies is one line, so what one cabin costs
+  // is shown beside it: the row's total shared across its cabins, with "about" where the cents do not divide evenly.
+  const totalOf = (r) => Number(get(r, 'total_cents', 'totalCents')) || 0;
+  const perCabin = (r) => {
+    const n = Number(r.cabins) || 0;
+    const t = totalOf(r);
+    if (!n || !t) return '';
+    return `${t % n ? 'about ' : ''}${cash(Math.round(t / n))}`;
+  };
+  const sum = rates.reduce((a, r) => ({ cabins: a.cabins + (Number(r.cabins) || 0), guests: a.guests + (Number(r.guests) || 0), total: a.total + totalOf(r) }),
+    { cabins: 0, guests: 0, total: 0 });
   host.innerHTML = `<p class="label" style="margin:1.2rem 0 .5rem;">Rates the vendor quoted</p>
     <div class="rates-wrap"><table class="rates-grid">
-      <thead><tr><th>Room type</th><th class="num">Cabins</th><th class="num">Guests</th><th class="num">Price</th><th class="num">Tax</th><th class="num">Total</th></tr></thead>
+      <thead><tr><th>Room type</th><th class="num">Cabins</th><th class="num">Guests</th><th class="num">Price</th><th class="num">Tax</th><th class="num">Per cabin</th><th class="num">Total, all cabins</th></tr></thead>
       <tbody>${rates.map((r) => `<tr>
         <td class="room">${esc(r.room_type || r.roomType || '')}${
           (r.occupancy) ? `<span class="muted">${esc(r.occupancy)}</span>` : ''}</td>
         <td class="num" data-label="Cabins">${r.cabins || 0}</td><td class="num" data-label="Guests">${r.guests || 0}</td>
         <td class="num perguest${extraGuestsOf(r).length ? ' has-extra' : ''}" data-label="Price">${perGuest(r)}</td>
         <td class="num" data-label="Tax">${cash(get(r, 'taxes_cents', 'taxesCents'))}</td>
-        <td class="num total" data-label="Total">${cash(get(r, 'total_cents', 'totalCents'))}${
+        <td class="num" data-label="Per cabin"><strong>${perCabin(r)}</strong></td>
+        <td class="num total" data-label="Total, all cabins">${cash(totalOf(r))}${
           r.reconciles === false
             ? '<span class="muted" style="color:#b3382a;display:block;">does not add up</span>' : ''}</td></tr>`).join('')}</tbody>
-    </table></div>`;
+      <tfoot><tr><td class="room"><strong>Whole group</strong></td>
+        <td class="num" data-label="Cabins"><strong>${sum.cabins}</strong></td><td class="num" data-label="Guests"><strong>${sum.guests}</strong></td>
+        <td></td><td></td><td></td>
+        <td class="num total" data-label="Total, all cabins"><strong>${cash(sum.total)}</strong></td></tr></tfoot>
+    </table></div>
+    <p class="field-hint" style="margin:.4rem 0 0;">Per cabin is what one cabin on that row costs, tax included. Gratuities and any other add-ons on the proposal are not in these figures.</p>`;
 }
 
 /**
