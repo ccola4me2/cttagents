@@ -181,6 +181,9 @@ textarea { min-height: 90px; resize: vertical; }
    this only ever showed up on rows with a date in them. */
 .field-row > * { min-width: 0; }
 @media (max-width: 620px) { .field-row { grid-template-columns: 1fr; } }
+/* First, middle and last name sit on one row. */
+.field-row.name-row { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 620px) { .field-row.name-row { grid-template-columns: 1fr; } }
 /* The label above the value rather than beside it. At 120px plus a gap the
    value column is under two hundred pixels on a phone, which turns an email
    address into three lines and a client's answer to "what does a good day
