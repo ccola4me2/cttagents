@@ -2252,8 +2252,9 @@ const STATUS_TONE = { quoted: 'badge-navy', booked: 'badge-green', travelled: 'b
 function render() {
   const b = d.booking;
   document.getElementById('client').innerHTML =
-    `<a href="/app/client?name=${encodeURIComponent(b.client_name)}"
-        style="color:inherit;text-decoration:none;border-bottom:2px solid var(--navy-100);">${esc(b.client_name)}</a>`;
+    `<a href="${b.client_id ? `/app/client?id=${encodeURIComponent(b.client_id)}` : `/app/client?name=${encodeURIComponent(b.client_name)}`}"
+        title="Open ${esc(b.client_name)}'s client page"
+        style="color:var(--teal-600, #0b7285);text-decoration:underline;text-underline-offset:4px;text-decoration-thickness:2px;">${esc(b.client_name)}</a>`;
   document.getElementById('sub').innerHTML = [
     b.supplier ? esc(b.supplier) : '',
     b.product_name ? esc(b.product_name) : '',

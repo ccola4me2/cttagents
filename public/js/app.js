@@ -300,7 +300,6 @@ const NAV = [
       { href: '/app/import-clients', label: 'Import clients' },
       { href: '/app/households', label: 'Households' },
       { href: '/app/pipeline', label: 'Reservation board' },
-      { href: '/app/segments', label: 'Lists' },
       { href: '/app/broadcasts', label: 'Emails' },
       { href: '/app/tasks', label: 'To do' },
       { href: '/app/hotlists', label: 'Who to call' },
@@ -345,6 +344,8 @@ const NAV = [
   {
     hub: 'Report', icon: I.chart, items: [
       { href: '/app/reports', label: 'Production' },
+      // A list is a report of who to reach, so it sits with the other reports.
+      { href: '/app/segments', label: 'Lists' },
       { href: '/app/goals', label: 'Targets' },
       // The whole agency's targets: an owner sees the line and sets them, nobody else is offered it.
       { href: '/app/corporate-targets', label: 'Corporate targets', agencyOwner: true },

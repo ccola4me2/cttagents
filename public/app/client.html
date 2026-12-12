@@ -518,20 +518,30 @@ function render(d) {
     ? `<a class="btn btn-primary btn-sm"
         href="/app/new?client=${encodeURIComponent(c.name)}">Add a reservation</a>` : '';
 
-  document.getElementById('trips').innerHTML = d.bookings.length
-    ? `<div class="table-wrap"><table>
-        <thead><tr><th>Departing</th><th>Vendor</th><th>Trip</th><th>Status</th>
-          <th class="num">Value</th></tr></thead>
-        <tbody>${d.bookings.map((b) => `<tr>
-          <td><a class="name" href="/app/reservation?id=${esc(b.id)}">${esc(short(b.depart_date))}</a>
+  // One table for each stage, so what is coming up is not buried under what is over. The reservation number comes first and is the
+  // link: it is what an advisor reads off a vendor's email, and a date was a poor thing to click.
+  const tripRow = (b) => `<tr>
+          <td><a class="name" href="/app/reservation?id=${esc(b.id)}">${esc(b.confirmation_number || 'No number yet')}</a>
+            <div class="muted">${esc(b.supplier || '-')}</div></td>
+          <td>${esc(short(b.depart_date))}
             <div class="muted">${b.return_date ? 'back ' + esc(short(b.return_date)) : ''}</div></td>
-          <td>${esc(b.supplier || '-')}
-            <div class="muted">${esc(b.confirmation_number || '')}</div></td>
-          <td>${esc(b.product_name || b.destination || '-')}</td>
-          <td><span class="badge ${STATUS_TONE[b.status] || 'badge-navy'}">${esc(b.status)}</span>${
+          <td>${esc(b.product_name || b.destination || '-')}${
             b.as_traveller ? `<div class="muted">travelling, booked by ${esc(b.client_name || 'someone else')}</div>` : ''}</td>
           <td class="num">${b.as_traveller ? '<span class="muted">-</span>' : money(b.gross_cents)}</td>
-        </tr>`).join('')}</tbody></table></div>`
+        </tr>`;
+  const STAGES = [['booked', 'Booked'], ['quoted', 'Quoted'], ['travelled', 'Travelled'], ['cancelled', 'Cancelled']];
+  const known = new Set(STAGES.map(([k]) => k));
+  const parts = STAGES.map(([key, label]) => {
+    const rows = d.bookings.filter((b) => (known.has(b.status) ? b.status === key : key === 'booked'));
+    if (!rows.length) return '';
+    return `<p class="label" style="margin:1rem 1rem .4rem;"><span class="badge ${STATUS_TONE[key] || 'badge-navy'}">${label}</span>
+        <span class="muted">${rows.length}</span></p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Reservation #</th><th>Departing</th><th>Trip</th><th class="num">Value</th></tr></thead>
+        <tbody>${rows.map(tripRow).join('')}</tbody></table></div>`;
+  }).join('');
+  document.getElementById('trips').innerHTML = d.bookings.length
+    ? parts
     : '<div class="empty"><p>No reservations on file.</p></div>';
 
   document.getElementById('credits').innerHTML = d.credits.length

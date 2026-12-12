@@ -360,9 +360,9 @@ const PANELS = {
   // "this passport will be refused"; the other is "nobody has asked". Mixing
   // them would put a certainty and a question under the same heading.
   documents: () => widget('Before they travel', null, [
-    { key: 'expiring', label: 'Will be refused', render: () =>
+    { key: 'expiring', label: 'Passport too close to expiring', render: () =>
       documentTable((d.documents || []).filter((r) => r.kind === 'expiring'),
-        'No passport on file expires too close to a trip.') },
+        'No passport on file expires too close to a trip. A passport must be good for six months after the trip.') },
     { key: 'unknown', label: 'Nothing on file', render: () =>
       documentTable((d.documents || []).filter((r) => r.kind === 'unknown'),
         'Every traveller leaving in the next few months has a passport recorded.') },
