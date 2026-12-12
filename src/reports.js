@@ -388,8 +388,11 @@ export async function handleProduction(request, env) {
   const fare = await db.cruiseFareByVendorYears(env, scope, {
     today: dayInZone(vendorZone, 0), zone: vendorZone, includePersonal });
 
+  const farePurchase = await db.cruiseFareByVendorPurchase(env, scope, {
+    today: dayInZone(vendorZone, 0), zone: vendorZone, includePersonal });
+
   return json({
-    months, since, byMonth, vendors, purchase, fare, stats, cashflow, payments: payStats, collectionRate,
+    months, since, byMonth, vendors, purchase, fare, farePurchase, stats, cashflow, payments: payStats, collectionRate,
     // What was actually asked for, so the screen can say it rather than
     // keeping its own copy of the range and drifting from it.
     from: since, to: until, by, custom: Boolean(from || to),

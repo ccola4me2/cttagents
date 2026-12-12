@@ -463,6 +463,39 @@ try {
 document.getElementById('fare-window').value = fareWindow;
 
 /**
+ * Cruise fare by the year the booking was taken, whenever the trip sails: this month, last year and this year, each with how many
+ * bookings are behind it. The menu on the card moves the sailing-year table above and not this one, which has its own columns.
+ */
+function farePurchaseView(p, headingHtml) {
+  const rows = p && p.rows ? p.rows.filter((r) => r.mtd.n || p.years.some((y) => r.years[y].n)) : [];
+  if (!rows.length) return { html: '', report: null };
+  const yrs = p.years;
+  const n = (c) => (c ? `<div class="muted" style="font-size:.74rem;">${c} ${c === 1 ? 'booking' : 'bookings'}</div>` : '');
+  const cell = (x) => `<td class="num">${x.fareCents ? money(x.fareCents) : '<span class="muted">-</span>'}${n(x.n)}</td>`;
+  const tot = (f, c) => `<td class="num"><strong>${money(f)}</strong>${n(c)}</td>`;
+  const sumF = (get) => rows.reduce((a, r) => a + get(r).fareCents, 0);
+  const sumN = (get) => rows.reduce((a, r) => a + get(r).n, 0);
+  const cols = [(r) => r.mtd, ...yrs.map((y) => (r) => r.years[y])];
+  const heads = ['Booked this month', ...yrs.map((y) => `Booked in ${y}`)];
+  const html = `${headingHtml}<p class="field-hint" style="margin:0 0 .8rem;">Commissionable cruise fare by the year the booking was taken, whenever the trip sails.
+      Taxes, port fees, gratuities and insurance are not in the fare.</p>
+    <div class="table-wrap"><table class="grid">
+      <thead><tr><th>Vendor</th>${heads.map((h) => `<th class="num">${esc(h)}</th>`).join('')}</tr></thead>
+      <tbody>${rows.map((r) => `<tr><td>${esc(r.vendor)}</td>${cols.map((g) => cell(g(r))).join('')}</tr>`).join('')}</tbody>
+      <tfoot><tr><td><strong>All vendors</strong></td>${cols.map((g) => tot(sumF(g), sumN(g))).join('')}</tr></tfoot>
+    </table></div>`;
+  const cents = (c) => (c / 100).toFixed(2);
+  return {
+    html,
+    report: {
+      columns: ['Sales by purchase', ...heads.flatMap((h) => [`${h} bookings`, `${h} cruise fare`])],
+      rows: rows.map((r) => [r.vendor, ...cols.flatMap((g) => [g(r).n, cents(g(r).fareCents)])]),
+      total: ['All vendors', ...cols.flatMap((g) => [sumN(g), cents(sumF(g))])],
+    },
+  };
+}
+
+/**
  * The commissionable cruise fare by vendor, by the year the trips sail, with how many reservations are behind each figure.
  * Fare here is the priced lines marked commissionable on each reservation, which is what a vendor counts toward a level;
  * taxes, port fees, gratuities and insurance are not in it. A reservation with no price breakdown has no fare to count, and the
@@ -480,9 +513,11 @@ function drawFare(data) {
   const win = fareWindow;
   const part = (r, y) => (r.years[y] ? r.years[y][win] : { n: 0, fareCents: 0 });
   const rows = v.rows.filter((r) => years.some((y) => part(r, y).n));
+  const heading = (t, first) => `<h3 style="margin:${first ? '0' : '1.6rem'} 0 .3rem;font-size:1rem;">${t}</h3>`;
+  const purchase = farePurchaseView(data.farePurchase, heading('Sales by purchase', false));
   if (!rows.length) {
-    host.innerHTML = '<p class="muted" style="margin:0;">Nothing booked in that period.</p>';
-    fareReport = null;
+    host.innerHTML = `${heading('Sales by departure', true)}<p class="muted" style="margin:0;">Nothing booked in that period.</p>${purchase.html}`;
+    fareReport = purchase.report ? { departure: null, purchase: purchase.report } : null;
     return;
   }
   const bookings = (r) => years.reduce((a, y) => a + part(r, y).n, 0);
@@ -495,7 +530,7 @@ function drawFare(data) {
   const allF = rows.reduce((n, r) => n + fare(r), 0);
   const note = { all: 'Everything on the books for each sailing year.',
     ytd: 'Only reservations taken since January 1.', mtd: 'Only reservations taken since the first of this month.' }[win];
-  host.innerHTML = `<p class="field-hint" style="margin:0 0 .8rem;">Commissionable cruise fare by the year the trips sail.
+  host.innerHTML = `${heading('Sales by departure', true)}<p class="field-hint" style="margin:0 0 .8rem;">Commissionable cruise fare by the year the trips sail.
       ${esc(note)} Taxes, port fees, gratuities and insurance are not in the fare.${
     v.missing ? ` ${v.missing} ${v.missing === 1 ? 'reservation has' : 'reservations have'} no price breakdown, so no fare is counted for ${v.missing === 1 ? 'it' : 'them'}.` : ''}</p>
     <div class="table-wrap"><table class="grid">
@@ -507,13 +542,13 @@ function drawFare(data) {
       <tfoot><tr><td><strong>All vendors</strong></td><td class="num"><strong>${allN}</strong></td>
         ${years.map((y) => `<td class="num"><strong>${money(sumF(y))}</strong><div class="muted" style="font-size:.74rem;">${sumN(y)} bookings</div></td>`).join('')}
         <td class="num"><strong>${money(allF)}</strong></td></tr></tfoot>
-    </table></div>`;
+    </table></div>${purchase.html}`;
   const cents = (n) => (n / 100).toFixed(2);
-  fareReport = {
+  fareReport = { departure: {
     columns: ['Vendor', 'Bookings', ...years.flatMap((y) => [`${y} bookings`, `${y} cruise fare`]), 'Total cruise fare'],
     rows: rows.map((r) => [r.vendor, bookings(r), ...years.flatMap((y) => [part(r, y).n, cents(part(r, y).fareCents)]), cents(fare(r))]),
     total: ['All vendors', allN, ...years.flatMap((y) => [sumN(y), cents(sumF(y))]), cents(allF)],
-  };
+  }, purchase: purchase.report };
 }
 
 document.getElementById('fare-window').addEventListener('change', (e) => {
@@ -525,7 +560,9 @@ document.getElementById('fare-print').addEventListener('click', () => window.pri
 document.getElementById('fare-csv').addEventListener('click', () => {
   if (!fareReport) return;
   const when = new Date().toISOString().slice(0, 10);
-  const lines = [fareReport.columns, ...fareReport.rows, fareReport.total].map((row) => row.map(csvField).join(','));
+  const part = (x) => (x ? [x.columns, ...x.rows, x.total] : []);
+  const sections = [fareReport.departure, fareReport.purchase].filter(Boolean);
+  const lines = sections.flatMap((x, i) => (i ? [[], ...part(x)] : part(x))).map((row) => row.map(csvField).join(','));
   const blob = new Blob([`\ufeff${lines.join('\r\n')}\r\n`], { type: 'text/csv;charset=utf-8' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
