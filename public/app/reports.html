@@ -476,17 +476,17 @@ function drawFare(data) {
     fareReport = null;
     return;
   }
-  const [y1, y2] = v.years;
+  const years = v.years;
   const win = fareWindow;
   const part = (r, y) => (r.years[y] ? r.years[y][win] : { n: 0, fareCents: 0 });
-  const rows = v.rows.filter((r) => part(r, y1).n || part(r, y2).n);
+  const rows = v.rows.filter((r) => years.some((y) => part(r, y).n));
   if (!rows.length) {
     host.innerHTML = '<p class="muted" style="margin:0;">Nothing booked in that period.</p>';
     fareReport = null;
     return;
   }
-  const bookings = (r) => part(r, y1).n + part(r, y2).n;
-  const fare = (r) => part(r, y1).fareCents + part(r, y2).fareCents;
+  const bookings = (r) => years.reduce((a, y) => a + part(r, y).n, 0);
+  const fare = (r) => years.reduce((a, y) => a + part(r, y).fareCents, 0);
   const cell = (p) => `<td class="num">${p.fareCents ? money(p.fareCents) : '<span class="muted">-</span>'}${
     p.n ? `<div class="muted" style="font-size:.74rem;">${p.n} ${p.n === 1 ? 'booking' : 'bookings'}</div>` : ''}</td>`;
   const sumN = (y) => rows.reduce((n, r) => n + part(r, y).n, 0);
@@ -500,20 +500,19 @@ function drawFare(data) {
     v.missing ? ` ${v.missing} ${v.missing === 1 ? 'reservation has' : 'reservations have'} no price breakdown, so no fare is counted for ${v.missing === 1 ? 'it' : 'them'}.` : ''}</p>
     <div class="table-wrap"><table class="grid">
       <thead><tr><th>Vendor</th><th class="num">Bookings</th>
-        <th class="num">${esc(String(y1))} cruise fare</th><th class="num">${esc(String(y2))} cruise fare</th>
+        ${years.map((y) => `<th class="num">${esc(String(y))} cruise fare</th>`).join('')}
         <th class="num">Total cruise fare</th></tr></thead>
       <tbody>${rows.map((r) => `<tr><td>${esc(r.vendor)}</td><td class="num">${bookings(r)}</td>
-        ${cell(part(r, y1))}${cell(part(r, y2))}<td class="num">${money(fare(r))}</td></tr>`).join('')}</tbody>
+        ${years.map((y) => cell(part(r, y))).join('')}<td class="num">${money(fare(r))}</td></tr>`).join('')}</tbody>
       <tfoot><tr><td><strong>All vendors</strong></td><td class="num"><strong>${allN}</strong></td>
-        <td class="num"><strong>${money(sumF(y1))}</strong><div class="muted" style="font-size:.74rem;">${sumN(y1)} bookings</div></td>
-        <td class="num"><strong>${money(sumF(y2))}</strong><div class="muted" style="font-size:.74rem;">${sumN(y2)} bookings</div></td>
+        ${years.map((y) => `<td class="num"><strong>${money(sumF(y))}</strong><div class="muted" style="font-size:.74rem;">${sumN(y)} bookings</div></td>`).join('')}
         <td class="num"><strong>${money(allF)}</strong></td></tr></tfoot>
     </table></div>`;
   const cents = (n) => (n / 100).toFixed(2);
   fareReport = {
-    columns: ['Vendor', 'Bookings', `${y1} bookings`, `${y1} cruise fare`, `${y2} bookings`, `${y2} cruise fare`, 'Total cruise fare'],
-    rows: rows.map((r) => [r.vendor, bookings(r), part(r, y1).n, cents(part(r, y1).fareCents), part(r, y2).n, cents(part(r, y2).fareCents), cents(fare(r))]),
-    total: ['All vendors', allN, sumN(y1), cents(sumF(y1)), sumN(y2), cents(sumF(y2)), cents(allF)],
+    columns: ['Vendor', 'Bookings', ...years.flatMap((y) => [`${y} bookings`, `${y} cruise fare`]), 'Total cruise fare'],
+    rows: rows.map((r) => [r.vendor, bookings(r), ...years.flatMap((y) => [part(r, y).n, cents(part(r, y).fareCents)]), cents(fare(r))]),
+    total: ['All vendors', allN, ...years.flatMap((y) => [sumN(y), cents(sumF(y))]), cents(allF)],
   };
 }
 

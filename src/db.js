@@ -2339,7 +2339,7 @@ export async function productionByVendorPurchase(env, scope, { today, zone, incl
  */
 export async function cruiseFareByVendorYears(env, scope, { today, zone, includePersonal = false } = {}) {
   const thisYear = Number(today.slice(0, 4));
-  const years = [thisYear, thisYear + 1];
+  const years = [thisYear, thisYear + 1, thisYear + 2];
   const monthStart = zoneDayStartTs(zone, `${today.slice(0, 7)}-01`);
   const yearStart = zoneDayStartTs(zone, `${thisYear}-01-01`);
   const end = zoneDayStartTs(zone, isoPlusDays(today, 1));
