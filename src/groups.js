@@ -397,7 +397,7 @@ export async function handleListGroups(request, env) {
         WHERE a.status = 'pending' AND a.agency_id = ? GROUP BY a.group_id`
     ).bind(user.agency_id || '').all();
     const asking = new Map((asks || []).map((x) => [x.group_id, x.n]));
-    for (const g of groups) g.pending_requests = g.user_id === user.id || user.role === 'admin' ? (asking.get(g.id) || 0) : 0;
+    for (const g of groups) Object.assign(g, { pending_requests: g.user_id === user.id || user.role === 'admin' ? (asking.get(g.id) || 0) : 0 });
   } catch { /* the list is the same without it */ }
 
   const today = new Date().toISOString().slice(0, 10);
