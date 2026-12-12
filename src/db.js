@@ -2244,7 +2244,8 @@ const isoPlusDays = (iso, n) => {
 
 export async function productionByVendorYears(env, scope, { today, zone, includePersonal = false } = {}) {
   const thisYear = Number(today.slice(0, 4));
-  const years = [thisYear, thisYear + 1];
+  // Three sailing years, because a vendor's level is chased a year or two out.
+  const years = [thisYear, thisYear + 1, thisYear + 2];
   const monthStart = zoneDayStartTs(zone, `${today.slice(0, 7)}-01`);
   const yearStart = zoneDayStartTs(zone, `${thisYear}-01-01`);
   const end = zoneDayStartTs(zone, isoPlusDays(today, 1));
@@ -2255,29 +2256,75 @@ export async function productionByVendorYears(env, scope, { today, zone, include
     const { results } = await env.DB.prepare(
       `SELECT COALESCE(NULLIF(TRIM(supplier), ''), 'Unrecorded') AS vendor,
               COALESCE(SUM(CASE WHEN created_at >= ? AND created_at < ? THEN gross_cents ELSE 0 END), 0) AS mtd_cents,
+              COALESCE(SUM(CASE WHEN created_at >= ? AND created_at < ? THEN 1 ELSE 0 END), 0) AS mtd_n,
               COALESCE(SUM(CASE WHEN created_at >= ? AND created_at < ? THEN gross_cents ELSE 0 END), 0) AS ytd_cents,
-              COALESCE(SUM(gross_cents), 0) AS all_cents
+              COALESCE(SUM(CASE WHEN created_at >= ? AND created_at < ? THEN 1 ELSE 0 END), 0) AS ytd_n,
+              COALESCE(SUM(gross_cents), 0) AS all_cents,
+              COUNT(*) AS all_n
          FROM bookings
         WHERE ${scoped.sql} AND status IN ('booked','travelled')${personalFilter(includePersonal)}
           AND depart_date IS NOT NULL AND depart_date BETWEEN ? AND ?
         GROUP BY vendor LIMIT 300`
-    ).bind(monthStart, end, yearStart, end, ...scoped.binds, `${year}-01-01`, `${year}-12-31`).all();
+    ).bind(monthStart, end, monthStart, end, yearStart, end, yearStart, end,
+      ...scoped.binds, `${year}-01-01`, `${year}-12-31`).all();
     for (const r of results || []) {
       const id = String(r.vendor).toLowerCase();
       if (!merged.has(id)) merged.set(id, { vendor: r.vendor, years: {} });
       const row = merged.get(id);
-      const cur = row.years[year] || { mtdCents: 0, ytdCents: 0, allCents: 0 };
-      cur.mtdCents += r.mtd_cents || 0;
-      cur.ytdCents += r.ytd_cents || 0;
-      cur.allCents += r.all_cents || 0;
+      const cur = row.years[year] || { mtdCents: 0, mtdN: 0, ytdCents: 0, ytdN: 0, allCents: 0, allN: 0 };
+      cur.mtdCents += r.mtd_cents || 0; cur.mtdN += r.mtd_n || 0;
+      cur.ytdCents += r.ytd_cents || 0; cur.ytdN += r.ytd_n || 0;
+      cur.allCents += r.all_cents || 0; cur.allN += r.all_n || 0;
       row.years[year] = cur;
     }
   }
-  const rows = [...merged.values()].filter((r) => Object.values(r.years).some((y) => y.allCents));
+  const rows = [...merged.values()].filter((r) => Object.values(r.years).some((y) => y.allCents || y.allN));
   rows.sort((a, b) => {
-    const t = (r) => (r.years[years[0]]?.allCents || 0) + (r.years[years[1]]?.allCents || 0);
+    const t = (r) => years.reduce((n, y) => n + (r.years[y]?.allCents || 0), 0);
     return (t(b) - t(a)) || a.vendor.localeCompare(b.vendor);
   });
+  return { today, years, rows };
+}
+
+/**
+ * Totals by vendor by the year the booking was TAKEN, whenever the trip sails: last year, this year and this month, with how many
+ * bookings are behind each figure. The other side of the production table above, which is by the year the trip sails. A vendor that
+ * counts sales for a level counts them one way or the other, and the pair says which way this agency is ahead.
+ */
+export async function productionByVendorPurchase(env, scope, { today, zone, includePersonal = false } = {}) {
+  const thisYear = Number(today.slice(0, 4));
+  const years = [thisYear - 1, thisYear];
+  const prevStart = zoneDayStartTs(zone, `${thisYear - 1}-01-01`);
+  const thisStart = zoneDayStartTs(zone, `${thisYear}-01-01`);
+  const nextStart = zoneDayStartTs(zone, `${thisYear + 1}-01-01`);
+  const monthStart = zoneDayStartTs(zone, `${today.slice(0, 7)}-01`);
+  const end = zoneDayStartTs(zone, isoPlusDays(today, 1));
+  const scoped = scopeWhere(scope);
+  const { results } = await env.DB.prepare(
+    `SELECT COALESCE(NULLIF(TRIM(supplier), ''), 'Unrecorded') AS vendor,
+            COALESCE(SUM(CASE WHEN created_at >= ? AND created_at < ? THEN gross_cents ELSE 0 END), 0) AS prev_cents,
+            COALESCE(SUM(CASE WHEN created_at >= ? AND created_at < ? THEN 1 ELSE 0 END), 0) AS prev_n,
+            COALESCE(SUM(CASE WHEN created_at >= ? AND created_at < ? THEN gross_cents ELSE 0 END), 0) AS this_cents,
+            COALESCE(SUM(CASE WHEN created_at >= ? AND created_at < ? THEN 1 ELSE 0 END), 0) AS this_n,
+            COALESCE(SUM(CASE WHEN created_at >= ? AND created_at < ? THEN gross_cents ELSE 0 END), 0) AS mtd_cents,
+            COALESCE(SUM(CASE WHEN created_at >= ? AND created_at < ? THEN 1 ELSE 0 END), 0) AS mtd_n
+       FROM bookings
+      WHERE ${scoped.sql} AND status IN ('booked','travelled')${personalFilter(includePersonal)}
+        AND created_at >= ? AND created_at < ?
+      GROUP BY vendor LIMIT 300`
+  ).bind(prevStart, thisStart, prevStart, thisStart, thisStart, nextStart, thisStart, nextStart,
+    monthStart, end, monthStart, end, ...scoped.binds, prevStart, nextStart).all();
+  const merged = new Map();
+  for (const r of results || []) {
+    const id = String(r.vendor).toLowerCase();
+    const row = merged.get(id) || { vendor: r.vendor, years: { [years[0]]: { cents: 0, n: 0 }, [years[1]]: { cents: 0, n: 0 } }, mtd: { cents: 0, n: 0 } };
+    row.years[years[0]].cents += r.prev_cents || 0; row.years[years[0]].n += r.prev_n || 0;
+    row.years[years[1]].cents += r.this_cents || 0; row.years[years[1]].n += r.this_n || 0;
+    row.mtd.cents += r.mtd_cents || 0; row.mtd.n += r.mtd_n || 0;
+    merged.set(id, row);
+  }
+  const rows = [...merged.values()];
+  rows.sort((a, b) => (b.years[years[1]].cents - a.years[years[1]].cents) || a.vendor.localeCompare(b.vendor));
   return { today, years, rows };
 }
 

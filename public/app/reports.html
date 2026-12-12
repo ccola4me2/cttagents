@@ -351,46 +351,90 @@ let vendorReport = null;
 let lastFareData = null;
 
 /**
- * Totals by vendor for each sailing year: booked this month, booked so far this year, and everything on the books for that
- * year. Trip totals only. The date range at the top does not move this, because it is always the current month and year.
+ * Totals by vendor, two ways, because a vendor counts a level one way or the other.
+ *
+ * Sales by departure: by the year the trips sail (three years out). For each, what was taken this month, what was taken since
+ * January 1, and everything for that sailing year, with how many bookings are behind each figure.
+ * Sales by purchase: by the year the booking was taken, whenever the trip sails: last year, this year and this month.
+ * Trip totals only. The date range at the top does not move this, because it is always the current month and year.
  */
 function drawVendors(data) {
   const host = document.getElementById('vendors');
   const v = data.vendors;
+  const p = data.purchase;
   if (!v || !v.rows.length) {
     host.innerHTML = '<p class="muted" style="margin:0;">No reservations to show yet.</p>';
     vendorReport = null;
     return;
   }
-  const [y1, y2] = v.years;
-  const cell = (n) => `<td class="num">${n ? money(n) : '<span class="muted">-</span>'}</td>`;
+  const years = v.years;
+  const thisYear = Number(String(v.today || '').slice(0, 4)) || years[0];
+  const departWord = (y) => (y <= thisYear ? 'Bookings departed' : 'Bookings departing');
+  const n = (c) => `<div class="muted" style="font-size:.74rem;">${c} ${c === 1 ? 'booking' : 'bookings'}</div>`;
+  const cell = (cents, count) => `<td class="num">${cents ? money(cents) : '<span class="muted">-</span>'}${count ? n(count) : ''}</td>`;
+  const tot = (cents, count) => `<td class="num"><strong>${money(cents)}</strong>${n(count)}</td>`;
   const get = (r, y, k) => (r.years[y] ? r.years[y][k] : 0);
-  const sum = (y, k) => v.rows.reduce((n, r) => n + get(r, y, k), 0);
-  const tot = (n) => `<td class="num"><strong>${money(n)}</strong></td>`;
-  host.innerHTML = `<p class="field-hint" style="margin:0 0 .8rem;">Trip totals by the year the trips sail.
-      <strong>Booked this month</strong> and <strong>booked this year</strong> are the part of that year's sailings reserved
-      since the first of this month and since January 1. <strong>On the books</strong> is everything for that sailing year,
-      whenever it was booked.</p>
+  const sum = (y, k) => v.rows.reduce((a, r) => a + get(r, y, k), 0);
+  const rowAll = (r, k) => years.reduce((a, y) => a + get(r, y, k), 0);
+  const allCents = (k) => v.rows.reduce((a, r) => a + rowAll(r, k), 0);
+
+  const departure = `<h3 style="margin:0 0 .3rem;font-size:1rem;">Sales by departure</h3>
+    <p class="field-hint" style="margin:0 0 .8rem;">Trip totals by the year the trips sail, whenever they were booked.
+      <strong>Booked this month</strong> and <strong>booked in ${esc(String(thisYear))}</strong> are the part of that year's sailings reserved
+      since the first of this month and since January 1. <strong>${esc(departWord(thisYear))}</strong> is everything sailing that year.</p>
     <div class="table-wrap"><table class="grid">
       <thead>
         <tr><th rowspan="2">Vendor</th>
-          <th class="num" colspan="3" style="text-align:center;">${esc(String(y1))} sailings</th>
-          <th class="num" colspan="3" style="text-align:center;">${esc(String(y2))} sailings</th></tr>
-        <tr><th class="num">Booked this month</th><th class="num">Booked this year</th><th class="num">On the books</th>
-          <th class="num">Booked this month</th><th class="num">Booked this year</th><th class="num">On the books</th></tr>
+          ${years.map((y) => `<th class="num" colspan="3" style="text-align:center;">${esc(String(y))} sailings</th>`).join('')}
+          <th class="num" rowspan="2">Total, all years</th></tr>
+        <tr>${years.map((y) => `<th class="num">Booked this month</th><th class="num">Booked in ${esc(String(thisYear))}</th><th class="num">${esc(departWord(y))}</th>`).join('')}</tr>
       </thead>
       <tbody>${v.rows.map((r) => `<tr><td>${esc(r.vendor)}</td>
-        ${[y1, y2].map((y) => `${cell(get(r, y, 'mtdCents'))}${cell(get(r, y, 'ytdCents'))}${cell(get(r, y, 'allCents'))}`).join('')}</tr>`).join('')}</tbody>
+        ${years.map((y) => `${cell(get(r, y, 'mtdCents'), get(r, y, 'mtdN'))}${cell(get(r, y, 'ytdCents'), get(r, y, 'ytdN'))}${cell(get(r, y, 'allCents'), get(r, y, 'allN'))}`).join('')}
+        ${tot(rowAll(r, 'allCents'), rowAll(r, 'allN'))}</tr>`).join('')}</tbody>
       <tfoot><tr><td><strong>All vendors</strong></td>
-        ${[y1, y2].map((y) => `${tot(sum(y, 'mtdCents'))}${tot(sum(y, 'ytdCents'))}${tot(sum(y, 'allCents'))}`).join('')}</tr></tfoot>
+        ${years.map((y) => `${tot(sum(y, 'mtdCents'), sum(y, 'mtdN'))}${tot(sum(y, 'ytdCents'), sum(y, 'ytdN'))}${tot(sum(y, 'allCents'), sum(y, 'allN'))}`).join('')}
+        ${tot(allCents('allCents'), allCents('allN'))}</tr></tfoot>
     </table></div>`;
-  const cents = (n) => (n / 100).toFixed(2);
-  const heads = [y1, y2].flatMap((y) => [`${y} booked this month`, `${y} booked this year`, `${y} on the books`]);
+
+  let purchase = '';
+  const py = p && p.years ? p.years : [];
+  const prow = p && p.rows ? p.rows : [];
+  if (prow.length) {
+    const pget = (r, y, k) => (r.years[y] ? r.years[y][k] : 0);
+    const psum = (y, k) => prow.reduce((a, r) => a + pget(r, y, k), 0);
+    const msum = (k) => prow.reduce((a, r) => a + r.mtd[k], 0);
+    purchase = `<h3 style="margin:1.6rem 0 .3rem;font-size:1rem;">Sales by purchase</h3>
+      <p class="field-hint" style="margin:0 0 .8rem;">Trip totals by the year the booking was taken, whenever the trip sails.
+        This is what each year's selling produced.</p>
+      <div class="table-wrap"><table class="grid">
+        <thead><tr><th>Vendor</th><th class="num">Booked this month</th>
+          ${py.map((y) => `<th class="num">Booked in ${esc(String(y))}</th>`).join('')}</tr></thead>
+        <tbody>${prow.map((r) => `<tr><td>${esc(r.vendor)}</td>${cell(r.mtd.cents, r.mtd.n)}
+          ${py.map((y) => cell(pget(r, y, 'cents'), pget(r, y, 'n'))).join('')}</tr>`).join('')}</tbody>
+        <tfoot><tr><td><strong>All vendors</strong></td>${tot(msum('cents'), msum('n'))}
+          ${py.map((y) => tot(psum(y, 'cents'), psum(y, 'n'))).join('')}</tr></tfoot>
+      </table></div>`;
+  }
+  host.innerHTML = departure + purchase;
+
+  const cents = (c) => (c / 100).toFixed(2);
+  const body = (r) => years.flatMap((y) => [
+    cents(get(r, y, 'mtdCents')), get(r, y, 'mtdN'), cents(get(r, y, 'ytdCents')), get(r, y, 'ytdN'), cents(get(r, y, 'allCents')), get(r, y, 'allN')]);
+  const hd = years.flatMap((y) => [`${y} sailings booked this month`, `${y} sailings booked this month bookings`,
+    `${y} sailings booked in ${thisYear}`, `${y} sailings booked in ${thisYear} bookings`,
+    `${y} sailings ${departWord(y).toLowerCase()}`, `${y} sailings ${departWord(y).toLowerCase()} bookings`]);
   vendorReport = {
-    columns: ['Vendor', ...heads],
-    rows: v.rows.map((r) => [r.vendor, ...[y1, y2].flatMap((y) =>
-      [cents(get(r, y, 'mtdCents')), cents(get(r, y, 'ytdCents')), cents(get(r, y, 'allCents'))])]),
-    total: ['All vendors', ...[y1, y2].flatMap((y) => [cents(sum(y, 'mtdCents')), cents(sum(y, 'ytdCents')), cents(sum(y, 'allCents'))])],
+    columns: ['Sales by departure', ...hd, 'Total, all years', 'Total bookings, all years'],
+    rows: v.rows.map((r) => [r.vendor, ...body(r), cents(rowAll(r, 'allCents')), rowAll(r, 'allN')]),
+    total: ['All vendors', ...years.flatMap((y) => [cents(sum(y, 'mtdCents')), sum(y, 'mtdN'), cents(sum(y, 'ytdCents')), sum(y, 'ytdN'),
+      cents(sum(y, 'allCents')), sum(y, 'allN')]), cents(allCents('allCents')), allCents('allN')],
+    more: prow.length ? {
+      columns: ['Sales by purchase', 'Booked this month', 'Booked this month bookings', ...py.flatMap((y) => [`Booked in ${y}`, `Booked in ${y} bookings`])],
+      rows: prow.map((r) => [r.vendor, cents(r.mtd.cents), r.mtd.n, ...py.flatMap((y) => [cents(r.years[y].cents), r.years[y].n])]),
+      total: ['All vendors', cents(prow.reduce((a, r) => a + r.mtd.cents, 0)), prow.reduce((a, r) => a + r.mtd.n, 0),
+        ...py.flatMap((y) => [cents(prow.reduce((a, r) => a + r.years[y].cents, 0)), prow.reduce((a, r) => a + r.years[y].n, 0)])],
+    } : null,
   };
 }
 
@@ -398,7 +442,8 @@ document.getElementById('vendor-print').addEventListener('click', () => window.p
 document.getElementById('vendor-csv').addEventListener('click', () => {
   if (!vendorReport) return;
   const when = new Date().toISOString().slice(0, 10);
-  const lines = [vendorReport.columns, ...vendorReport.rows, vendorReport.total].map((row) => row.map(csvField).join(','));
+  const more = vendorReport.more ? [[], vendorReport.more.columns, ...vendorReport.more.rows, vendorReport.more.total] : [];
+  const lines = [vendorReport.columns, ...vendorReport.rows, vendorReport.total, ...more].map((row) => row.map(csvField).join(','));
   const blob = new Blob([`\ufeff${lines.join('\r\n')}\r\n`], { type: 'text/csv;charset=utf-8' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
