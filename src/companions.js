@@ -57,6 +57,28 @@ async function link(env, ownerId, a, b, relation) {
   }
 }
 
+/** The ids of everybody this client is linked to. */
+async function linkedIds(env, ownerId, clientId) {
+  const { results } = await env.DB.prepare(
+    'SELECT companion_id FROM client_companions WHERE client_id = ? AND user_id = ?'
+  ).bind(clientId, ownerId).all();
+  return (results || []).map((x) => x.companion_id);
+}
+
+/**
+ * Everybody in a group linked to everybody else, so a household of five who all travel together is not five people to link by hand.
+ * Pairs already linked are left as they are, with whatever label they have: only the missing links are made, as plain companions.
+ */
+async function linkAll(env, ownerId, ids) {
+  const unique = [...new Set(ids)];
+  for (let i = 0; i < unique.length; i += 1) {
+    const have = new Set(await linkedIds(env, ownerId, unique[i]));
+    for (let j = i + 1; j < unique.length; j += 1) {
+      if (!have.has(unique[j])) await link(env, ownerId, unique[i], unique[j], 'companion');
+    }
+  }
+}
+
 /** Link this client to another one of the same advisor's clients. */
 export async function handleAddCompanion(request, env, id) {
   const { user, response } = await requireUser(request, env);
@@ -77,8 +99,23 @@ export async function handleAddCompanion(request, env, id) {
   if ((both.results || []).length < 2) return notFound('Client not found.');
 
   const relation = oneOf(body.relation, RELATIONS);
+  // Linked to somebody who travels with a group means travelling with that group: each side is linked to the other's companions too.
+  const mine = await linkedIds(env, owner.id, id);
+  const theirs = await linkedIds(env, owner.id, otherId);
   await link(env, owner.id, id, otherId, relation);
+  await linkAll(env, owner.id, [id, otherId, ...mine, ...theirs].slice(0, 40));
   return json({ ok: true });
+}
+
+/** Link everybody this client travels with to each other, for a group that was linked one at a time. */
+export async function handleLinkAllCompanions(request, env, id) {
+  const { user, response } = await requireUser(request, env);
+  if (response) return response;
+  const owner = await db.writerFor(env, user, 'clients', id);
+  if (!owner) return notFound('Client not found.');
+  const ids = await linkedIds(env, owner.id, id);
+  await linkAll(env, owner.id, [id, ...ids].slice(0, 40));
+  return json({ ok: true, people: Math.min(ids.length + 1, 40) });
 }
 
 /** Take the link away, both ways round. The people and their trips are untouched. */

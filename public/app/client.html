@@ -207,7 +207,7 @@
 </dialog>
 
 <script type="module">
-import { api, mountShell, esc, money, dateFmt, daysUntil, showError, onSubmit, timeAgo } from '/js/app.js';
+import { api, mountShell, esc, money, dateFmt, daysUntil, showError, onSubmit, timeAgo, bindNameParts } from '/js/app.js';
 import { mountClientSuggest } from '/js/client-suggest.js';
 import { mountHouseholdPeople } from '/js/household-people.js';
 import { mountThread } from '/js/chat-thread.js';
@@ -771,9 +771,16 @@ function drawContact(d) {
   actions.innerHTML = '';
   box.innerHTML = `<form id="contact-form">
     <div class="notice notice-error" hidden></div>
-    <div class="field"><label for="cname">Name</label>
-      <input id="cname" name="name" maxlength="120" required value="${esc(c.name)}">
-      <p class="field-hint">Renaming carries their reservations and credits along with them.</p></div>
+    <div class="field-row">
+      <div class="field"><label for="cfirst">First name</label>
+        <input id="cfirst" data-name-part="first" maxlength="60" required autocomplete="off"></div>
+      <div class="field"><label for="cmiddle">Middle name <span class="muted">(if they want)</span></label>
+        <input id="cmiddle" data-name-part="middle" maxlength="60" autocomplete="off"></div>
+      <div class="field"><label for="clast">Last name</label>
+        <input id="clast" data-name-part="last" maxlength="60" required autocomplete="off">
+        <input type="hidden" id="cname" name="name" value="${esc(c.name)}"></div>
+    </div>
+    <p class="field-hint" style="margin:-.4rem 0 1rem;">Renaming carries their reservations and credits along with them.</p>
     <div class="field-row">
       <div class="field"><label for="cnick">Goes by</label>
         <input id="cnick" name="nickname" maxlength="80" value="${esc(c.nickname || '')}"
@@ -930,6 +937,7 @@ function drawContact(d) {
     }
   });
 
+  bindNameParts(document.getElementById('contact-form'))(c.name);
   onSubmit(document.getElementById('contact-form'), async (values) => {
     const body = { ...values, loyalty: loyaltyFromText(values.loyaltyText) };
     delete body.loyaltyText;
@@ -1157,7 +1165,7 @@ function drawCompanions(d) {
   const list = d.companions || [];
   card.hidden = !d.editable && !list.length;
   document.getElementById('comp-actions').innerHTML = d.editable
-    ? '<button class="btn btn-ghost btn-sm" id="comp-add">Add</button>' : '';
+    ? `${list.length > 1 ? '<button class="btn btn-ghost btn-sm" id="comp-all" title="Everybody listed here also travels with each other">Link them all together</button> ' : ''}<button class="btn btn-ghost btn-sm" id="comp-add">Add</button>` : '';
   document.getElementById('comp').innerHTML = list.length
     ? `<ul class="rows" style="margin:0;">${list.map((m) => `<li style="padding-left:0;padding-right:0;">
         <div class="row-between">
@@ -1176,6 +1184,14 @@ function drawCompanions(d) {
 
   const add = document.getElementById('comp-add');
   if (add) add.addEventListener('click', openCompDialog);
+  const all = document.getElementById('comp-all');
+  if (all) all.addEventListener('click', async () => {
+    all.disabled = true;
+    try {
+      await api(`/api/clients/${encodeURIComponent(current.id)}/companions/link-all`, { method: 'POST', body: {} });
+      await load();
+    } catch (e) { showError(err, e); all.disabled = false; }
+  });
   document.querySelectorAll('[data-comp-drop]').forEach((b) => {
     b.addEventListener('click', async () => {
       if (!confirm('Take the link away? Neither of them is deleted and their trips stay as they are.')) return;

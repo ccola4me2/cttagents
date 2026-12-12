@@ -56,8 +56,15 @@
       <p class="muted" style="margin:0 0 .9rem;">Somebody you have met but not booked yet.
         A reservation in their name will find them rather than making a second copy.</p>
       <div class="field-row">
-        <div class="field"><label for="c-name">Name</label>
-          <input id="c-name" name="name" required></div>
+        <div class="field"><label for="c-first">First name</label>
+          <input id="c-first" data-name-part="first" maxlength="60" required autocomplete="off"></div>
+        <div class="field"><label for="c-middle">Middle name <span class="muted">(if they want)</span></label>
+          <input id="c-middle" data-name-part="middle" maxlength="60" autocomplete="off"></div>
+        <div class="field"><label for="c-last">Last name</label>
+          <input id="c-last" data-name-part="last" maxlength="60" required autocomplete="off">
+          <input type="hidden" name="name"></div>
+      </div>
+      <div class="field-row">
         <div class="field"><label for="c-nick">Goes by</label>
           <input id="c-nick" name="nickname" maxlength="80" placeholder="Barb">
           <p class="field-hint">What to call them, if it is not their first name.</p></div>
@@ -194,7 +201,7 @@
 </dialog>
 
 <script type="module">
-import { api, mountShell, esc, money, dateFmt, showError, mountScopePicker, advisorParam } from '/js/app.js';
+import { api, mountShell, esc, money, dateFmt, showError, mountScopePicker, advisorParam, bindNameParts } from '/js/app.js';
 
 // Every client as a spreadsheet, for the advisor shown at the top.
 document.getElementById('dl-clients').addEventListener('click', () => {
@@ -659,6 +666,7 @@ async function load() {
 // conversation away.
 const clientDlg = document.getElementById('client-dlg');
 const clientForm = document.getElementById('client-form');
+bindNameParts(clientForm);
 
 const pickDlg = document.getElementById('pick-dlg');
 

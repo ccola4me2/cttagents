@@ -1287,6 +1287,51 @@ function drawDetail() {
  */
 function canEdit() { return Boolean(d.editable && !d.locked); }
 
+// ---- Look first, change on purpose ----
+//
+// A reservation opens as a page to read: the details, the travellers, the pricing and the commission are shown as plain text and
+// cannot be typed over by accident. "Edit this reservation" turns the boxes on, and "Done editing" puts them away again. This is
+// only about what the page lets a hand do: what the server allows, and who it allows it for, is decided there and is unchanged.
+let viewEditing = false;
+const VIEW_ROOTS = ['detail-fields', 'travellers', 'pricing', 'commission'];
+function applyViewMode() {
+  if (typeof d === 'undefined' || !d) return;
+  const lock = Boolean(d.editable) && !viewEditing;
+  document.body.classList.toggle('view-mode', lock);
+  for (const rid of VIEW_ROOTS) {
+    const root = document.getElementById(rid);
+    if (!root) continue;
+    root.querySelectorAll('input, select, textarea').forEach((el) => {
+      if (lock) {
+        if (!el.disabled) { el.disabled = true; el.dataset.viewLocked = '1'; }
+      } else if (el.dataset.viewLocked) {
+        el.disabled = false;
+        delete el.dataset.viewLocked;
+      }
+    });
+  }
+  let btn = document.getElementById('edit-toggle');
+  if (!btn) {
+    btn = document.createElement('button');
+    btn.type = 'button';
+    btn.id = 'edit-toggle';
+    btn.className = 'btn btn-secondary btn-sm';
+    btn.addEventListener('click', () => { viewEditing = !viewEditing; applyViewMode(); });
+    const actions = document.getElementById('actions');
+    actions.parentNode.insertBefore(btn, actions);
+  }
+  btn.hidden = !d.editable;
+  btn.textContent = viewEditing ? 'Done editing' : 'Edit this reservation';
+}
+{
+  // The sections draw themselves again after every save, so the boxes in them are locked again each time they appear.
+  const watch = new MutationObserver(() => applyViewMode());
+  for (const rid of VIEW_ROOTS) {
+    const root = document.getElementById(rid);
+    if (root) watch.observe(root, { childList: true, subtree: true });
+  }
+}
+
 const SETTLE_WORD = {
   unpaid: { tone: 'badge-navy', label: 'Nothing in yet' },
   short: { tone: 'badge-red', label: 'Paid short' },
@@ -2157,7 +2202,7 @@ function drawTravellers() {
             ? `${esc(t.passport_number)}${t.passport_expiry ? `<div class="muted">to ${esc(short(t.passport_expiry))}</div>` : ''}`
             : '<span class="muted">not on file</span>'}
             ${t.passportWarning ? `<div><span class="badge badge-red">${esc(t.passportWarning)}</span></div>` : ''}</td>
-          <td class="num">${canEdit()
+          <td class="num">${d.editable
             ? `<button class="btn btn-ghost btn-sm" data-traveller="${esc(t.id)}">Edit</button>` : ''}</td>
         </tr>`).join('')}</tbody></table></div>`
     : `<div class="empty"><h3>No travellers named</h3>
@@ -2331,9 +2376,9 @@ function render() {
   // is read only was: a page that looks exactly like your own, and is not.
   const ro2 = document.getElementById('readonly');
   const lockedNote = d.editable && d.locked ? `<div class="notice notice-info">
-        This reservation is booked, so its details, pricing and travellers are locked.
-        You can still post payments, add notes and tasks, upload documents, and cancel the trip. To change
-        anything else, ask the owner.</div>` : '';
+        This reservation is booked, so its details and pricing are locked. You can still correct or replace who is
+        travelling, post payments, add notes and tasks, upload documents, and cancel the trip. To change anything
+        else, or to add or take off a traveller, ask the owner.</div>` : '';
   ro2.innerHTML = lockedNote + (!d.onBehalfOf ? '' : (d.editable
     ? `<div class="notice notice-info">
         You are working on <strong>${esc(d.onBehalfOf)}</strong>'s reservation. Anything you
@@ -2586,6 +2631,7 @@ function render() {
   drawPenalty();
   drawPricing();
   drawTravellers();
+  applyViewMode();
   drawAmenities();
 
   // ---- tasks ----
@@ -3974,7 +4020,8 @@ function openTraveller(t) {
   travellerForm.reset();
   travellerForm.querySelector('.notice-error').hidden = true;
   document.getElementById('traveller-title').textContent = t ? 'Edit traveller' : 'Add a traveller';
-  document.getElementById('t-delete').hidden = !t;
+  // Correcting or replacing somebody is open on a booked trip. Taking a traveller off or adding one changes the party and its pricing, so that stays with the owner.
+  document.getElementById('t-delete').hidden = !t || !canEdit();
   // Only when adding. Editing a traveller is not the moment to be offered a
   // new client record for somebody who has been on the trip for a month.
   const saveWrap = document.getElementById('t-save-wrap');

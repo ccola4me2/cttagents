@@ -126,7 +126,8 @@ export async function handleUpdateTraveller(request, env, id) {
   // Whose record this is: see db.writerFor.
   const owner = await db.writerFor(env, user, 'travellers', id);
   if (!owner) return notFound('Traveller not found.');
-  if (await db.rowLocked(env, user, 'travellers', id)) return forbidden(db.LOCKED_MESSAGE);
+  // Not locked once the trip is booked: correcting or replacing who is going is ordinary work, and it touches no price or commission.
+  // Adding and removing travellers change the party and its pricing columns, and stay locked.
 
   const { fields, error } = parseTraveller(await readJson(request));
   if (error) return badRequest(error);

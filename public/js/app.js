@@ -1753,6 +1753,33 @@ export function showError(container, err) {
 }
 
 /** Small helper for forms: disable while submitting, surface errors. */
+/**
+ * A full name as first, middle and last. The first word is the first name, the last word is the surname, and anything between is the
+ * middle. Putting the three back together gives the name that was split, so splitting an existing name loses nothing.
+ */
+export function splitName(full) {
+  const words = String(full || '').trim().split(/\s+/).filter(Boolean);
+  if (words.length <= 1) return { first: words[0] || '', middle: '', last: '' };
+  return { first: words[0], middle: words.slice(1, -1).join(' '), last: words[words.length - 1] };
+}
+
+/**
+ * Three boxes for a name (marked data-name-part="first", "middle" and "last") kept in step with the one hidden field called name that the
+ * rest of the portal reads, so first, middle and last are typed apart and saved together. Returns a function that fills the boxes from a name.
+ */
+export function bindNameParts(root) {
+  const hidden = root.querySelector('input[name="name"]');
+  const box = (k) => root.querySelector(`[data-name-part="${k}"]`);
+  const join = () => { hidden.value = ['first', 'middle', 'last'].map((k) => box(k).value.trim()).filter(Boolean).join(' '); };
+  ['first', 'middle', 'last'].forEach((k) => box(k).addEventListener('input', join));
+  join();
+  return (full) => {
+    const p = splitName(full);
+    ['first', 'middle', 'last'].forEach((k) => { box(k).value = p[k]; });
+    join();
+  };
+}
+
 export function onSubmit(form, handler, { errorBox } = {}) {
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
