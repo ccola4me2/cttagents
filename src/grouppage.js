@@ -775,7 +775,7 @@ export function rateCards(rates, base, state, contact = {}) {
       : '';
     const cabin = out ? { cents: 0 } : cabinPrice(r);
     const wholeCabin = cabin.cents
-      ? `<div class="cabin-price"><span>Whole cabin, ${cabin.guests} guest${cabin.guests === 1 ? '' : 's'}</span><b>${esc(money(cabin.cents))}</b></div>` : '';
+      ? `<div class="cabin-price"><span>Whole cabin</span><b>${esc(money(cabin.cents))}</b></div>` : '';
     const price = !out && r.per_guest_cents
       ? `<span class="price">${money(r.per_guest_cents + (Number(r.taxes_cents) || 0))}<span class="unit">per guest</span><span class="per">guests 1 and 2</span></span>`
       : '<span class="price call">Call for pricing</span>';
@@ -1168,7 +1168,7 @@ export function ratePicker(rates, wanted = '') {
     const all = !out && r.per_guest_cents ? r.per_guest_cents + (Number(r.taxes_cents) || 0) : 0;
     const cabin = out ? { cents: 0 } : cabinPrice(r);
     const priceLine = all ? `${money(all)} per guest, taxes and fees included${
-      cabin.cents ? `<br>Whole cabin for ${cabin.guests} guest${cabin.guests === 1 ? '' : 's'}: <b>${money(cabin.cents)}</b>` : ''}` : 'Call for pricing';
+      cabin.cents ? `<br>Whole cabin: <b>${money(cabin.cents)}</b>` : ''}` : 'Call for pricing';
     const occupancy = occupancyWords(r.occupancy);
     return `<label class="pick${out ? ' gone' : ''}">
       <input type="radio" name="rate" value="${esc(r.id)}"${out ? ' disabled' : ''}${
