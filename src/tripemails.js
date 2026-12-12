@@ -102,7 +102,7 @@ export const KINDS = [
       + 'at everyone\'s travel documents.\n\n'
       + 'Please check that each passport is valid for at least six months after the trip ends, and that every '
       + 'name matches the booking exactly. If anything needs fixing, tell me now, while it is easy.\n\n' + SIGN },
-  { kind: 'checkin_14', label: 'Online check-in', when: '14 days before the trip',
+  { kind: 'checkin_14', label: 'Online check-in', when: 'The day the cruise line opens check-in, or 14 days before the trip for any other supplier',
     heading: 'Online check-in',
     subject: 'Online check-in for {trip}',
     body: 'Hello {first_name},\n\nYour trip starts on {start_date}. Online check-in is the step that finishes your boarding '
