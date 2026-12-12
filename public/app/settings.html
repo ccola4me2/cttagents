@@ -270,7 +270,7 @@
       <section class="card" id="templates-card">
         <div class="card-head"><h2>Tasks that follow every trip</h2>
           <div class="toolbar" style="margin:0;">
-            <button class="btn btn-ghost btn-sm" id="tpl-seed" hidden>Use the usual four</button>
+            <button class="btn btn-ghost btn-sm" id="tpl-seed" hidden>Add the usual milestones</button>
             <button class="btn btn-primary btn-sm" id="tpl-add">Add one</button>
           </div>
         </div>
@@ -715,7 +715,8 @@ function offsetWords(days, anchorKey) {
 }
 
 function drawTemplates(list) {
-  document.getElementById('tpl-seed').hidden = list.length > 0;
+  // Always offered: it only adds the usual ones that are missing, so pressing it on a full list says so.
+  document.getElementById('tpl-seed').hidden = false;
   if (!list.length) {
     tplList.innerHTML = `<div class="empty"><h3>Nothing set up</h3>
       <p>Every trip needs the same few things chasing. Set them once and each new

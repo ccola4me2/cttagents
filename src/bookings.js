@@ -417,7 +417,7 @@ export async function handleBookingRecord(request, env, id) {
     ).bind(id, ...payScope.binds).all().catch(() => ({ results: [] })),
 
     env.DB.prepare(
-      `SELECT t.id, t.title, t.due_date, t.priority, t.done_at, t.pinned_at
+      `SELECT t.id, t.title, t.due_date, t.priority, t.kind, t.notes, t.done_at, t.pinned_at
          FROM tasks t WHERE t.booking_id = ? AND ${taskScope.sql}
         ORDER BY t.done_at IS NOT NULL ASC, COALESCE(t.due_date, '9999-12-31') ASC`
     ).bind(id, ...taskScope.binds).all().catch(() => ({ results: [] })),

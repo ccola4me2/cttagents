@@ -19,6 +19,7 @@ import { requireUser } from './auth.js';
 import * as db from './db.js';
 import { KINDS } from './tasks.js';
 import { PRODUCT_TYPES } from './producttypes.js';
+import { checkinReminderDays } from './checkin.js';
 
 // Which date on the reservation the task hangs off. Booked is the day the
 // reservation was made, which is the only one every trip has.
@@ -28,6 +29,8 @@ export const ANCHORS = [
   { key: 'return_date', label: 'the return', column: 'return_date' },
   { key: 'deposit_due', label: 'the deposit due date', column: 'deposit_due' },
   { key: 'final_payment_due', label: 'final payment', column: 'final_payment_due' },
+  // Worked out from the cruise line: 45 days out for Royal Caribbean, 21 for NCL, and so on. Not a column.
+  { key: 'checkin_opens', label: 'the day the cruise line opens online check-in', column: null },
 ];
 
 const ANCHOR_KEYS = ANCHORS.map((a) => a.key);
@@ -213,7 +216,7 @@ function shift(iso, days) {
  * payment" task, which is right: a task due on a date nobody knows is a task
  * that sits undated for ever.
  */
-export async function applyTemplates(env, user, booking) {
+export async function applyTemplates(env, user, booking, { onlyMissing = false, extra = [] } = {}) {
   if (!booking || !booking.id) return { made: 0 };
   const userId = user.id;
 
@@ -221,7 +224,7 @@ export async function applyTemplates(env, user, booking) {
   try {
     // The agency's and their own, which is the whole change: an advisor's
     // first booking now runs the agency's process rather than nothing.
-    templates = await listTemplates(env, user);
+    templates = [...await listTemplates(env, user), ...extra];
   } catch (e) {
     console.error('task templates', e);
     return { made: 0 };
@@ -231,13 +234,24 @@ export async function applyTemplates(env, user, booking) {
   const ts = now();
   const rows = [];
 
+  // Adding the milestones to a trip that already has some must not make a second copy of any.
+  let have = new Set();
+  if (onlyMissing) {
+    const { results } = await env.DB.prepare('SELECT title FROM tasks WHERE booking_id = ? AND user_id = ?').bind(booking.id, userId).all()
+      .catch(() => ({ results: [] }));
+    have = new Set((results || []).map((x) => String(x.title).trim().toLowerCase()));
+  }
+
   for (const t of templates) {
     if (!t.active) continue;
+    if (have.has(String(t.title).trim().toLowerCase())) continue;
     if (t.product_type && t.product_type !== booking.product_type) continue;
 
     const anchor = ANCHORS.find((a) => a.key === t.anchor);
     if (!anchor) continue;
-    const base = anchor.column ? booking[anchor.column] : today;
+    const base = anchor.key === 'checkin_opens'
+      ? shift(booking.depart_date, -checkinReminderDays(booking.supplier))
+      : anchor.column ? booking[anchor.column] : today;
     let due = shift(base, t.offset_days);
     if (!due) continue;
 
@@ -246,7 +260,7 @@ export async function applyTemplates(env, user, booking) {
     // template, the task lands today, which is the earliest it could ever have
     // been done. Only for this anchor: a documents task dated before departure
     // on a trip booked late really is overdue, and should say so.
-    if (!anchor.column && due < today) due = today;
+    if (anchor.key === 'booked' && due < today) due = today;
 
     rows.push({ id: uid(), t, due });
   }
@@ -271,37 +285,74 @@ export async function applyTemplates(env, user, booking) {
   return { made: rows.length };
 }
 
+/**
+ * Put the usual milestones on a reservation that is already there.
+ *
+ * Tasks are made when a reservation is, from the templates of the day, so a trip booked before they existed has none. This
+ * runs the same templates against it, plus any of the usual ones the agency has not set up, and skips any title the trip already
+ * has. It does not write any template, so it never changes how the agency's next reservations are set up. That is the button on
+ * the settings page.
+ */
+export async function handleAddMilestones(request, env, bookingId) {
+  const { user, response } = await requireUser(request, env);
+  if (response) return response;
+  const owner = await db.writerForBooking(env, user, bookingId);
+  if (!owner) return notFound('Reservation not found.');
+  const booking = await db.getBooking(env, bookingId, owner.id);
+  if (!booking) return notFound('Reservation not found.');
+  if (!booking.depart_date) return badRequest('Give the reservation a departure date first. The milestones are dated from it.');
+
+  const mine = new Set((await listTemplates(env, user)).map((t) => String(t.title).trim().toLowerCase()));
+  const extra = STARTER_TEMPLATES.filter((t) => !mine.has(t.title.toLowerCase())).map((t) => ({
+    title: t.title, kind: t.kind, priority: t.priority || 'normal', notes: t.notes || null, anchor: t.anchor,
+    offset_days: t.offsetDays, product_type: null, active: 1,
+  }));
+  const { made } = await applyTemplates(env, owner, booking, { onlyMissing: true, extra });
+  return json({ ok: true, made });
+}
+
 /** What a new advisor starts with, so the feature is visible rather than empty. */
 export const STARTER_TEMPLATES = [
   { title: 'Chase the deposit', kind: 'payment', anchor: 'deposit_due', offsetDays: -3 },
   { title: 'Take the final payment', kind: 'payment', anchor: 'final_payment_due', offsetDays: -7,
     priority: 'high' },
+  { title: 'Check passports and travel documents', kind: 'document', anchor: 'depart_date', offsetDays: -60 },
+  { title: 'Book excursions, dining and packages', kind: 'other', anchor: 'depart_date', offsetDays: -75 },
+  { title: 'Remind client to complete online check-in', kind: 'document', anchor: 'checkin_opens', offsetDays: 0,
+    notes: 'The cruise line sets the window, and it is dated from the line on this reservation.' },
   { title: 'Send documents', kind: 'document', anchor: 'depart_date', offsetDays: -14 },
+  { title: 'Send bon voyage message', kind: 'email', anchor: 'depart_date', offsetDays: -3 },
   { title: 'Welcome home call', kind: 'call', anchor: 'return_date', offsetDays: 2 },
+  { title: 'Ask about their next trip', kind: 'call', anchor: 'return_date', offsetDays: 30 },
 ];
 
-export async function handleSeedTemplates(request, env) {
-  const { user, response } = await requireUser(request, env);
-  if (response) return response;
-
+/** Add whichever of the usual templates this person does not have yet. Returns how many were added. */
+async function seedStarters(env, user) {
   const existing = await listTemplates(env, user);
-  if (existing.length) {
-    return badRequest('You already have templates. Add or edit them instead.');
-  }
+  const have = new Set(existing.map((t) => String(t.title).trim().toLowerCase()));
+  const missing = STARTER_TEMPLATES.filter((t) => !have.has(t.title.toLowerCase()));
+  if (!missing.length) return 0;
 
-  // An owner seeding the usual four is setting the agency's process, so they
+  // An owner seeding the usual ones is setting the agency's process, so they
   // go in shared. An associate doing it is setting their own, which is the
   // only thing they are allowed to set.
   const shared = user.role === 'admin' && Boolean(user.agency_id) ? 1 : 0;
 
   const ts = now();
-  await env.DB.batch(STARTER_TEMPLATES.map((t, i) => env.DB.prepare(
+  await env.DB.batch(missing.map((t, i) => env.DB.prepare(
     `INSERT INTO task_templates
        (id, user_id, title, kind, priority, notes, anchor, offset_days,
         product_type, active, position, shared, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).bind(uid(), user.id, t.title, t.kind, t.priority || 'normal', null,
-         t.anchor, t.offsetDays, null, 1, i, shared, ts, ts)));
+  ).bind(uid(), user.id, t.title, t.kind, t.priority || 'normal', t.notes || null, t.anchor, t.offsetDays,
+         null, 1, existing.length + i, shared, ts, ts)));
+  return missing.length;
+}
 
-  return json({ ok: true, templates: await listTemplates(env, user) }, 201);
+export async function handleSeedTemplates(request, env) {
+  const { user, response } = await requireUser(request, env);
+  if (response) return response;
+
+  const added = await seedStarters(env, user);
+  return json({ ok: true, added, templates: await listTemplates(env, user) }, added ? 201 : 200);
 }

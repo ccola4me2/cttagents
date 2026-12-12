@@ -92,10 +92,12 @@
         </div>
         <div>
           <section class="card">
-            <div class="card-head" id="sec-tasks"><h2>To do</h2></div>
+            <div class="card-head" id="sec-tasks"><h2>Milestones</h2>
+              <button class="btn btn-ghost btn-sm" type="button" id="ms-add" hidden
+                title="Add the usual dated steps to this trip: payments, passports, online check-in, bon voyage, welcome home. Any it already has are left alone.">Add the usual milestones</button></div>
             <div class="card-pad">
               <form id="task-form" class="toolbar" style="margin:0 0 .7rem;">
-                <input name="title" maxlength="200" required placeholder="Add a task for this trip"
+                <input name="title" maxlength="200" required placeholder="Add a milestone, e.g. Book pre-cruise hotel"
                        style="min-width:0;flex:1;">
                 <input name="dueDate" type="date" aria-label="Due date" title="Due date, optional">
                 <button class="btn btn-secondary btn-sm" type="submit">Add</button>
@@ -2634,18 +2636,43 @@ function render() {
   applyViewMode();
   drawAmenities();
 
-  // ---- tasks ----
+  // ---- milestones: the trip's tasks, grouped by when they fall ----
   document.getElementById('task-form').hidden = !d.editable;
-  document.getElementById('tasks').innerHTML = d.tasks.length
-    ? `<ul class="rows task-rows">${d.tasks.map((t) => `<li class="${t.done_at ? 'done' : ''}">
+  {
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const dayMs = 86400000;
+    const gapOf = (iso) => Math.round((new Date(`${iso}T00:00:00`).getTime() - today.getTime()) / dayMs);
+    const KIND_WORD = { payment: 'Payment', document: 'Documents', email: 'Email', call: 'Call', meeting: 'Meeting' };
+    const open = d.tasks.filter((t) => !t.done_at);
+    const done = d.tasks.filter((t) => t.done_at);
+    const late = open.filter((t) => t.due_date && gapOf(t.due_date) < 0);
+    const soon = open.filter((t) => t.due_date && gapOf(t.due_date) >= 0 && gapOf(t.due_date) <= 30);
+    const later = open.filter((t) => t.due_date && gapOf(t.due_date) > 30);
+    const undated = open.filter((t) => !t.due_date);
+    const when = (t) => {
+      if (!t.due_date) return '<span class="m">no date</span>';
+      const g = gapOf(t.due_date);
+      const rel = t.done_at ? '' : g < 0 ? `${-g} day${g === -1 ? '' : 's'} late` : g === 0 ? 'Today' : g === 1 ? 'Tomorrow' : `in ${g} days`;
+      return `<span class="ms-date">${esc(short(t.due_date))}</span><span class="m${!t.done_at && g < 0 ? ' ms-late' : ''}">${esc(rel)}</span>`;
+    };
+    const row = (t) => `<li class="${t.done_at ? 'done' : ''}">
         <label class="task-tick">
-          <input type="checkbox" data-task="${esc(t.id)}"${t.done_at ? ' checked' : ''}${
-            d.editable ? '' : ' disabled'}>
-          <span><span class="t">${esc(t.title)}</span>
-            <span class="m">${t.due_date ? esc(short(t.due_date)) : 'no date'}${
-              t.priority === 'high' ? ' · <span class="badge badge-coral">high</span>' : ''}</span></span>
-        </label></li>`).join('')}</ul>`
-    : '<p class="wempty" style="text-align:left;padding:.4rem 0;">Nothing to do for this trip.</p>';
+          <input type="checkbox" data-task="${esc(t.id)}"${t.done_at ? ' checked' : ''}${d.editable ? '' : ' disabled'}>
+          <span><span class="t">${esc(t.title)}</span>${KIND_WORD[t.kind] ? ` <span class="ms-kind ms-${esc(t.kind)}">${esc(KIND_WORD[t.kind])}</span>` : ''}${
+            t.priority === 'high' ? ' <span class="badge badge-coral">high</span>' : ''}${
+            t.notes ? `<span class="m ms-note">${esc(t.notes)}</span>` : ''}</span>
+        </label><span class="ms-when">${when(t)}</span></li>`;
+    const group = (label, list, cls) => (list.length
+      ? `<h3 class="ms-h ${cls || ''}">${esc(label)}</h3><ul class="rows task-rows ms-rows">${list.map(row).join('')}</ul>` : '');
+    const count = `<p class="ms-count"><b>${done.length}</b> done <b class="${late.length ? 'ms-late' : ''}">${late.length}</b> late <b>${open.length - late.length}</b> to do</p>`;
+    document.getElementById('tasks').innerHTML = d.tasks.length
+      ? `${count}${group('Overdue', late, 'ms-h-late')}${group('Next 30 days', soon)}${group('Coming up', later)}${group('No date', undated)}${
+        done.length ? `<details class="ms-done"><summary>Show done (${done.length})</summary><ul class="rows task-rows ms-rows">${done.map(row).join('')}</ul></details>` : ''}`
+      : '<p class="wempty" style="text-align:left;padding:.4rem 0;">No milestones yet.</p>';
+    const add = document.getElementById('ms-add');
+    // The milestones are dated from the departure, so a reservation without one has nothing to date them from.
+    add.hidden = !d.editable || !(d.booking && d.booking.depart_date);
+  }
 
   document.querySelectorAll('[data-task]').forEach((box) => {
     box.addEventListener('change', async () => {
@@ -2705,7 +2732,7 @@ function render() {
     ['sec-docs', 'Documents'],
     ['sec-amenities', 'Amenities'],
     ['sec-credits', 'Credits'],
-    ['sec-tasks', 'To do'],
+    ['sec-tasks', 'Milestones'],
     ['sec-group', 'Group'],
   ].filter(([anchorId]) => {
     const head = document.getElementById(anchorId);
@@ -3598,6 +3625,17 @@ async function loadItinerary() {
   } catch (e) { showError(err, e); }
 }
 
+document.getElementById('ms-add').addEventListener('click', async (e) => {
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  try {
+    const r = await api(`/api/bookings/${encodeURIComponent(id)}/milestones`, { method: 'POST', body: {} });
+    await load();
+    if (!r.made) { btn.textContent = 'It already has them'; setTimeout(() => { btn.textContent = 'Add the usual milestones'; }, 3000); }
+  } catch (err) { showError(document.getElementById('tasks'), err); }
+  finally { btn.disabled = false; }
+});
+
 onSubmit(document.getElementById('task-form'), async (values) => {
   await api('/api/tasks', { method: 'POST', body: { title: values.title, dueDate: values.dueDate || null, bookingId: id } });
   document.getElementById('task-form').reset();
@@ -4199,7 +4237,7 @@ else await load();
 // figures opens whichever one it jumps to; on a bigger screen everything starts open. A choice made here is remembered for next time.
 (function () {
   var phone = window.matchMedia('(max-width: 700px)').matches;
-  var STARTS_OPEN = ['Travellers', 'Payment schedule', 'To do'];
+  var STARTS_OPEN = ['Travellers', 'Payment schedule', 'Milestones'];
   function saved(key) { try { return window.localStorage.getItem(key); } catch (e) { return null; } }
   function save(key, v) { try { window.localStorage.setItem(key, v); } catch (e) { /* a private window keeps nothing */ } }
   var flips = new Map();

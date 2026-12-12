@@ -234,6 +234,7 @@ import {
   handleSaveTemplate,
   handleDeleteTemplate,
   handleSeedTemplates,
+  handleAddMilestones,
 } from './tasktemplates.js';
 import {
   handleListGroups,
@@ -850,6 +851,7 @@ async function routeApi(request, env, path, method) {
   const welcomedMatch = path.match(/^\/api\/bookings\/([^/]+)\/welcomed$/);
   const shareMatch = path.match(/^\/api\/bookings\/([^/]+)\/share$/);
   const waiverMatch = path.match(/^\/api\/bookings\/([^/]+)\/waiver$/);
+  const milestonesMatch = path.match(/^\/api\/bookings\/([^/]+)\/milestones$/);
   const tripEmailsMatch = path.match(/^\/api\/bookings\/([^/]+)\/trip-emails$/);
   const tripEmailPreviewMatch = path.match(/^\/api\/bookings\/([^/]+)\/trip-emails\/preview$/);
   const clientHubMatch = path.match(/^\/api\/clients\/([^/]+)\/hub$/);
@@ -1228,6 +1230,8 @@ async function routeApi(request, env, path, method) {
   if (shareMatch && method === 'POST') return handleShareTrip(request, env, shareMatch[1]);
   // The travel insurance waiver on a reservation or quote: its link, and sending it to the client.
   if (waiverMatch && method === 'POST') return handleWaiver(request, env, waiverMatch[1]);
+  // The usual milestones, put on a reservation that was made before they existed or that has lost some.
+  if (milestonesMatch && method === 'POST') return handleAddMilestones(request, env, milestonesMatch[1]);
   // The emails a client gets on their own for this reservation: what is planned, skipping one, switching them all off.
   if (tripEmailPreviewMatch && method === 'GET') return handlePreviewBookingTripEmail(request, env, tripEmailPreviewMatch[1]);
   if (tripEmailsMatch && method === 'GET') return handleGetBookingTripEmails(request, env, tripEmailsMatch[1]);
