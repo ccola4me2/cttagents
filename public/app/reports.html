@@ -472,29 +472,31 @@ function farePurchaseView(p, headingHtml, win) {
   const thisYear = Number(String(p.today || '').slice(0, 4)) || p.years[0];
   // The menu on the card says which bookings count: everything, only those taken since January 1, or only those taken this month.
   const yrs = win === 'mtd' ? [] : win === 'ytd' ? p.years.filter((y) => y === thisYear) : p.years;
-  const cols = [(r) => r.mtd, ...yrs.map((y) => (r) => r.years[y])];
+  // A column is 'mtd' or a year. Named helpers read it, so no function is passed around by a bare name.
+  const cols = ['mtd', ...yrs];
+  const pick = (r, c) => (c === 'mtd' ? r.mtd : r.years[c]);
   const heads = ['Booked this month', ...yrs.map((y) => `Booked in ${y}`)];
-  const rows = all.filter((r) => cols.some((g) => g(r).n));
+  const rows = all.filter((r) => cols.some((c) => pick(r, c).n));
   if (!rows.length) return { html: `${headingHtml}<p class="muted" style="margin:0;">Nothing booked in that period.</p>`, report: null };
   const n = (c) => (c ? `<div class="muted" style="font-size:.74rem;">${c} ${c === 1 ? 'booking' : 'bookings'}</div>` : '');
   const cell = (x) => `<td class="num">${x.fareCents ? money(x.fareCents) : '<span class="muted">-</span>'}${n(x.n)}</td>`;
   const tot = (f, c) => `<td class="num"><strong>${money(f)}</strong>${n(c)}</td>`;
-  const sumF = (get) => rows.reduce((a, r) => a + get(r).fareCents, 0);
-  const sumN = (get) => rows.reduce((a, r) => a + get(r).n, 0);
+  const sumF = (c) => rows.reduce((a, r) => a + pick(r, c).fareCents, 0);
+  const sumN = (c) => rows.reduce((a, r) => a + pick(r, c).n, 0);
   const html = `${headingHtml}<p class="field-hint" style="margin:0 0 .8rem;">Commissionable cruise fare by the year the booking was taken, whenever the trip sails.
       The menu above chooses which bookings count. Taxes, port fees, gratuities and insurance are not in the fare.</p>
     <div class="table-wrap"><table class="grid">
       <thead><tr><th>Vendor</th>${heads.map((h) => `<th class="num">${esc(h)}</th>`).join('')}</tr></thead>
-      <tbody>${rows.map((r) => `<tr><td>${esc(r.vendor)}</td>${cols.map((g) => cell(g(r))).join('')}</tr>`).join('')}</tbody>
-      <tfoot><tr><td><strong>All vendors</strong></td>${cols.map((g) => tot(sumF(g), sumN(g))).join('')}</tr></tfoot>
+      <tbody>${rows.map((r) => `<tr><td>${esc(r.vendor)}</td>${cols.map((c) => cell(pick(r, c))).join('')}</tr>`).join('')}</tbody>
+      <tfoot><tr><td><strong>All vendors</strong></td>${cols.map((c) => tot(sumF(c), sumN(c))).join('')}</tr></tfoot>
     </table></div>`;
   const cents = (c) => (c / 100).toFixed(2);
   return {
     html,
     report: {
       columns: ['Sales by purchase', ...heads.flatMap((h) => [`${h} bookings`, `${h} cruise fare`])],
-      rows: rows.map((r) => [r.vendor, ...cols.flatMap((g) => [g(r).n, cents(g(r).fareCents)])]),
-      total: ['All vendors', ...cols.flatMap((g) => [sumN(g), cents(sumF(g))])],
+      rows: rows.map((r) => [r.vendor, ...cols.flatMap((c) => [pick(r, c).n, cents(pick(r, c).fareCents)])]),
+      total: ['All vendors', ...cols.flatMap((c) => [sumN(c), cents(sumF(c))])],
     },
   };
 }
