@@ -1822,3 +1822,36 @@ export async function pictureForReading(file) {
   if (!data) throw new Error('That picture could not be prepared.');
   return { mime: 'image/jpeg', data };
 }
+
+
+// ---- Dates that move on by themselves ----
+//
+// A date box has three parts, month, day and year, and the first two jump ahead when they are full. The year does not: it takes up to
+// six digits, so it never knows it is finished and the person has to press Tab, on every date in the portal. Here, the moment the
+// year reaches four digits on a date being filled in, focus moves to the next box. Changing the month or day of a date that is already
+// complete does not move anywhere, because the year has not just been finished.
+{
+  const yearOf = (v) => (/^\d{4,6}-\d{2}-\d{2}$/.test(v || '') ? Number(v.split('-')[0]) : 0);
+  const seen = new WeakMap();
+  const tabbable = (el) => {
+    const root = el.form || document;
+    const all = [...root.querySelectorAll('input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled])')]
+      .filter((x) => x.tabIndex >= 0 && x.offsetParent !== null);
+    const i = all.indexOf(el);
+    return i >= 0 ? all[i + 1] || null : null;
+  };
+  document.addEventListener('focusin', (e) => {
+    if (e.target && e.target.type === 'date') seen.set(e.target, e.target.value);
+  });
+  document.addEventListener('input', (e) => {
+    const el = e.target;
+    if (!el || el.type !== 'date') return;
+    const before = yearOf(seen.get(el));
+    const now = yearOf(el.value);
+    seen.set(el, el.value);
+    if (before < 1000 && now >= 1000 && now <= 9999) {
+      const next = tabbable(el);
+      if (next) next.focus();
+    }
+  });
+}

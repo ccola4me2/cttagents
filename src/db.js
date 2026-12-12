@@ -2293,38 +2293,38 @@ export async function productionByVendorYears(env, scope, { today, zone, include
  */
 export async function productionByVendorPurchase(env, scope, { today, zone, includePersonal = false } = {}) {
   const thisYear = Number(today.slice(0, 4));
-  const years = [thisYear - 1, thisYear];
-  const prevStart = zoneDayStartTs(zone, `${thisYear - 1}-01-01`);
-  const thisStart = zoneDayStartTs(zone, `${thisYear}-01-01`);
-  const nextStart = zoneDayStartTs(zone, `${thisYear + 1}-01-01`);
+  const years = [thisYear - 1, thisYear, thisYear + 1, thisYear + 2];
+  const edges = [...years, thisYear + 3].map((y) => zoneDayStartTs(zone, `${y}-01-01`));
   const monthStart = zoneDayStartTs(zone, `${today.slice(0, 7)}-01`);
   const end = zoneDayStartTs(zone, isoPlusDays(today, 1));
   const scoped = scopeWhere(scope);
+  const cols = [];
+  const binds = [];
+  years.forEach((y, i) => {
+    cols.push(`COALESCE(SUM(CASE WHEN created_at >= ? AND created_at < ? THEN gross_cents ELSE 0 END), 0) AS c${i}`,
+      `COALESCE(SUM(CASE WHEN created_at >= ? AND created_at < ? THEN 1 ELSE 0 END), 0) AS n${i}`);
+    binds.push(edges[i], edges[i + 1], edges[i], edges[i + 1]);
+  });
+  cols.push('COALESCE(SUM(CASE WHEN created_at >= ? AND created_at < ? THEN gross_cents ELSE 0 END), 0) AS mtd_cents',
+    'COALESCE(SUM(CASE WHEN created_at >= ? AND created_at < ? THEN 1 ELSE 0 END), 0) AS mtd_n');
+  binds.push(monthStart, end, monthStart, end);
   const { results } = await env.DB.prepare(
-    `SELECT COALESCE(NULLIF(TRIM(supplier), ''), 'Unrecorded') AS vendor,
-            COALESCE(SUM(CASE WHEN created_at >= ? AND created_at < ? THEN gross_cents ELSE 0 END), 0) AS prev_cents,
-            COALESCE(SUM(CASE WHEN created_at >= ? AND created_at < ? THEN 1 ELSE 0 END), 0) AS prev_n,
-            COALESCE(SUM(CASE WHEN created_at >= ? AND created_at < ? THEN gross_cents ELSE 0 END), 0) AS this_cents,
-            COALESCE(SUM(CASE WHEN created_at >= ? AND created_at < ? THEN 1 ELSE 0 END), 0) AS this_n,
-            COALESCE(SUM(CASE WHEN created_at >= ? AND created_at < ? THEN gross_cents ELSE 0 END), 0) AS mtd_cents,
-            COALESCE(SUM(CASE WHEN created_at >= ? AND created_at < ? THEN 1 ELSE 0 END), 0) AS mtd_n
+    `SELECT COALESCE(NULLIF(TRIM(supplier), ''), 'Unrecorded') AS vendor, ${cols.join(',\n            ')}
        FROM bookings
       WHERE ${scoped.sql} AND status IN ('booked','travelled')${personalFilter(includePersonal)}
         AND created_at >= ? AND created_at < ?
       GROUP BY vendor LIMIT 300`
-  ).bind(prevStart, thisStart, prevStart, thisStart, thisStart, nextStart, thisStart, nextStart,
-    monthStart, end, monthStart, end, ...scoped.binds, prevStart, nextStart).all();
+  ).bind(...binds, ...scoped.binds, edges[0], edges[edges.length - 1]).all();
   const merged = new Map();
   for (const r of results || []) {
     const id = String(r.vendor).toLowerCase();
-    const row = merged.get(id) || { vendor: r.vendor, years: { [years[0]]: { cents: 0, n: 0 }, [years[1]]: { cents: 0, n: 0 } }, mtd: { cents: 0, n: 0 } };
-    row.years[years[0]].cents += r.prev_cents || 0; row.years[years[0]].n += r.prev_n || 0;
-    row.years[years[1]].cents += r.this_cents || 0; row.years[years[1]].n += r.this_n || 0;
+    const row = merged.get(id) || { vendor: r.vendor, years: Object.fromEntries(years.map((y) => [y, { cents: 0, n: 0 }])), mtd: { cents: 0, n: 0 } };
+    years.forEach((y, i) => { row.years[y].cents += r[`c${i}`] || 0; row.years[y].n += r[`n${i}`] || 0; });
     row.mtd.cents += r.mtd_cents || 0; row.mtd.n += r.mtd_n || 0;
     merged.set(id, row);
   }
   const rows = [...merged.values()];
-  rows.sort((a, b) => (b.years[years[1]].cents - a.years[years[1]].cents) || a.vendor.localeCompare(b.vendor));
+  rows.sort((a, b) => (b.years[thisYear].cents - a.years[thisYear].cents) || a.vendor.localeCompare(b.vendor));
   return { today, years, rows };
 }
 
@@ -2393,21 +2393,24 @@ export async function cruiseFareByVendorYears(env, scope, { today, zone, include
  */
 export async function cruiseFareByVendorPurchase(env, scope, { today, zone, includePersonal = false } = {}) {
   const thisYear = Number(today.slice(0, 4));
-  const years = [thisYear - 1, thisYear];
-  const prevStart = zoneDayStartTs(zone, `${thisYear - 1}-01-01`);
-  const thisStart = zoneDayStartTs(zone, `${thisYear}-01-01`);
-  const nextStart = zoneDayStartTs(zone, `${thisYear + 1}-01-01`);
+  // Last year, this year and the two after it: a vendor's year is chased as it is being sold, and the years to come show as nothing until they start.
+  const years = [thisYear - 1, thisYear, thisYear + 1, thisYear + 2];
+  const edges = [...years, thisYear + 3].map((y) => zoneDayStartTs(zone, `${y}-01-01`));
   const monthStart = zoneDayStartTs(zone, `${today.slice(0, 7)}-01`);
   const end = zoneDayStartTs(zone, isoPlusDays(today, 1));
   const scoped = scopeWhere(scope);
+  const cols = [];
+  const binds = [];
+  years.forEach((y, i) => {
+    cols.push(`COALESCE(SUM(CASE WHEN created_at >= ? AND created_at < ? THEN 1 ELSE 0 END), 0) AS n${i}`,
+      `COALESCE(SUM(CASE WHEN created_at >= ? AND created_at < ? THEN fare ELSE 0 END), 0) AS f${i}`);
+    binds.push(edges[i], edges[i + 1], edges[i], edges[i + 1]);
+  });
+  cols.push('COALESCE(SUM(CASE WHEN created_at >= ? AND created_at < ? THEN 1 ELSE 0 END), 0) AS mtd_n',
+    'COALESCE(SUM(CASE WHEN created_at >= ? AND created_at < ? THEN fare ELSE 0 END), 0) AS mtd_fare');
+  binds.push(monthStart, end, monthStart, end);
   const { results } = await env.DB.prepare(
-    `SELECT vendor,
-            COALESCE(SUM(CASE WHEN created_at >= ? AND created_at < ? THEN 1 ELSE 0 END), 0) AS prev_n,
-            COALESCE(SUM(CASE WHEN created_at >= ? AND created_at < ? THEN fare ELSE 0 END), 0) AS prev_fare,
-            COALESCE(SUM(CASE WHEN created_at >= ? AND created_at < ? THEN 1 ELSE 0 END), 0) AS this_n,
-            COALESCE(SUM(CASE WHEN created_at >= ? AND created_at < ? THEN fare ELSE 0 END), 0) AS this_fare,
-            COALESCE(SUM(CASE WHEN created_at >= ? AND created_at < ? THEN 1 ELSE 0 END), 0) AS mtd_n,
-            COALESCE(SUM(CASE WHEN created_at >= ? AND created_at < ? THEN fare ELSE 0 END), 0) AS mtd_fare
+    `SELECT vendor, ${cols.join(',\n            ')}
        FROM (
          SELECT COALESCE(NULLIF(TRIM(supplier), ''), 'Unrecorded') AS vendor, created_at,
                 (SELECT COALESCE(SUM(p.amount_cents), 0) FROM booking_pricing p
@@ -2417,19 +2420,17 @@ export async function cruiseFareByVendorPurchase(env, scope, { today, zone, incl
             AND created_at >= ? AND created_at < ?
        )
       GROUP BY vendor LIMIT 300`
-  ).bind(prevStart, thisStart, prevStart, thisStart, thisStart, nextStart, thisStart, nextStart,
-    monthStart, end, monthStart, end, ...scoped.binds, prevStart, nextStart).all();
+  ).bind(...binds, ...scoped.binds, edges[0], edges[edges.length - 1]).all();
   const merged = new Map();
   for (const r of results || []) {
     const id = String(r.vendor).toLowerCase();
-    const row = merged.get(id) || { vendor: r.vendor, years: { [years[0]]: { n: 0, fareCents: 0 }, [years[1]]: { n: 0, fareCents: 0 } }, mtd: { n: 0, fareCents: 0 } };
-    row.years[years[0]].n += r.prev_n || 0; row.years[years[0]].fareCents += r.prev_fare || 0;
-    row.years[years[1]].n += r.this_n || 0; row.years[years[1]].fareCents += r.this_fare || 0;
+    const row = merged.get(id) || { vendor: r.vendor, years: Object.fromEntries(years.map((y) => [y, { n: 0, fareCents: 0 }])), mtd: { n: 0, fareCents: 0 } };
+    years.forEach((y, i) => { row.years[y].n += r[`n${i}`] || 0; row.years[y].fareCents += r[`f${i}`] || 0; });
     row.mtd.n += r.mtd_n || 0; row.mtd.fareCents += r.mtd_fare || 0;
     merged.set(id, row);
   }
   const rows = [...merged.values()];
-  rows.sort((a, b) => (b.years[years[1]].fareCents - a.years[years[1]].fareCents) || a.vendor.localeCompare(b.vendor));
+  rows.sort((a, b) => (b.years[thisYear].fareCents - a.years[thisYear].fareCents) || a.vendor.localeCompare(b.vendor));
   return { today, years, rows };
 }
 

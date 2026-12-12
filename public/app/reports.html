@@ -466,19 +466,23 @@ document.getElementById('fare-window').value = fareWindow;
  * Cruise fare by the year the booking was taken, whenever the trip sails: this month, last year and this year, each with how many
  * bookings are behind it. The menu on the card moves the sailing-year table above and not this one, which has its own columns.
  */
-function farePurchaseView(p, headingHtml) {
-  const rows = p && p.rows ? p.rows.filter((r) => r.mtd.n || p.years.some((y) => r.years[y].n)) : [];
-  if (!rows.length) return { html: '', report: null };
-  const yrs = p.years;
+function farePurchaseView(p, headingHtml, win) {
+  const all = p && p.rows ? p.rows : [];
+  if (!all.length) return { html: '', report: null };
+  const thisYear = Number(String(p.today || '').slice(0, 4)) || p.years[0];
+  // The menu on the card says which bookings count: everything, only those taken since January 1, or only those taken this month.
+  const yrs = win === 'mtd' ? [] : win === 'ytd' ? p.years.filter((y) => y === thisYear) : p.years;
+  const cols = [(r) => r.mtd, ...yrs.map((y) => (r) => r.years[y])];
+  const heads = ['Booked this month', ...yrs.map((y) => `Booked in ${y}`)];
+  const rows = all.filter((r) => cols.some((g) => g(r).n));
+  if (!rows.length) return { html: `${headingHtml}<p class="muted" style="margin:0;">Nothing booked in that period.</p>`, report: null };
   const n = (c) => (c ? `<div class="muted" style="font-size:.74rem;">${c} ${c === 1 ? 'booking' : 'bookings'}</div>` : '');
   const cell = (x) => `<td class="num">${x.fareCents ? money(x.fareCents) : '<span class="muted">-</span>'}${n(x.n)}</td>`;
   const tot = (f, c) => `<td class="num"><strong>${money(f)}</strong>${n(c)}</td>`;
   const sumF = (get) => rows.reduce((a, r) => a + get(r).fareCents, 0);
   const sumN = (get) => rows.reduce((a, r) => a + get(r).n, 0);
-  const cols = [(r) => r.mtd, ...yrs.map((y) => (r) => r.years[y])];
-  const heads = ['Booked this month', ...yrs.map((y) => `Booked in ${y}`)];
   const html = `${headingHtml}<p class="field-hint" style="margin:0 0 .8rem;">Commissionable cruise fare by the year the booking was taken, whenever the trip sails.
-      Taxes, port fees, gratuities and insurance are not in the fare.</p>
+      The menu above chooses which bookings count. Taxes, port fees, gratuities and insurance are not in the fare.</p>
     <div class="table-wrap"><table class="grid">
       <thead><tr><th>Vendor</th>${heads.map((h) => `<th class="num">${esc(h)}</th>`).join('')}</tr></thead>
       <tbody>${rows.map((r) => `<tr><td>${esc(r.vendor)}</td>${cols.map((g) => cell(g(r))).join('')}</tr>`).join('')}</tbody>
@@ -514,7 +518,7 @@ function drawFare(data) {
   const part = (r, y) => (r.years[y] ? r.years[y][win] : { n: 0, fareCents: 0 });
   const rows = v.rows.filter((r) => years.some((y) => part(r, y).n));
   const heading = (t, first) => `<h3 style="margin:${first ? '0' : '1.6rem'} 0 .3rem;font-size:1rem;">${t}</h3>`;
-  const purchase = farePurchaseView(data.farePurchase, heading('Sales by purchase', false));
+  const purchase = farePurchaseView(data.farePurchase, heading('Sales by purchase', false), win);
   if (!rows.length) {
     host.innerHTML = `${heading('Sales by departure', true)}<p class="muted" style="margin:0;">Nothing booked in that period.</p>${purchase.html}`;
     fareReport = purchase.report ? { departure: null, purchase: purchase.report } : null;
