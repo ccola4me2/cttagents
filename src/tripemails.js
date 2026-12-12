@@ -30,6 +30,7 @@ import { layout, sendHtml } from './email.js';
 import { appUrl } from './share.js';
 import { brandForUser } from './brand.js';
 import { isSuppressed } from './suppression.js';
+import { checkinWords, checkinReminderDays, CHECKIN_WHY } from './checkin.js';
 import * as db from './db.js';
 
 // How late is too late, in days, and the hours of the day (UTC) the reminders go in. Thirteen to twenty-one is
@@ -45,6 +46,10 @@ export const VARIABLES = [
   ['return_date', 'the day it ends'],
   ['days_to_go', 'how many days until it starts'],
   ['confirmation', 'the confirmation number'],
+  ['checkin_opens', 'when online check-in opens for their cruise line, for the check-in email'],
+  ['checkin_closes', 'when online check-in closes, for the check-in email'],
+  ['checkin_good', 'the one thing worth knowing about check-in with their cruise line, for the check-in email'],
+  ['checkin_why', 'why it pays to check in as soon as it opens, for the check-in email'],
   ['amount', 'the amount due, for the payment emails'],
   ['due_date', 'the day it is due, for the payment emails'],
   ['last_trip', 'their last trip with you, like your Harmony of the Seas trip last March, for the notes to past clients'],
@@ -100,8 +105,10 @@ export const KINDS = [
   { kind: 'checkin_14', label: 'Online check-in', when: '14 days before the trip',
     heading: 'Online check-in',
     subject: 'Online check-in for {trip}',
-    body: 'Hello {first_name},\n\nYour trip starts on {start_date}. Most cruise lines and travel suppliers open online '
-      + 'check-in about now, and finishing it early makes the day you leave much quicker.\n\n'
+    body: 'Hello {first_name},\n\nYour trip starts on {start_date}. Online check-in is the step that finishes your boarding '
+      + 'details, and doing it early makes the day you leave much quicker.\n\n'
+      + '{checkin_opens}\n{checkin_closes}\n{checkin_good}\n\n'
+      + '{checkin_why}\n\n'
       + 'If you would like help with it, reply here and I will walk you through it.\n\n' + SIGN },
   { kind: 'bonvoyage_3', label: 'Bon voyage', when: '3 days before the trip',
     heading: 'Bon voyage',
@@ -281,7 +288,11 @@ export function planFor(b, pays, today) {
   }
   if (b.depart_date) {
     out.push({ kind: 'docs_60', dueOn: addDays(b.depart_date, -60) });
-    out.push({ kind: 'checkin_14', dueOn: addDays(b.depart_date, -14) });
+    // Sent when this cruise line opens check-in, not on one day for every line. A trip booked after that day has already missed it, so
+    // those go out two days after the reservation is planned, as long as the trip is still some way off.
+    const opens = addDays(b.depart_date, -checkinReminderDays(b.supplier));
+    const late = addDays(today, 2);
+    out.push({ kind: 'checkin_14', dueOn: opens >= today ? opens : (b.depart_date >= addDays(late, 4) ? late : opens) });
     out.push({ kind: 'bonvoyage_3', dueOn: addDays(b.depart_date, -3) });
   }
   if (b.return_date) out.push({ kind: 'home_1', dueOn: addDays(b.return_date, 1) });
@@ -418,6 +429,10 @@ function varsFor(b, client, today, pay) {
     return_date: b.return_date ? usDate(b.return_date) : '',
     days_to_go: b.depart_date ? String(Math.max(daysBetween(today, b.depart_date), 0)) : '',
     confirmation: b.confirmation_number || '',
+    ...(() => {
+      const w = checkinWords(b.supplier, b.depart_date ? (n) => usDate(addDays(b.depart_date, -n)) : null);
+      return { checkin_opens: w.opens, checkin_closes: w.closes, checkin_good: w.good, checkin_why: w.opens ? CHECKIN_WHY : '' };
+    })(),
     amount: pay ? money(pay.amount_cents) : '',
     due_date: pay ? usDate(pay.due_date) : '',
     advisor: full,
@@ -431,6 +446,11 @@ export async function composeEmail(env, { kind, wording, vars, userId }) {
   const def = BY_KIND.get(kind) || NOTES.find((k) => k.kind === kind) || null;
   const w = wording.get(kind);
   const filled = fillWords(w.subject, w.body, vars);
+  if (kind === 'checkin_14' && vars.checkin_opens && !/\{checkin_/.test(String(w.body || ''))) {
+    // The agency's own words for this email predate the cruise line's dates: they are added before the sign off, not left out.
+    const extra = [vars.checkin_opens, vars.checkin_closes, vars.checkin_good].filter(Boolean).join('\n');
+    filled.paragraphs.splice(Math.max(0, filled.paragraphs.length - 1), 0, extra, vars.checkin_why);
+  }
   const brand = await brandForUser(env, userId);
   const showTrip = kind === 'confirmed' || PAYMENT_KINDS.has(kind);
   const html = layout(env, {
@@ -694,7 +714,11 @@ export async function handleSaveBookingTripEmails(request, env, bookingId) {
 
 const SAMPLE = {
   first_name: 'Alex', last_trip: 'your Harmony of the Seas trip last March', thanks: 'Thank you for filling in our Free Guide form.', trip: 'Harmony of the Seas cruise', start_date: '03/13/2027', return_date: '03/20/2027',
-  days_to_go: '60', confirmation: '9746343', amount: '$1,000.00', due_date: '12/13/2026',
+  days_to_go: '60', confirmation: '9746343',
+  checkin_opens: 'Online check-in with Royal Caribbean opens 45 days before sailing, on 01/27/2027.',
+  checkin_closes: 'Check in by 3 days before sailing to be safe. The website cuts off about 48 hours before, and the app is often usable until the morning of sailing.',
+  checkin_why: 'Checking in as soon as the window opens gives you the best chance at an early arrival time at the terminal.',
+  checkin_good: 'Good to know: Check-in opens at midnight in the departure port\'s time zone for U.S. sailings.', amount: '$1,000.00', due_date: '12/13/2026',
   advisor: 'Your Advisor', phone: '(555) 123-4567', agency: 'Your Agency',
 };
 

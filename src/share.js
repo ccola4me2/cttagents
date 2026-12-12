@@ -43,6 +43,7 @@ import {
 import { docsReady, safeName, MAX_BYTES } from './documents.js';
 import { submitReview, reviewFor, tripIsOver } from './reviews.js';
 import { ensureWaiver } from './waiverdata.js';
+import { checkinFor, checkinReminderDays } from './checkin.js';
 
 // Both digits, always, including on nought. A client's own page is the last
 // place a column of money should fail to line up.
@@ -1119,7 +1120,11 @@ function comingUp(b, payments, today) {
   const add = (on, label, note) => rows.push({ on, label, note, done: on < today });
   if (b.depart_date) {
     if (dayGap(today, b.depart_date) > 60) add(isoPlus(b.depart_date, -60), 'Check passports and travel documents', 'A good week for it');
-    if (dayGap(today, b.depart_date) > 14) add(isoPlus(b.depart_date, -14), 'Online check-in', 'Usually opens about now');
+    const ci = checkinFor(b.supplier);
+    const openDays = checkinReminderDays(b.supplier);
+    if (dayGap(today, b.depart_date) > openDays) {
+      add(isoPlus(b.depart_date, -openDays), ci ? `Online check-in opens with ${ci.line}` : 'Online check-in', ci ? ci.good : 'Usually opens about now');
+    }
     add(b.depart_date, 'Your trip begins', '');
   }
   if (b.return_date) add(b.return_date, 'Welcome home', '');
