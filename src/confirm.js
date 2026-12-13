@@ -344,8 +344,11 @@ function guestsFromColumns(lines, n, listed, hint) {
   const leadMatches = leadFirst.length > 0 && leadFirst.every((w, i) => (first[i] || '').toLowerCase() === w.toLowerCase());
 
   let names = null;
-  if (first.length > n && surnames.length === n && leadMatches && rest.length === n - 1) {
-    names = [leadFirst, ...rest.map((w) => [w])].map((w, i) => `${w.map(fixCaps).join(' ')} ${fixCaps(surnames[i])}`.trim());
+  // With two guests everything after the client's own first name is the other guest's ("SANDY EVA CYNTHIA" is Sandy, and
+  // Eva Cynthia). With more, only one word each can be told apart.
+  if (first.length > n && surnames.length === n && leadMatches && (n === 2 ? rest.length >= 1 : rest.length === n - 1)) {
+    const others = n === 2 ? [rest] : rest.map((w) => [w]);
+    names = [leadFirst, ...others].map((w, i) => `${w.map(fixCaps).join(' ')} ${fixCaps(surnames[i])}`.trim());
   } else if (first.length === n && surnames.length === n) {
     names = first.map((f, i) => `${fixCaps(f)} ${fixCaps(surnames[i])}`.trim());
   } else if (first.length === n && surnames.length === 1) {

@@ -41,7 +41,7 @@ const title = (s) => String(s || '').trim().split(/\s+/).map((w) => w.split('-')
  * the number of guests, they are paired up. When it does not, the lead guest is named and the rest are left to be
  * filled in, with a warning, because a wrong name on a manifest is worse than a blank.
  */
-function guestsIn(block, expected, warnings) {
+function guestsIn(block, expected, warnings, lead = '') {
   const firsts = /First Name (.+?) Last Name/.exec(block);
   const lasts = /Last Name (.+?) (?:Date of Birth|Cabin Fare|Passenger|$)/.exec(block);
   if (!firsts || !lasts) return [];
@@ -53,10 +53,32 @@ function guestsIn(block, expected, warnings) {
     }
     return out;
   };
+  // "Turner JR" is one last name, not two.
+  const mergeLast = (tokens) => {
+    const out = [];
+    for (const t of tokens) {
+      if (out.length && /^(?:jr|sr|ii|iii|iv)\.?$/i.test(t)) out[out.length - 1] += ` ${t}`;
+      else out.push(t);
+    }
+    return out;
+  };
   const f = merge(firsts[1].trim().split(/\s+/));
-  const l = lasts[1].trim().split(/\s+/);
+  const l = mergeLast(lasts[1].trim().split(/\s+/));
   if (f.length === expected && l.length === expected) return f.map((x, i) => title(`${x} ${l[i]}`));
   if (l.length === 1) return f.map((x) => title(`${x} ${l[0]}`));
+  // More first names than guests: "SANDY EVA CYNTHIA" is Sandy, and Eva Cynthia. The page names the lead guest at the
+  // top ("Sandy Dalton"), which says how many of those words are the lead's own, and what is left is the second guest.
+  // Only that case is certain: with three or more guests, or a lead that does not match, the names are left to be checked.
+  if (expected === 2 && l.length === 2 && f.length > 2 && lead) {
+    const own = lead.trim().split(/\s+/).map((w) => w.toLowerCase());
+    const lastWords = l[0].toLowerCase().split(/\s+/);
+    if (own.slice(-lastWords.length).join(' ') === lastWords.join(' ')) {
+      const k = own.length - lastWords.length;
+      if (k >= 1 && k < f.length && f.slice(0, k).map((x) => x.toLowerCase()).join(' ') === own.slice(0, k).join(' ')) {
+        return [title(`${f.slice(0, k).join(' ')} ${l[0]}`), title(`${f.slice(k).join(' ')} ${l[1]}`)];
+      }
+    }
+  }
   warnings.push('The guests\' names could not be told apart with certainty. Check them.');
   return [title(`${f[0]} ${l.join(' ')}`), ...f.slice(1).map((_, i) => `Guest ${i + 2}`)];
 }
@@ -89,16 +111,19 @@ export function parseMasAgentCopy(text) {
   if (dueCents === null && totalCents !== null && paidCents !== null) dueCents = Math.max(0, totalCents - paidCents);
   const guestsTotal = Number(grab(/Total Guests:\s*(\d+)/)) || 0;
 
+  // The lead guest is named at the top of the first page, ahead of the email and phone: "Sandy Dalton mary@x.net 5712474789 BOOKING ID".
+  const leadName = t.split(/BOOKING ID:/i)[0].split(/\s+/).filter((w) => w && !/@/.test(w) && !/^[\d()+.-]{7,}$/.test(w)).join(' ');
+
   // One block for each stateroom: "BREEZY BALCONY - STATEROOM: 6225" and what follows it.
-  const heads = [...t.matchAll(/([A-Z][A-Z0-9&'/ ]{2,40}?) - STATEROOM:\s*([A-Za-z0-9]+)/g)];
+  const heads = [...t.matchAll(/(?:([A-Z][A-Z0-9&'/ ]{2,40}?) - )?STATEROOM:\s*([A-Za-z0-9]+)/g)];
   const rooms = heads.map((h, i) => {
     const end = i + 1 < heads.length ? heads[i + 1].index : t.length;
     const block = t.slice(h.index, end);
     const count = Math.max(0, ...[...block.matchAll(/\bGuest (\d+)\b/g)].map((g) => Number(g[1])));
-    const names = guestsIn(block, count || guestsTotal, warnings);
+    const names = guestsIn(block, count || guestsTotal, warnings, i === 0 ? leadName : '');
     return {
       // The heading above the first stateroom is all capitals too, and comes just before it.
-      category: title(h[1].replace(/^(?:RESERVATION DETAIL|RESERVATION SUMMARY|DETAIL)\s+/, '')), cabin: h[2],
+      category: title((h[1] || grab(/Stateroom Category:\s*(.+?)\s+Stateroom\(s\):/) || '').replace(/^(?:RESERVATION DETAIL|RESERVATION SUMMARY|DETAIL)\s+/, '')), cabin: h[2],
       guests: names, subtotalCents: centsOf((/Stateroom Subtotal:\s*(\$\s*[\d,.]+)/.exec(block) || [])[1]),
     };
   });
