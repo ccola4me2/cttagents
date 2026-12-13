@@ -219,6 +219,8 @@ function splitColumns(line) {
 const MONEY_TOKEN = /-?\$?\s*\d[\d,]*\.\d{2}\b/g;
 
 const cents = (token) => toCents(String(token).replace(/[$,\s]/g, ''));
+// A figure, or a lone dash standing in for the figure a guest does not have.
+const COLUMN_TOKEN = new RegExp(`${MONEY_TOKEN.source}|(?<![^\\s])[-\u2013\u2014](?![^\\s])`, 'g');
 
 /**
  * A row that is a label and then only money: "Cabin Fare $1,768.00 $1,768.00".
@@ -232,30 +234,41 @@ const cents = (token) => toCents(String(token).replace(/[$,\s]/g, ''));
  * staterooms is priced. Without it the first is the answer, which is how a
  * summary line such as "Insurance Amount" is read.
  */
-function moneyRow(lines, aliases, { all = false } = {}) {
+function moneyRow(lines, aliases, { all = false, dashes = false } = {}) {
   for (const alias of aliases) {
     let total = 0;
     let first = null;
     let hits = 0;
     const values = [];
+    // The same figures if a dash that comes first, with a space after the label, is the first guest's empty cell.
+    const alt = [];
     for (const raw of lines) {
       const line = raw.trim();
       if (!line.toLowerCase().startsWith(alias)) continue;
       const rest = line.slice(alias.length);
       // The label ends where it ends: "faresheet" is not "fare".
       if (/^[a-z]/i.test(rest)) continue;
-      const body = rest.replace(/^\s*[:\-–—]?\s*/, '');
-      const tokens = body.match(MONEY_TOKEN);
-      if (!tokens || body.replace(MONEY_TOKEN, '').replace(/[\s$]/g, '')) continue;
-      total += tokens.reduce((n, t) => n + cents(t), 0);
-      tokens.forEach((t) => values.push(cents(t)));
+      // With `dashes`, a dash standing in a column is a guest with nothing in that row ("Cabin Fare $2,342.00 $2,342.00 - -"
+      // is two guests with a fare and two children without one), and keeps the figures after it in their own guests'
+      // columns. A dash glued to the label ("Discount(s)- $394.00") is the first guest's empty cell. One spaced out from
+      // the label and followed by the amount ("Cabin Fare - $1,768.00") is punctuation, unless the guest count says it is not.
+      const glued = dashes && /^[\-\u2013\u2014]\s/.test(rest);
+      const body = glued ? rest : rest.replace(/^\s*[:\-\u2013\u2014]?\s*/, '');
+      const spaced = dashes && !glued && /^\s+[\-\u2013\u2014]\s+\S/.test(rest);
+      const tokens = body.match(dashes ? COLUMN_TOKEN : MONEY_TOKEN);
+      if (!tokens || !tokens.some((t) => /\d/.test(t)) || body.replace(dashes ? COLUMN_TOKEN : MONEY_TOKEN, '').replace(/[\s$]/g, '')) continue;
+      const figure = (t) => (/\d/.test(t) ? cents(t) : 0);
+      total += tokens.reduce((n, t) => n + figure(t), 0);
+      const mine = tokens.map(figure);
+      values.push(...mine);
+      alt.push(...(spaced ? [0, ...mine] : mine));
       hits += 1;
       if (!first) first = line;
       if (!all) break;
     }
     // `values` is every figure in the order printed: a column per guest, and one more
     // run of columns for each further stateroom.
-    if (hits) return { cents: total, line: first, hits, values };
+    if (hits) return { cents: total, line: first, hits, values, alt };
   }
   return null;
 }
@@ -436,19 +449,19 @@ function joinRequiredFees(lines) {
 
 function readPricing(rawLines, fields, listed) {
   const lines = joinRequiredFees(rawLines);
-  const fare = moneyRow(lines, ['cabin fare', 'cruise fare', 'stateroom fare', 'base fare', 'fare'], { all: true });
+  const fare = moneyRow(lines, ['cabin fare', 'cruise fare', 'stateroom fare', 'base fare', 'fare'], { all: true, dashes: true });
   if (!fare) return null;
 
   // Per guest rows first: a discount printed for each guest is that guest's, and the
   // summary total beneath is only the same money added up.
-  const discount = moneyRow(lines, ['discount(s)', 'discounts', 'discount'], { all: true })
+  const discount = moneyRow(lines, ['discount(s)', 'discounts', 'discount'], { all: true, dashes: true })
     || moneyRow(lines, ['discounts applied', 'total discounts']);
   const govt = moneyRow(lines, ['govt. taxes & fees', 'govt taxes & fees', 'government taxes & fees',
     'government taxes and fees', 'taxes, fees & port expenses', 'taxes, fees and port expenses',
-    'taxes & fees', 'taxes and fees', 'port charges and taxes', 'port charges', 'port fees', 'taxes'], { all: true });
+    'taxes & fees', 'taxes and fees', 'port charges and taxes', 'port charges', 'port fees', 'taxes'], { all: true, dashes: true });
   // The label wraps over two lines on some documents, with the figures on either one.
   const required = moneyRow(lines, ['required cruise fees & expenses', 'required cruise fees &',
-    'required cruise fees', 'cruise fees & expenses', 'port expenses', 'cruise fees'], { all: true })
+    'required cruise fees', 'cruise fees & expenses', 'port expenses', 'cruise fees'], { all: true, dashes: true })
     || moneyRow(lines.filter((l, i) => /^required cruise fees/i.test((lines[i - 1] || '').trim())), ['expenses'], { all: true });
   const insurance = moneyRow(lines, ['insurance amount', 'travel insurance', 'insurance premium', 'insurance']);
   const gratuities = moneyRow(lines, ['prepaid gratuities', 'gratuities', 'service charges']);
@@ -487,7 +500,7 @@ function readPricing(rawLines, fields, listed) {
   // ---- Each guest's own column ------------------------------------------------------
   const n = fare.values.length > 1 ? fare.values.length : (listed.length > 1 ? listed.length : 1);
   const columnOf = (row, total) => (row && row.values.length === n ? row.values
-    : spread(total, n));
+    : (row && row.alt && row.alt.length === n ? row.alt : spread(total, n)));
   const perGuest = n > 1 ? (() => {
     const fares = columnOf(fare, fare.cents);
     const offs = off ? columnOf(discount, off) : new Array(n).fill(0);
