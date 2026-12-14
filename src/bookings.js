@@ -983,6 +983,15 @@ export async function handleBulkUpdate(request, env) {
   return json({ ok: true, changed: done, results });
 }
 
+/**
+ * A reservation that has just become cancelled, written down with the time, because a booking carries only its status
+ * and not when it was set. The owner's morning report reads these to say what was cancelled the day before.
+ */
+async function logCancelled(env, user, owner, booking) {
+  await db.logActivity(env, owner.id, 'booking.cancel',
+    db.byHand(`Cancelled booking for ${booking.client_name}`, user, owner), { id: booking.id });
+}
+
 export async function handleQuickUpdate(request, env, id) {
   const { user, response } = await requireUser(request, env);
   if (response) return response;
@@ -1072,6 +1081,7 @@ export async function handleQuickUpdate(request, env, id) {
     await applyGroupTerms(env, owner.id, id, placed ? placed.group_id : null, before.group_id || null);
   }
   const after = await db.getBooking(env, id, owner.id);
+  if (after && before.status !== 'cancelled' && after.status === 'cancelled') await logCancelled(env, user, owner, after);
 
   // The schedule follows the reservation, the way the headline totals already
   // follow the pricing grid. Moving a vendor deadline and leaving the payment
@@ -1168,6 +1178,7 @@ export async function handleUpdateBooking(request, env, id) {
   }
   await db.logActivity(env, owner.id, 'booking.update',
     db.byHand(`Updated booking for ${booking.client_name}`, user, owner), { id });
+  if (before.status !== 'cancelled' && booking.status === 'cancelled') await logCancelled(env, user, owner, booking);
 
   // The same two rules the quick save follows, so editing a date on the full
   // form and editing it on the money block cannot end up doing different things.

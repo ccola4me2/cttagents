@@ -3,7 +3,7 @@
 // An owner who is not on every reservation has no quick way to see what the agency did the day before, short of
 // opening the reservations list and sorting it. This sends it: one email each morning to every active owner, listing
 // the reservations made the previous day across their agency, with the trip total and the commission on each and a
-// total at the foot. A day with nothing new sends a one line "no new reservations" note instead.
+// total at the foot, and under them any reservations cancelled that day. A day with neither sends a one line note instead.
 //
 // "Yesterday" is the calendar day in Eastern time, not UTC, so a booking made at nine at night is on the right day's
 // report, and the email goes out at 7:00 am Eastern whatever zone an owner's own account is set to. A reservation counts on the day it was made, and also on the day
@@ -122,22 +122,41 @@ async function sendReportFor(env, o, today) {
       LIMIT 200`
   ).bind(o.agency_id, from, until, from, until).all();
 
+  // What was cancelled the same day, from the log written when a reservation becomes cancelled. A reservation that was
+  // cancelled and then put back is not listed, and one cancelled twice in a day is listed once.
+  const { results: gone } = await env.DB.prepare(
+    `SELECT b.id, b.user_id, b.client_name, b.supplier, b.product_name, b.destination, b.depart_date,
+            b.gross_cents, b.commission_cents, b.personal,
+            u.first_name AS advisor_first, u.last_name AS advisor_last, u.email AS advisor_email
+       FROM activity_log a
+       JOIN bookings b ON b.id = json_extract(a.meta_json, '$.id') AND b.user_id = a.user_id
+       JOIN users u ON u.id = b.user_id
+      WHERE a.kind = 'booking.cancel' AND u.agency_id = ? AND b.status = 'cancelled'
+        AND a.created_at >= ? AND a.created_at < ?
+      ORDER BY a.created_at ASC
+      LIMIT 200`
+  ).bind(o.agency_id, from, until).all();
+  const shape = (r) => ({
+    id: r.id,
+    client: r.client_name,
+    trip: [r.supplier, r.product_name].filter(Boolean).join(' ') || r.destination || '',
+    departs: r.depart_date || '',
+    advisor: [r.advisor_first, r.advisor_last].filter(Boolean).join(' ') || r.advisor_email || '',
+    grossCents: r.gross_cents || 0,
+    commissionCents: r.commission_cents || 0,
+    personal: Boolean(r.personal),
+  });
+  const seen = new Set();
+  const cancelled = (gone || []).filter((r) => !seen.has(r.id) && seen.add(r.id)).map(shape);
+
   // A quiet day still sends a short "no new reservations" note, so a quiet inbox means a quiet day and not a broken report.
   return sendOwnerBookingReportEmail(env, {
     to: o.notify_email || o.email,
     firstName: o.first_name,
     agencyName: o.agency_name || '',
     dayIso: yesterday,
-    rows: (rows || []).map((r) => ({
-      id: r.id,
-      client: r.client_name,
-      trip: [r.supplier, r.product_name].filter(Boolean).join(' ') || r.destination || '',
-      departs: r.depart_date || '',
-      advisor: [r.advisor_first, r.advisor_last].filter(Boolean).join(' ') || r.advisor_email || '',
-      grossCents: r.gross_cents || 0,
-      commissionCents: r.commission_cents || 0,
-      personal: Boolean(r.personal),
-    })),
+    rows: (rows || []).map(shape),
+    cancelled,
   });
 }
 
