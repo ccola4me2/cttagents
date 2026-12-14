@@ -719,6 +719,7 @@ export async function handleBookingRecord(request, env, id) {
     amenities: extras || [],
     payments: payments.results || [],
     tasks: tasks.results || [],
+    cancellation: booking.status === 'cancelled' ? await db.cancellationOf(env, booking.user_id, id) : null,
     credits: credits.results || [],
     spendableCredits: spendable.results || [],
     paymentTypes: PAYMENT_TYPES,
@@ -934,7 +935,7 @@ const QUICK_FIELDS = {
 // What a set of reservations may be changed to at once. Each is applied by the same route one
 // reservation is, so every check that route makes (a date that is not a date, a commission
 // above the cost, an advisor marking commission received) applies to every one of them.
-const BULK_FIELDS = ['status', 'groupLabel', 'groupNumber', 'depositRefundable', 'finalPaymentDue',
+const BULK_FIELDS = ['status', 'cancelReason', 'groupLabel', 'groupNumber', 'depositRefundable', 'finalPaymentDue',
   'depositDue', 'deposit', 'insuranceStatus', 'groupId'];
 const BULK_MAX = 60;
 
@@ -983,15 +984,6 @@ export async function handleBulkUpdate(request, env) {
   return json({ ok: true, changed: done, results });
 }
 
-/**
- * A reservation that has just become cancelled, written down with the time, because a booking carries only its status
- * and not when it was set. The owner's morning report reads these to say what was cancelled the day before.
- */
-async function logCancelled(env, user, owner, booking) {
-  await db.logActivity(env, owner.id, 'booking.cancel',
-    db.byHand(`Cancelled booking for ${booking.client_name}`, user, owner), { id: booking.id });
-}
-
 export async function handleQuickUpdate(request, env, id) {
   const { user, response } = await requireUser(request, env);
   if (response) return response;
@@ -1003,7 +995,7 @@ export async function handleQuickUpdate(request, env, id) {
   const body = await readJson(request);
   // An advisor may cancel their own booked reservation, and only cancel it:
   // anything else sent with it is still a change to a locked reservation.
-  const cancelOnly = Object.keys(body).length === 1 && body.status === 'cancelled';
+  const cancelOnly = body.status === 'cancelled' && Object.keys(body).every((k) => k === 'status' || k === 'cancelReason');
   if (!cancelOnly && await db.bookingLocked(env, user, id)) return forbidden(db.LOCKED_MESSAGE);
   const sets = [];
   const binds = [];
@@ -1046,6 +1038,11 @@ export async function handleQuickUpdate(request, env, id) {
   const before = await db.getBooking(env, id, owner.id);
   if (!before) return notFound('Reservation not found.');
 
+  // Cancelling says why. The reason is kept with the cancellation and read back on the reservation and in the owner's report.
+  const cancelling = oneOf(body.status, STATUSES) === 'cancelled' && before.status !== 'cancelled';
+  const cancelReason = db.cleanCancelReason(body.cancelReason);
+  if (cancelling && !cancelReason) return badRequest(db.CANCEL_REASON_NEEDED);
+
   if (Object.prototype.hasOwnProperty.call(body, 'commissionStatus')
     && oneOf(body.commissionStatus, COMMISSION_STATUSES) === COMMISSION_RECEIVED
     && before.commission_status !== COMMISSION_RECEIVED && !isAdmin(user)) {
@@ -1081,7 +1078,7 @@ export async function handleQuickUpdate(request, env, id) {
     await applyGroupTerms(env, owner.id, id, placed ? placed.group_id : null, before.group_id || null);
   }
   const after = await db.getBooking(env, id, owner.id);
-  if (after && before.status !== 'cancelled' && after.status === 'cancelled') await logCancelled(env, user, owner, after);
+  if (after && cancelling && after.status === 'cancelled') await db.logCancelled(env, user, owner, after, cancelReason);
 
   // The schedule follows the reservation, the way the headline totals already
   // follow the pricing grid. Moving a vendor deadline and leaving the payment
@@ -1133,6 +1130,7 @@ export async function handleUpdateBooking(request, env, id) {
   const raw = await readJson(request);
   const { fields, error } = parseBooking(raw);
   if (error) return badRequest(error);
+  const cancelReason = db.cleanCancelReason(raw.cancelReason);
 
   // Whatever share the reservation already carries, it keeps. updateBooking
   // writes this column from the parsed fields, so leaving it to the request
@@ -1140,6 +1138,7 @@ export async function handleUpdateBooking(request, env, id) {
   // and let them set one by posting it.
   const before = await db.getBooking(env, id, owner.id);
   if (!before) return notFound('Booking not found.');
+  if (fields.status === 'cancelled' && before.status !== 'cancelled' && !cancelReason) return badRequest(db.CANCEL_REASON_NEEDED);
   fields.advisorSplitPct = before.advisor_split_pct === null
     || before.advisor_split_pct === undefined ? null : Number(before.advisor_split_pct);
 
@@ -1178,7 +1177,7 @@ export async function handleUpdateBooking(request, env, id) {
   }
   await db.logActivity(env, owner.id, 'booking.update',
     db.byHand(`Updated booking for ${booking.client_name}`, user, owner), { id });
-  if (before.status !== 'cancelled' && booking.status === 'cancelled') await logCancelled(env, user, owner, booking);
+  if (before.status !== 'cancelled' && booking.status === 'cancelled') await db.logCancelled(env, user, owner, booking, cancelReason);
 
   // The same two rules the quick save follows, so editing a date on the full
   // form and editing it on the money block cannot end up doing different things.

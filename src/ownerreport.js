@@ -126,7 +126,7 @@ async function sendReportFor(env, o, today) {
   // cancelled and then put back is not listed, and one cancelled twice in a day is listed once.
   const { results: gone } = await env.DB.prepare(
     `SELECT b.id, b.user_id, b.client_name, b.supplier, b.product_name, b.destination, b.depart_date,
-            b.gross_cents, b.commission_cents, b.personal,
+            b.gross_cents, b.commission_cents, b.personal, json_extract(a.meta_json, '$.reason') AS cancel_reason,
             u.first_name AS advisor_first, u.last_name AS advisor_last, u.email AS advisor_email
        FROM activity_log a
        JOIN bookings b ON b.id = json_extract(a.meta_json, '$.id') AND b.user_id = a.user_id
@@ -147,7 +147,7 @@ async function sendReportFor(env, o, today) {
     personal: Boolean(r.personal),
   });
   const seen = new Set();
-  const cancelled = (gone || []).filter((r) => !seen.has(r.id) && seen.add(r.id)).map(shape);
+  const cancelled = (gone || []).filter((r) => !seen.has(r.id) && seen.add(r.id)).map((r) => ({ ...shape(r), reason: r.cancel_reason || '' }));
 
   // A quiet day still sends a short "no new reservations" note, so a quiet inbox means a quiet day and not a broken report.
   return sendOwnerBookingReportEmail(env, {

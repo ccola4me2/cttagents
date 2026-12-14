@@ -194,7 +194,7 @@
 
 <script type="module">
 import { api, mountShell, esc, money, dateFmt, daysUntil, showError, onSubmit,
-         mountScopePicker, advisorParam } from '/js/app.js';
+         mountScopePicker, advisorParam, askCancelReason } from '/js/app.js';
 const ME = (await mountShell()).id;
 
 // The whole book as a spreadsheet, for the advisor shown at the top. The list on screen stops at a few hundred; this does not.
@@ -635,6 +635,13 @@ onSubmit(bulkForm, async (values) => {
     groupNumber: 'group number', finalPaymentDue: 'final payment date', depositDue: 'deposit date', groupId: 'group' };
   const what = Object.keys(changes).map((k) => names[k] || k).join(', ');
   if (!confirm(`Change the ${what} on ${picked.size} reservation${picked.size === 1 ? '' : 's'}?`)) return;
+  // Cancelling says why, once for all of them.
+  if (changes.status === 'cancelled') {
+    const first = cache.find((b) => picked.has(b.id));
+    const why = await askCancelReason(first && first.client_name, picked.size);
+    if (!why) return;
+    changes.cancelReason = why;
+  }
   const res = await api('/api/bookings/bulk', { method: 'POST', body: { ids: [...picked], changes } });
   const failed = res.results.filter((r) => !r.ok);
   if (!failed.length) {

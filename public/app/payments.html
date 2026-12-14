@@ -99,7 +99,7 @@
 
 <script type="module">
 import { api, mountShell, esc, money, dateFmt, daysUntil, showError, onSubmit,
-         mountScopePicker, advisorParam } from '/js/app.js';
+         mountScopePicker, advisorParam, askCancelReason } from '/js/app.js';
 const ME = (await mountShell()).id;
 
 const panel = document.getElementById('panel');
@@ -312,11 +312,13 @@ function render(d) {
     }));
 
     panel.querySelectorAll('[data-cancel]').forEach((b) => b.addEventListener('click', async () => {
-      if (!confirm(`Mark ${b.dataset.name}'s reservation cancelled? Do this once the vendor has confirmed it.`)) return;
+      // Done once the vendor has confirmed it. Says why, like every other way of cancelling.
+      const why = await askCancelReason(b.dataset.name);
+      if (!why) return;
       b.disabled = true;
       try {
         await api(`/api/bookings/${encodeURIComponent(b.dataset.cancel)}/status`,
-          { method: 'POST', body: { status: 'cancelled' } });
+          { method: 'POST', body: { status: 'cancelled', cancelReason: why } });
         await load();
       } catch (err) { alert(err.message); b.disabled = false; }
     }));

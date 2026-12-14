@@ -2734,13 +2734,19 @@ async function main() {
     check(delSurvived.status === 200, 'so it is still there', `status ${delSurvived.status}`);
 
     // What an advisor does instead, which keeps everything.
+    const noWhy = await call(advisor, 'POST', `/api/bookings/${doomedId}/quick`, { status: 'cancelled' });
+    check(noWhy.status === 400 && String(noWhy.raw || '').toLowerCase().includes('why'),
+      'cancelling with no reason is refused and says why it needs one', `status ${noWhy.status} ${noWhy.raw}`);
     const delCancel = await call(advisor, 'POST', `/api/bookings/${doomedId}/quick`,
-      { status: 'cancelled' });
+      { status: 'cancelled', cancelReason: 'Client changed their mind' });
     check(delCancel.status === 200, 'cancelling it is theirs to do',
       `status ${delCancel.status} ${delCancel.raw}`);
     const delAfter = await call(advisor, 'GET', `/api/bookings/${doomedId}`);
     check(delAfter.data?.booking?.status === 'cancelled', 'and the trip reads as cancelled',
       delAfter.data?.booking?.status);
+    const delRecord = await call(advisor, 'GET', `/api/bookings/${doomedId}/record`);
+    check(delRecord.data?.cancellation?.reason === 'Client changed their mind',
+      'and the reason it was cancelled is kept with it', JSON.stringify(delRecord.data?.cancellation));
     check(delAfter.data?.booking?.gross_cents === 200000,
       'with the money still on the record', delAfter.data?.booking?.gross_cents);
 
@@ -10442,7 +10448,7 @@ async function main() {
   }
 
   // Nothing goes out about a trip that is off.
-  await call(advisor, 'POST', `/api/bookings/${quotedId}/quick`, { status: 'cancelled' });
+  await call(advisor, 'POST', `/api/bookings/${quotedId}/quick`, { status: 'cancelled', cancelReason: 'Client changed their mind' });
   const dead = await call(advisor, 'POST', `/api/bookings/${quotedId}/statement`, { preview: true });
   check(dead.status === 400, 'a cancelled reservation sends nothing at all',
     `status ${dead.status}`);
@@ -13244,7 +13250,7 @@ async function main() {
   check(!freed.data?.booking?.trip_id, 'and the reservation is free to go in another');
 
   // A cancelled reservation drops off a trip by itself.
-  await call(advisor, 'POST', `/api/bookings/${tour}/quick`, { status: 'cancelled' });
+  await call(advisor, 'POST', `/api/bookings/${tour}/quick`, { status: 'cancelled', cancelReason: 'Client changed their mind' });
   const page3 = await call(null, 'GET', `/i/${code}`);
   check(!(page3.raw || '').includes('Toledo day trip'), 'a cancelled reservation drops off the page by itself');
 

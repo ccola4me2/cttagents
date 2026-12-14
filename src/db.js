@@ -2720,6 +2720,40 @@ export async function logActivity(env, userId, kind, subject, meta = null) {
   }
 }
 
+/** What an owner is told when a reservation is cancelled with no reason given. */
+export const CANCEL_REASON_NEEDED = 'Say why it was cancelled.';
+
+/** A reason as typed: one line, trimmed, and not a page. */
+export function cleanCancelReason(v) {
+  return String(v === null || v === undefined ? '' : v).replace(/\s+/g, ' ').trim().slice(0, 300);
+}
+
+/**
+ * A reservation that has just become cancelled, written down with the time and the reason, because a booking carries
+ * only its status. The owner's morning report and the reservation page read these.
+ */
+export async function logCancelled(env, user, owner, booking, reason) {
+  await logActivity(env, owner.id, 'booking.cancel',
+    byHand(`Cancelled booking for ${booking.client_name}`, user, owner), { id: booking.id, reason: reason || '' });
+}
+
+/** When and why a reservation was cancelled, from the log: { reason, at } or null for one cancelled before this was kept. */
+export async function cancellationOf(env, ownerId, bookingId) {
+  try {
+    const row = await env.DB.prepare(
+      `SELECT meta_json, created_at FROM activity_log
+        WHERE user_id = ? AND kind = 'booking.cancel' AND json_extract(meta_json, '$.id') = ?
+        ORDER BY created_at DESC LIMIT 1`
+    ).bind(ownerId, bookingId).first();
+    if (!row) return null;
+    let meta = {};
+    try { meta = JSON.parse(row.meta_json || '{}'); } catch (e) { meta = {}; }
+    return { reason: meta.reason || '', at: row.created_at };
+  } catch (e) {
+    return null;
+  }
+}
+
 export async function recentActivity(env, scope, limit = 15) {
   const scoped = scopeWhere(scope);
   const { results } = await env.DB.prepare(

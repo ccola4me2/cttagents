@@ -1007,7 +1007,13 @@ export async function handleSetBookingStatus(request, env, bookingId) {
   const booking = await db.getBooking(env, bookingId, owner.id);
   if (!booking) return notFound('Booking not found.');
 
+  // Cancelling says why, here as everywhere else a reservation can be cancelled.
+  const cancelling = status === 'cancelled' && booking.status !== 'cancelled';
+  const cancelReason = db.cleanCancelReason(body.cancelReason);
+  if (cancelling && !cancelReason) return badRequest(db.CANCEL_REASON_NEEDED);
+
   const updated = await saveStatus(env, owner.id, booking, status);
+  if (cancelling) await db.logCancelled(env, user, owner, booking, cancelReason);
 
   await db.logActivity(env, owner.id, 'booking.status',
     db.byHand(`Marked ${booking.client_name} ${status}`, user, owner), { bookingId, status });

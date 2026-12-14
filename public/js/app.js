@@ -187,6 +187,52 @@ export function esc(s) {
   ));
 }
 
+/**
+ * Asks why a reservation is being cancelled, in a small dialog, and resolves to the reason as one line of text, or to ''
+ * when it is dismissed. A reason is chosen from the usual ones and "Other" needs a few words. What is said here is kept with
+ * the cancellation and read back on the reservation and in the owner's morning report.
+ */
+export function askCancelReason(who, count = 1) {
+  const REASONS = ['Client changed their mind', 'Change of plans or dates', 'Illness or a family emergency',
+    'Found a better price elsewhere', 'Moving to a different cruise or sailing', 'The cruise line cancelled or changed it',
+    'Entered twice or in error', 'Other'];
+  return new Promise((resolve) => {
+    const dlg = document.createElement('dialog');
+    const heading = count > 1 ? `Why are these ${count} reservations being cancelled?` : `Why is ${esc(who || 'this trip')} being cancelled?`;
+    dlg.innerHTML = `<form method="dialog" class="card-pad" style="min-width:min(92vw,420px);">
+      <h3 style="margin:0 0 .4rem;">${heading}</h3>
+      <p class="meta" style="margin:0 0 1rem;">The payments, travellers and documents all stay. The reason is kept with the reservation and goes in the owner's morning report.</p>
+      <div class="field"><label for="cr-why">Reason</label>
+        <select id="cr-why"><option value="">Choose one</option>${REASONS.map((r) => `<option>${esc(r)}</option>`).join('')}</select></div>
+      <div class="field"><label for="cr-note">Details <span id="cr-need" class="meta"></span></label>
+        <textarea id="cr-note" rows="3" maxlength="240" placeholder="Anything worth remembering"></textarea></div>
+      <p id="cr-err" class="notice notice-warn" hidden></p>
+      <div style="display:flex;gap:.6rem;justify-content:flex-end;">
+        <button class="btn" type="button" id="cr-back">Keep it</button>
+        <button class="btn btn-danger" type="submit" id="cr-go">Cancel it</button></div></form>`;
+    document.body.appendChild(dlg);
+    const q = (id) => dlg.querySelector(`#${id}`);
+    let answer = '';
+    const done = () => { dlg.close(); dlg.remove(); resolve(answer); };
+    q('cr-why').addEventListener('change', () => {
+      q('cr-need').textContent = q('cr-why').value === 'Other' ? '(required)' : '(optional)';
+    });
+    q('cr-back').addEventListener('click', done);
+    dlg.addEventListener('cancel', (ev) => { ev.preventDefault(); done(); });
+    dlg.querySelector('form').addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      const why = q('cr-why').value;
+      const note = q('cr-note').value.replace(/\s+/g, ' ').trim();
+      const err = q('cr-err');
+      if (!why) { err.textContent = 'Choose a reason.'; err.hidden = false; return; }
+      if (why === 'Other' && !note) { err.textContent = 'Say a few words about why.'; err.hidden = false; return; }
+      answer = why === 'Other' ? note : `${why}${note ? `: ${note}` : ''}`;
+      done();
+    });
+    dlg.showModal();
+  });
+}
+
 export function daysUntil(iso) {
   if (!iso) return null;
   const d = Date.parse(`${iso}T00:00:00`);

@@ -395,7 +395,7 @@
 </dialog>
 
 <script type="module">
-import { api, mountShell, esc, money, dateFmt, daysUntil, timeAgo, showError, onSubmit, sayTime } from '/js/app.js';
+import { api, mountShell, esc, money, dateFmt, daysUntil, timeAgo, showError, onSubmit, sayTime, askCancelReason } from '/js/app.js';
 import { mountClientSuggest } from '/js/client-suggest.js';
 import { mountSupplierPicker } from '/js/supplier-picker.js';
 import { mountThread } from '/js/chat-thread.js';
@@ -2439,6 +2439,18 @@ function render() {
   const balanceOpen = !unscheduled && !owing.length && Number(d.money.unscheduledCents || 0) > 0;
   const settled = !unscheduled && !owing.length && !balanceOpen;
 
+  // Why a cancelled reservation was cancelled, above the money, where the status is read.
+  let cancelNote = document.getElementById('cancel-note');
+  if (!cancelNote) {
+    cancelNote = document.createElement('div');
+    cancelNote.id = 'cancel-note';
+    document.getElementById('money').parentNode.insertBefore(cancelNote, document.getElementById('money'));
+  }
+  cancelNote.innerHTML = b.status === 'cancelled'
+    ? `<div class="notice notice-warn" style="margin-bottom:1rem;"><strong>Cancelled${d.cancellation && d.cancellation.at ? ` on ${esc(dateFmt(new Date(d.cancellation.at * 1000).toISOString().slice(0, 10)))}` : ''}.</strong>
+        ${d.cancellation && d.cancellation.reason ? `Reason: ${esc(d.cancellation.reason)}` : 'No reason was recorded.'}</div>`
+    : '';
+
   document.getElementById('money').innerHTML = `
     <div class="stat"><p class="label">Trip cost</p><p class="value">${money(b.gross_cents)}</p>
       <p class="meta"><span class="badge ${STATUS_TONE[b.status] || 'badge-navy'}">${esc(b.status)}</span></p></div>
@@ -3688,11 +3700,11 @@ onSubmit(tierForm, async (values) => {
 // owed anyway and the fact that this client cancelled once are all worth
 // keeping, and all of them go if the record does.
 document.getElementById('cancel-booking').addEventListener('click', async () => {
-  if (!confirm('Mark this trip as cancelled? The payments, travellers and '
-    + 'documents all stay, and it stops being chased.')) return;
+  const why = await askCancelReason(d && d.booking && d.booking.client_name);
+  if (!why) return;
   try {
     await api(`/api/bookings/${encodeURIComponent(id)}/quick`,
-      { method: 'POST', body: { status: 'cancelled' } });
+      { method: 'POST', body: { status: 'cancelled', cancelReason: why } });
     await load();
   } catch (e) { showError(err, e); }
 });
@@ -3714,6 +3726,12 @@ onSubmit(detailForm, async (values) => {
   // Unticked, a checkbox sends nothing at all, and the API would read that as
   // no change rather than as false. Sent explicitly both ways.
   values.personal = detailForm.elements.reservationType.value === 'personal';
+  // Moving a reservation to cancelled from the form asks why, the same as the Cancel the trip button.
+  if (values.status === 'cancelled' && d.booking.status !== 'cancelled') {
+    const why = await askCancelReason(d.booking.client_name);
+    if (!why) throw new Error('Not saved. Say why it is cancelled, or choose another status.');
+    values.cancelReason = why;
+  }
   await api(`/api/bookings/${encodeURIComponent(id)}`, { method: 'PUT', body: values });
   await load();
   err.innerHTML = '<div class="notice notice-ok">Saved.</div>';
