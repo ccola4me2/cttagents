@@ -22,6 +22,10 @@
   .cd-chip { font: inherit; font-size: .86rem; font-weight: 600; cursor: pointer; border: 1px solid var(--navy-200); background: #fff; color: var(--navy-700); border-radius: 999px; padding: .45rem 1rem; }
   .cd-chip[aria-pressed="true"] { background: var(--navy-800); border-color: var(--navy-800); color: #fff; }
   .cd-chip .n { font-weight: 400; opacity: .75; margin-left: .4rem; }
+  .date-bar { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; margin: 0 0 1rem; }
+  .date-bar .lbl { font-size: .82rem; font-weight: 600; color: var(--ink-400); }
+  .date-bar select { width: auto; }
+  .date-note { font-size: .82rem; color: var(--ink-400); margin: -.4rem 0 1rem; }
 </style>
 </head>
 <body>
@@ -48,6 +52,7 @@
     <div class="content">
       <div class="notice notice-error" id="err" hidden></div>
       <div id="interest" class="cd-chips" style="margin:0 0 1rem;" role="group" aria-label="Which leads to show"></div>
+      <div id="dates"></div>
       <section id="run-banner" class="card" style="margin-bottom:1.2rem;" hidden></section>
       <section id="summary" class="stat-grid" hidden></section>
       <section id="converted-box" class="card" style="margin-bottom:1.2rem;" hidden></section>
@@ -156,7 +161,88 @@ const summary = document.getElementById('summary');
 let convertedOpen = false;
 // Show only the leads who sail soon. Not remembered: a worklist that opens filtered is a worklist that looks empty.
 let hotOnly = false;
-const shown = (s) => (hotOnly ? s.leads.filter((l) => l.hot) : s.leads);
+
+// ---- By date: today, this week, this month, this quarter, this year ---------------------------------
+// Which date counts is the advisor's choice: when they got in touch, when the next step is due, or when they sail.
+// Weeks run Monday to Sunday. Not remembered, for the same reason as the hot filter: a list that opens narrowed looks empty.
+let basis = 'since';
+let range = 'all';
+const BASES = [['since', 'Came in'], ['next', 'Next step due'], ['sails', 'Sailing']];
+const RANGES = [['all', 'Any time'], ['today', 'Today'], ['week', 'This week'], ['month', 'This month'],
+  ['quarter', 'This quarter'], ['year', 'This year']];
+const isoOf = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+function span(key) {
+  const n = new Date();
+  const y = n.getFullYear();
+  const m = n.getMonth();
+  const d = n.getDate();
+  if (key === 'today') return [isoOf(n), isoOf(n)];
+  if (key === 'week') { const back = (n.getDay() + 6) % 7; return [isoOf(new Date(y, m, d - back)), isoOf(new Date(y, m, d - back + 6))]; }
+  if (key === 'month') return [isoOf(new Date(y, m, 1)), isoOf(new Date(y, m + 1, 0))];
+  if (key === 'quarter') { const first = Math.floor(m / 3) * 3; return [isoOf(new Date(y, first, 1)), isoOf(new Date(y, first + 3, 0))]; }
+  if (key === 'year') return [`${y}-01-01`, `${y}-12-31`];
+  return null;
+}
+function dateOf(l) {
+  if (basis === 'next') return l.nextStepOn || '';
+  if (basis === 'sails') return l.sailsOn || '';
+  return l.since ? isoOf(new Date(l.since * 1000)) : '';
+}
+const dated = () => range !== 'all';
+const narrowed = () => hotOnly || dated();
+const shown = (s) => {
+  let rows = hotOnly ? s.leads.filter((l) => l.hot) : s.leads;
+  if (dated()) {
+    if (range === 'overdue') {
+      rows = rows.filter((l) => { const x = dateOf(l); return x && x < isoOf(new Date()); });
+    } else {
+      const [from, to] = span(range);
+      rows = rows.filter((l) => { const x = dateOf(l); return x && x >= from && x <= to; });
+    }
+  }
+  if (dated() || basis !== 'since') {
+    // Came in: newest first. A next step or a sailing: soonest first, and the ones with no date last.
+    const flip = basis === 'since' ? -1 : 1;
+    rows = [...rows].sort((a, b) => {
+      const x = dateOf(a);
+      const y = dateOf(b);
+      if (!x && !y) return 0;
+      if (!x) return 1;
+      if (!y) return -1;
+      return x < y ? -flip : x > y ? flip : 0;
+    });
+  }
+  return rows;
+};
+function renderDates() {
+  const box = document.getElementById('dates');
+  if (!box) return;
+  if (range === 'overdue' && basis !== 'next') range = 'all';
+  const ranges = basis === 'next' ? [...RANGES, ['overdue', 'Overdue']] : RANGES;
+  const all = (data.stages || []).flatMap((s) => s.leads);
+  const nShown = (data.stages || []).reduce((a, s) => a + shown(s).length, 0);
+  const label = (BASES.find((b) => b[0] === basis) || [])[1] || '';
+  const what = (ranges.find((r) => r[0] === range) || [])[1] || '';
+  box.innerHTML = `<div class="date-bar cd-chips" role="group" aria-label="Show leads by date">
+      <span class="lbl">By</span>
+      <select id="date-basis" aria-label="Which date">${BASES.map(([k, t]) => `<option value="${k}"${k === basis ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>
+      ${ranges.map(([k, t]) => `<button class="cd-chip" type="button" data-range="${k}" aria-pressed="${range === k}">${esc(t)}</button>`).join('')}
+    </div>
+    ${dated() ? `<p class="date-note">${nShown} of ${all.length} shown: ${esc(label.toLowerCase())}, ${esc(what.toLowerCase())}.${
+      basis === 'since' ? '' : ' Leads with no date there are left out.'}</p>`
+      : basis !== 'since' ? `<p class="date-note">Ordered by ${esc(label.toLowerCase())}, soonest first. Leads with no date are last.</p>` : ''}`;
+}
+document.getElementById('dates').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-range]');
+  if (!b) return;
+  range = b.dataset.range;
+  render();
+});
+document.getElementById('dates').addEventListener('change', (e) => {
+  if (e.target.id !== 'date-basis') return;
+  basis = e.target.value;
+  render();
+});
 const err = document.getElementById('err');
 const dlg = document.getElementById('dlg');
 const q = document.getElementById('q');
@@ -377,6 +463,7 @@ document.getElementById('run-close').addEventListener('click', () => { runDlg.cl
 function render() {
   fillStages();
   renderBanner();
+  renderDates();
   renderSummary();
   panel.innerHTML = view.value === 'off' ? offList() : view.value === 'list' ? list() : board();
   wire();
@@ -417,7 +504,7 @@ function board() {
   return `<div class="board">${data.stages.map((s) => `
     <div class="board-col${s.id === 'lost' ? ' cold' : s.id === 'booked' ? ' won' : ''}" data-stage="${esc(s.id)}">
       <h3>${esc(s.name)}</h3>
-      <p class="col-meta">${hotOnly ? `${shown(s).length} of ${s.count}` : s.count}</p>
+      <p class="col-meta">${narrowed() ? `${shown(s).length} of ${s.count}` : s.count}</p>
       ${s.quoteCents ? `<p class="col-total">Quotes ${usd(s.quoteCents)}</p>` : ''}
       ${s.valueCents ? `<p class="col-total">Estimated ${usd(s.valueCents)}</p>` : ''}
       ${shown(s).map(card).join('')
@@ -430,7 +517,8 @@ function board() {
 function list() {
   const rows = data.stages.flatMap((s) => shown(s).map((l) => ({ ...l, stageName: s.name })));
   if (!rows.length) {
-    return `<div class="empty"><h3>No live leads</h3>
+    return dated() ? '<div class="empty"><h3>Nobody in that period</h3><p>Try a longer one, or another date.</p></div>'
+      : `<div class="empty"><h3>No live leads</h3>
       <p>Somebody who calls goes on here, and a form submission arrives on it by itself.</p></div>`;
   }
   const quotesTotal = rows.reduce((a, l) => a + (l.quoteCents || 0), 0);
