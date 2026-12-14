@@ -26,7 +26,8 @@ import { receiptShown, nextPayDate, todayIso } from './paydates.js';
 
 export const PAYOUT_METHODS = [
   { key: 'check', label: 'Check' },
-  { key: 'ach', label: 'Bank transfer' },
+  { key: 'ach', label: 'ACH' },
+  { key: 'vendor_ach', label: 'Vendor ACH' },
   { key: 'zelle', label: 'Zelle' },
   { key: 'cash', label: 'Cash' },
   { key: 'other', label: 'Something else' },
