@@ -85,6 +85,44 @@ export function planUpdate(read, booking, travellers, lines, paidCents) {
     wantedByKind[kind] = (wantedByKind[kind] || 0) + cents;
   }
 
+
+  // A charge can already be on the reservation under another heading: the first import and this update do not always file
+  // a name the same way ("LICENSE TO CHILL" was a package there and a drinks package here). Where a purchase of exactly the
+  // missing amount sits under a different purchase heading, for the same person, it is the same charge, and adding it again
+  // would count it twice.
+  const PURCHASES = new Set(['beverage', 'extra', 'internet', 'dining', 'spa', 'excursion']);
+  const labelOf = (kind) => (PRICE_KINDS.find((k) => k.kind === kind) || {}).label || kind;
+  // Only a charge for exactly a price the confirmation lists counts, so a different purchase of another amount is never taken for it.
+  const unitPrices = new Set((read.enhancements || []).map((e) => e.priceCents));
+  const pool = lines.filter((l) => PURCHASES.has(l.kind) && (haveByKind[l.kind] || 0) > (wantedByKind[l.kind] || 0) && (l.amount_cents || 0) > 0);
+  const claim = (kind, id, take) => {
+    // The same person's first, then a line that was not put against anybody.
+    let found = pool.findIndex((l) => l.kind !== kind && (l.traveller_id || '') === id && take(l));
+    if (found < 0) found = pool.findIndex((l) => l.kind !== kind && !l.traveller_id && take(l));
+    if (found < 0) return null;
+    const [l] = pool.splice(found, 1);
+    haveByKind[kind] = (haveByKind[kind] || 0) + l.amount_cents;
+    haveByKind[l.kind] -= l.amount_cents;
+    const k = `${kind}|${id}`;
+    have.set(k, (have.get(k) || 0) + l.amount_cents);
+    notes.push(`${usd(l.amount_cents)} of ${labelOf(kind)} is already on this reservation under ${labelOf(l.kind)}, so it was not added again.`);
+    return l;
+  };
+  for (const [key, cents] of wanted) {
+    const [kind, id] = key.split('|');
+    let short = cents - (have.get(key) || 0);
+    while (short > 0) {
+      const got = claim(kind, id, (l) => unitPrices.has(l.amount_cents) && l.amount_cents <= short);
+      if (!got) break;
+      short -= got.amount_cents;
+    }
+  }
+  // Entered as one line for the whole cabin rather than one each.
+  for (const kind of Object.keys(wantedByKind)) {
+    const left = wantedByKind[kind] - (haveByKind[kind] || 0);
+    if (left > 0) claim(kind, '', (l) => l.amount_cents === left);
+  }
+
   const additions = [];
   for (const kind of Object.keys(wantedByKind)) {
     const label = (PRICE_KINDS.find((k) => k.kind === kind) || {}).label || kind;

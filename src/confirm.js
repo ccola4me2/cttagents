@@ -401,7 +401,7 @@ function readEnhancements(lines) {
   }
   // Prepaid gratuities are printed here as a purchase, but they are their own charge in the Pricing grid.
   const kindOf = (name) => (/gratuit|service charge/i.test(name) ? 'gratuities'
-    : /drink|beverage|wi-?fi|internet|bar\b/i.test(name) ? 'beverage' : 'extra');
+    : /drink|beverage|wi-?fi|internet|bar\b|chill|toast/i.test(name) ? 'beverage' : 'extra');
   return [...byName.values()].map((i) => ({ ...i, kind: kindOf(i.name) }));
 }
 
