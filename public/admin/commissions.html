@@ -90,6 +90,8 @@
   .cd-line .who { font-weight: 600; color: var(--navy-800); }
   .cd-line .sub { font-size: .78rem; color: var(--ink-500); margin-top: .15rem; }
   .cd-line .page { font-size: .76rem; color: var(--ink-500); background: var(--navy-50); border-radius: 6px; padding: .35rem .55rem; margin-bottom: .55rem; word-break: break-word; }
+  .cd-line.need { border-color: var(--amber-600); box-shadow: 0 0 0 2px rgba(217,119,6,.18); }
+  .cd-line .pickhint { font-size: .74rem; font-weight: 700; color: var(--amber-600); margin-top: .45rem; }
   .cd-line .warn { font-size: .78rem; color: var(--amber-600); margin-top: .4rem; }
   .cd-pick { display: flex; flex-direction: column; gap: .3rem; margin-top: .45rem; }
   .cd-pick button { font: inherit; text-align: left; cursor: pointer; background: #fff; border: 1px solid var(--navy-200); border-radius: 8px; padding: .4rem .6rem; font-size: .82rem; }
@@ -2183,6 +2185,7 @@ const blankLine = () => ({
 
 function chooseReservation(line, r) {
   line.bookingId = r.id;
+  line.need = false;
   line.label = r.clientName;
   line.sub = [r.supplier, r.productName, r.confirmationNumber].filter(Boolean).join(' · ');
   line.advisorName = r.advisorName || '';
@@ -2224,7 +2227,7 @@ function lineHtml(l, i) {
   const short = l.bookingId && l.expected && amt && amt < l.expected - 1;
   const travel = l.returnDate || l.departDate;
   const dates = [...new Set([...(d.payDatesList || []), l.paidOutOn || l.payoutOn === NOT_SCHEDULED ? null : l.payoutOn].filter(Boolean))].sort();
-  return `<div class="cd-line" data-i="${i}">
+  return `<div class="cd-line${l.need && !l.bookingId ? ' need' : ''}" data-i="${i}">
     ${l.page ? `<div class="page">From the page: ${esc(l.page)}</div>` : ''}
     <div class="top">
       <div>
@@ -2240,7 +2243,7 @@ function lineHtml(l, i) {
     `<option value="${esc(x)}" ${x === l.payoutOn ? 'selected' : ''}>${esc(dateFmt(x))}${x === l.suggested ? ' (suggested)' : ''}</option>`).join('')}</select></div>
       <div><button class="btn btn-ghost btn-sm" type="button" data-remove="${i}" aria-label="Remove this line">&times;</button></div>
     </div>
-    ${!l.bookingId && (l.candidates.length || l.results.length) ? `<div class="cd-pick">${[...l.candidates, ...l.results].map((r) =>
+    ${!l.bookingId && (l.candidates.length || l.results.length) ? `<div class="pickhint">Click the reservation below to choose it:</div><div class="cd-pick" style="margin-top:.2rem;">${[...l.candidates, ...l.results].map((r) =>
     `<button type="button" data-use="${i}" data-id="${esc(r.id)}">${esc(r.clientName)}
       <span class="muted"> ${esc([r.supplier, r.productName, r.confirmationNumber].filter(Boolean).join(' · '))} · ${esc(r.advisorName || '')}${
   r.departDate ? ` · ${esc(dateFmt(r.departDate))}` : ''}${
@@ -2468,6 +2471,10 @@ $('lines').addEventListener('input', (e) => {
       try {
         const out = await api(`/api/commission-checks/search?q=${encodeURIComponent(line.query.trim())}`);
         line.results = out.reservations || [];
+        // A whole confirmation number that matches exactly one reservation is the answer, so it is chosen without a click.
+        const typed = line.query.trim().toLowerCase();
+        const exact = line.results.filter((r) => String(r.confirmationNumber || '').trim().toLowerCase() === typed);
+        if (!line.bookingId && typed.length >= 5 && exact.length === 1 && lines[i] === line) chooseReservation(line, exact[0]);
         const focus = document.querySelector(`[data-q="${i}"]`);
         const pos = focus ? focus.selectionStart : null;
         drawLines();
@@ -2706,8 +2713,15 @@ async function submitCheck() {
     id: l.id, bookingId: l.bookingId, amount: l.amount, payoutOn: l.payoutOn, paidOutOn: l.paidOutOn || '',
   }));
   if (payload.some((l) => !l.bookingId)) {
-    err.textContent = 'Choose a reservation for every line, or remove the ones that are not for a reservation yet.';
+    lines.forEach((l) => { l.need = !l.bookingId && Boolean(cents(l.amount)); });
+    const names = lines.map((l, n) => ({ l, n })).filter((x) => x.l.need)
+      .map((x) => `line ${x.n + 1}${x.l.query ? ` (${x.l.query})` : ''}`);
+    err.textContent = `${names.length ? `${names.join(', ')} ${names.length === 1 ? 'has' : 'have'} not been chosen yet. ` : ''}`
+      + 'Typing the number is not enough: click the reservation that appears under it, or remove the line if it is not for a reservation yet.';
     err.hidden = false;
+    drawLines();
+    const first = document.querySelector('.cd-line.need');
+    if (first) first.scrollIntoView({ block: 'center', behavior: 'smooth' });
     return;
   }
   try {
