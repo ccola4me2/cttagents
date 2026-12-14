@@ -24,7 +24,7 @@
   .cd-chip .n { font-weight: 400; opacity: .75; margin-left: .4rem; }
   .date-bar { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; margin: 0 0 1rem; }
   .date-bar .lbl { font-size: .82rem; font-weight: 600; color: var(--ink-400); }
-  .date-bar select { width: auto; }
+  .date-bar select, .date-bar input[type="date"] { width: auto; }
   .date-note { font-size: .82rem; color: var(--ink-400); margin: -.4rem 0 1rem; }
 </style>
 </head>
@@ -169,7 +169,9 @@ let basis = 'since';
 let range = 'all';
 const BASES = [['since', 'Came in'], ['next', 'Next step due'], ['sails', 'Sailing']];
 const RANGES = [['all', 'Any time'], ['today', 'Today'], ['week', 'This week'], ['month', 'This month'],
-  ['quarter', 'This quarter'], ['year', 'This year']];
+  ['quarter', 'This quarter'], ['year', 'This year'], ['custom', 'Custom']];
+let customFrom = '';
+let customTo = '';
 const isoOf = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 function span(key) {
   const n = new Date();
@@ -181,6 +183,11 @@ function span(key) {
   if (key === 'month') return [isoOf(new Date(y, m, 1)), isoOf(new Date(y, m + 1, 0))];
   if (key === 'quarter') { const first = Math.floor(m / 3) * 3; return [isoOf(new Date(y, first, 1)), isoOf(new Date(y, first + 3, 0))]; }
   if (key === 'year') return [`${y}-01-01`, `${y}-12-31`];
+  if (key === 'custom') {
+    const a = customFrom || '0000-01-01';
+    const b = customTo || '9999-12-31';
+    return a <= b ? [a, b] : [b, a];
+  }
   return null;
 }
 function dateOf(l) {
@@ -223,19 +230,40 @@ function renderDates() {
   const nShown = (data.stages || []).reduce((a, s) => a + shown(s).length, 0);
   const label = (BASES.find((b) => b[0] === basis) || [])[1] || '';
   const what = (ranges.find((r) => r[0] === range) || [])[1] || '';
-  box.innerHTML = `<div class="date-bar cd-chips" role="group" aria-label="Show leads by date">
+  // The buttons and boxes are drawn again only when the choice changes, so typing a date is never interrupted.
+  const sig = `${basis}|${range}`;
+  if (box.dataset.sig !== sig) {
+    box.dataset.sig = sig;
+    box.innerHTML = `<div class="date-bar cd-chips" role="group" aria-label="Show leads by date">
       <span class="lbl">By</span>
       <select id="date-basis" aria-label="Which date">${BASES.map(([k, t]) => `<option value="${k}"${k === basis ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>
       ${ranges.map(([k, t]) => `<button class="cd-chip" type="button" data-range="${k}" aria-pressed="${range === k}">${esc(t)}</button>`).join('')}
-    </div>
-    ${dated() ? `<p class="date-note">${nShown} of ${all.length} shown: ${esc(label.toLowerCase())}, ${esc(what.toLowerCase())}.${
-      basis === 'since' ? '' : ' Leads with no date there are left out.'}</p>`
-      : basis !== 'since' ? `<p class="date-note">Ordered by ${esc(label.toLowerCase())}, soonest first. Leads with no date are last.</p>` : ''}`;
+      ${range === 'custom' ? `<span class="lbl">From</span><input type="date" id="date-from" value="${esc(customFrom)}" aria-label="From">
+        <span class="lbl">to</span><input type="date" id="date-to" value="${esc(customTo)}" aria-label="To">` : ''}
+    </div><p class="date-note" id="date-note" hidden></p>`;
+  }
+  const note = document.getElementById('date-note');
+  const open = range === 'custom' && !customFrom && !customTo;
+  note.hidden = !(dated() || basis !== 'since');
+  note.textContent = open ? 'Pick a start date, an end date, or both.'
+    : dated() ? `${nShown} of ${all.length} shown: ${label.toLowerCase()}, ${range === 'custom' ? customWords() : what.toLowerCase()}.${
+      basis === 'since' ? '' : ' Leads with no date there are left out.'}`
+      : `Ordered by ${label.toLowerCase()}, soonest first. Leads with no date are last.`;
+}
+function customWords() {
+  const f = (iso) => dateFmt(iso);
+  if (customFrom && customTo) return `from ${f(customFrom <= customTo ? customFrom : customTo)} to ${f(customFrom <= customTo ? customTo : customFrom)}`;
+  return customFrom ? `from ${f(customFrom)} on` : `up to ${f(customTo)}`;
 }
 document.getElementById('dates').addEventListener('click', (e) => {
   const b = e.target.closest('[data-range]');
   if (!b) return;
   range = b.dataset.range;
+  render();
+});
+document.getElementById('dates').addEventListener('input', (e) => {
+  if (e.target.id !== 'date-from' && e.target.id !== 'date-to') return;
+  if (e.target.id === 'date-from') customFrom = e.target.value; else customTo = e.target.value;
   render();
 });
 document.getElementById('dates').addEventListener('change', (e) => {
