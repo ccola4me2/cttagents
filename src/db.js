@@ -2758,13 +2758,26 @@ export async function cancellationOf(env, ownerId, bookingId) {
         WHERE user_id = ? AND kind = 'booking.cancel' AND json_extract(meta_json, '$.id') = ?
         ORDER BY created_at DESC LIMIT 1`
     ).bind(ownerId, bookingId).first();
-    if (!row) return null;
-    let meta = {};
-    try { meta = JSON.parse(row.meta_json || '{}'); } catch (e) { meta = {}; }
-    return { reason: meta.reason || '', at: row.created_at };
+    // A reason put on afterwards, for a trip cancelled before reasons were asked for or one that was worded badly.
+    const later = await env.DB.prepare(
+      `SELECT meta_json FROM activity_log
+        WHERE user_id = ? AND kind = 'booking.cancel_reason' AND json_extract(meta_json, '$.id') = ?
+        ORDER BY created_at DESC LIMIT 1`
+    ).bind(ownerId, bookingId).first();
+    if (!row && !later) return null;
+    const read = (r) => {
+      try { return (r && JSON.parse(r.meta_json || '{}').reason) || ''; } catch (e) { return ''; }
+    };
+    return { reason: read(later) || read(row), at: row ? row.created_at : null };
   } catch (e) {
     return null;
   }
+}
+
+/** A reason added to, or changed on, a reservation that is already cancelled. Cancelling itself is logCancelled. */
+export async function logCancelReason(env, user, owner, booking, reason) {
+  await logActivity(env, owner.id, 'booking.cancel_reason',
+    byHand(`Gave the reason ${booking.client_name} was cancelled`, user, owner), { id: booking.id, reason });
 }
 
 export async function recentActivity(env, scope, limit = 15) {

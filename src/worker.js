@@ -153,6 +153,7 @@ import {
   handleDeletePayment,
   handleGenerateSchedule,
   handleSetBookingStatus,
+  handleSetCancelReason,
 } from './payments.js';
 import {
   handleListForms as handleListOwnForms,
@@ -891,6 +892,7 @@ async function routeApi(request, env, path, method) {
   const payRemindMatch = path.match(/^\/api\/payments\/([^/]+)\/remind$/);
   const scheduleMatch = path.match(/^\/api\/bookings\/([^/]+)\/schedule$/);
   const bookingStatusMatch = path.match(/^\/api\/bookings\/([^/]+)\/status$/);
+  const cancelReasonMatch = path.match(/^\/api\/bookings\/([^/]+)\/cancel-reason$/);
   const advisorMatch = path.match(/^\/api\/admin\/advisors\/([^/]+)\/(status|split|invite)$/);
   const advisorOneMatch = path.match(/^\/api\/admin\/advisors\/([^/]+)$/);
   const actMatch = path.match(/^\/api\/admin\/act\/([^/]+)$/);
@@ -1218,6 +1220,9 @@ async function routeApi(request, env, path, method) {
   }
   if (bookingStatusMatch && method === 'POST') {
     return handleSetBookingStatus(request, env, bookingStatusMatch[1]);
+  }
+  if (cancelReasonMatch && method === 'POST') {
+    return handleSetCancelReason(request, env, cancelReasonMatch[1]);
   }
 
   // ---- billing ----------------------------------------------------------

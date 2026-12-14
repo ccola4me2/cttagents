@@ -2749,6 +2749,14 @@ async function main() {
       'and the reason it was cancelled is kept with it', JSON.stringify(delRecord.data?.cancellation));
     check(delAfter.data?.booking?.gross_cents === 200000,
       'with the money still on the record', delAfter.data?.booking?.gross_cents);
+    const whyLater = await call(advisor, 'POST', `/api/bookings/${doomedId}/cancel-reason`,
+      { cancelReason: 'Cancelled and rebooked at a better price' });
+    check(whyLater.status === 200, 'the reason can be changed afterwards', `status ${whyLater.status} ${whyLater.raw}`);
+    const whyRecord = await call(advisor, 'GET', `/api/bookings/${doomedId}/record`);
+    check(whyRecord.data?.cancellation?.reason === 'Cancelled and rebooked at a better price',
+      'and the new reason is the one shown', JSON.stringify(whyRecord.data?.cancellation));
+    const whyBlank = await call(advisor, 'POST', `/api/bookings/${doomedId}/cancel-reason`, { cancelReason: '  ' });
+    check(whyBlank.status === 400, 'a blank reason is refused', `status ${whyBlank.status}`);
 
     // And the administrator can, for the one typed in twice.
     const delGone = await call(admin, 'DELETE', `/api/bookings/${doomedId}`);

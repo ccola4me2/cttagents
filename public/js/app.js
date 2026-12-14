@@ -192,13 +192,13 @@ export function esc(s) {
  * when it is dismissed. A reason is chosen from the usual ones and "Other" needs a few words. What is said here is kept with
  * the cancellation and read back on the reservation and in the owner's morning report.
  */
-export function askCancelReason(who, count = 1) {
+export function askCancelReason(who, count = 1, already = false) {
   const REASONS = ['Client changed their mind', 'Change of plans or dates', 'Illness or a family emergency',
-    'Found a better price elsewhere', 'Moving to a different cruise or sailing', 'The cruise line cancelled or changed it',
+    'Found a better price elsewhere', 'Cancelled and rebooked at a better price', 'Moving to a different cruise or sailing', 'The cruise line cancelled or changed it',
     'Entered twice or in error', 'Other'];
   return new Promise((resolve) => {
     const dlg = document.createElement('dialog');
-    const heading = count > 1 ? `Why are these ${count} reservations being cancelled?` : `Why is ${esc(who || 'this trip')} being cancelled?`;
+    const heading = already ? `Why was ${esc(who || 'this trip')} cancelled?` : count > 1 ? `Why are these ${count} reservations being cancelled?` : `Why is ${esc(who || 'this trip')} being cancelled?`;
     dlg.innerHTML = `<form method="dialog" class="card-pad" style="min-width:min(92vw,420px);">
       <h3 style="margin:0 0 .4rem;">${heading}</h3>
       <p class="meta" style="margin:0 0 1rem;">The payments, travellers and documents all stay. The reason is kept with the reservation and goes in the owner's morning report.</p>
@@ -208,8 +208,8 @@ export function askCancelReason(who, count = 1) {
         <textarea id="cr-note" rows="3" maxlength="240" placeholder="Anything worth remembering"></textarea></div>
       <p id="cr-err" class="notice notice-warn" hidden></p>
       <div style="display:flex;gap:.6rem;justify-content:flex-end;">
-        <button class="btn" type="button" id="cr-back">Keep it</button>
-        <button class="btn btn-danger" type="submit" id="cr-go">Cancel it</button></div></form>`;
+        <button class="btn" type="button" id="cr-back">${already ? 'Not now' : 'Keep it'}</button>
+        <button class="btn ${already ? 'btn-primary' : 'btn-danger'}" type="submit" id="cr-go">${already ? 'Save the reason' : 'Cancel it'}</button></div></form>`;
     document.body.appendChild(dlg);
     const q = (id) => dlg.querySelector(`#${id}`);
     let answer = '';

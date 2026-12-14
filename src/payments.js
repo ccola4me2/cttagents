@@ -1019,3 +1019,19 @@ export async function handleSetBookingStatus(request, env, bookingId) {
     db.byHand(`Marked ${booking.client_name} ${status}`, user, owner), { bookingId, status });
   return json({ ok: true, booking: updated });
 }
+
+/** Says why an already cancelled reservation was cancelled: for one cancelled before reasons were asked for, or to reword one. */
+export async function handleSetCancelReason(request, env, bookingId) {
+  const { user, response } = await requireUser(request, env);
+  if (response) return response;
+  const owner = await db.writerForBooking(env, user, bookingId);
+  if (!owner) return notFound('Booking not found.');
+  const booking = await db.getBooking(env, bookingId, owner.id);
+  if (!booking) return notFound('Booking not found.');
+  if (booking.status !== 'cancelled') return badRequest('Only a cancelled reservation has a reason for being cancelled.');
+  const body = await readJson(request);
+  const reason = db.cleanCancelReason(body.cancelReason);
+  if (!reason) return badRequest(db.CANCEL_REASON_NEEDED);
+  await db.logCancelReason(env, user, owner, booking, reason);
+  return json({ ok: true, cancellation: await db.cancellationOf(env, owner.id, bookingId) });
+}

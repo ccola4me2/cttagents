@@ -2462,8 +2462,20 @@ function render() {
   }
   cancelNote.innerHTML = b.status === 'cancelled'
     ? `<div class="notice notice-warn" style="margin-bottom:1rem;"><strong>Cancelled${d.cancellation && d.cancellation.at ? ` on ${esc(dateFmt(new Date(d.cancellation.at * 1000).toISOString().slice(0, 10)))}` : ''}.</strong>
-        ${d.cancellation && d.cancellation.reason ? `Reason: ${esc(d.cancellation.reason)}` : 'No reason was recorded.'}</div>`
+        ${d.cancellation && d.cancellation.reason ? `Reason: ${esc(d.cancellation.reason)}` : 'No reason was recorded.'}
+        ${d.editable === false ? '' : ` <button class="btn btn-sm" type="button" id="cancel-why">${d.cancellation && d.cancellation.reason ? 'Change the reason' : 'Add the reason'}</button>`}</div>`
     : '';
+  const cancelWhy = document.getElementById('cancel-why');
+  if (cancelWhy) {
+    cancelWhy.addEventListener('click', async () => {
+      const why = await askCancelReason(b.client_name, 1, true);
+      if (!why) return;
+      try {
+        await api(`/api/bookings/${encodeURIComponent(b.id)}/cancel-reason`, { method: 'POST', body: { cancelReason: why } });
+        load();
+      } catch (err) { showError(err); }
+    });
+  }
 
   document.getElementById('money').innerHTML = `
     <div class="stat"><p class="label">Trip cost</p><p class="value">${money(b.gross_cents)}</p>
