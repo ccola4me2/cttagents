@@ -172,14 +172,22 @@ export function planUpdate(read, booking, travellers, lines, paidCents) {
   }
   if (read.cancelled) warnings.push('The confirmation says this booking is cancelled. Nothing was changed on that account.');
 
+  // Insurance on the confirmation means it was bought, whether or not the pricing here has the line yet. The reservation is
+  // marked so, which is what takes the waiver off it. The insurance amount itself is left to be entered, like the other fare lines.
+  let insurance = null;
+  if ((read.insuranceCents || 0) > 0 && !['purchased', 'purchased_outside'].includes(booking.insurance_status)) {
+    insurance = { cents: read.insuranceCents };
+    notes.push(`The confirmation shows ${usd(read.insuranceCents)} of travel insurance, so this reservation will be marked insurance purchased and will not need the waiver.`);
+  }
+
   return {
-    additions, payment, warnings, notes,
+    additions, payment, insurance, warnings, notes,
     totals: {
       confirmationTotalCents: read.totalCents, totalAfterCents: totalAfter,
       confirmationPaidCents: read.paidCents, portalPaidCents: paidCents,
       dueCents: read.dueCents,
     },
-    nothingToDo: !additions.length && !payment,
+    nothingToDo: !additions.length && !payment && !insurance,
   };
 }
 
@@ -251,6 +259,11 @@ export async function handleConfirmationUpdate(request, env, bookingId) {
     ).bind(uid(), bookingId, owner.id, a.travellerId, a.kind, a.amountCents, order.get(a.kind) || 0, ts, ts).run();
   }
   if (plan.additions.length) await syncBookingTotals(env, bookingId, owner.id);
+
+  if (plan.insurance) {
+    await env.DB.prepare("UPDATE bookings SET insurance_status = 'purchased', updated_at = ? WHERE id = ? AND user_id = ?")
+      .bind(now(), bookingId, owner.id).run();
+  }
 
   if (!booking.confirmation_number) {
     await env.DB.prepare('UPDATE bookings SET confirmation_number = ?, updated_at = ? WHERE id = ? AND user_id = ?')

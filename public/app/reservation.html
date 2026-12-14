@@ -547,13 +547,24 @@ const KB = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max
  */
 function drawWaiver() {
   const w = d.waiver;
+  const bought = d.insurance && d.insurance.bought;
   const card = document.getElementById('waiver-card');
-  card.hidden = !w;
-  if (!w) return;
+  card.hidden = !w && !bought;
+  if (!w && !bought) return;
   const state = document.getElementById('waiver-state');
   const host = document.getElementById('waiver');
   const when = (ts) => new Date(ts * 1000).toLocaleString('en-US', {
     month: '2-digit', day: '2-digit', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+
+  // Insurance was bought, on the confirmation or in the pricing, so there is nothing to send and nothing to sign.
+  if (bought) {
+    state.innerHTML = '<span class="badge badge-green">Insurance purchased</span>';
+    host.innerHTML = `<p style="margin:0 0 .4rem;"><strong>Insurance purchased.</strong>
+        ${d.insurance.cents ? `${money(d.insurance.cents)} of travel insurance is on this reservation.` : 'Travel insurance is marked purchased on this reservation.'}</p>
+      <p class="muted" style="margin:0;font-size:.9rem;">The waiver is for a client who is not buying it, so it is not needed here and the client is not asked for it.${
+  w && w.signedAt ? ` A declination signed ${esc(when(w.signedAt))} is still on file.` : ''}</p>`;
+    return;
+  }
 
   const asked = (d.booking || {}).insurance_status === 'quote_requested';
   const askedLine = asked ? `<p style="margin:0 0 .8rem;padding:.6rem .8rem;background:#fff6e0;border-radius:8px;"><strong>The client asked for an insurance quote.</strong>
@@ -641,10 +652,11 @@ function drawNextSteps(trip) {
             : n === 0 ? 'is due today' : `is due ${dateFmt(p.due_date)}, in ${n} ${n === 1 ? 'day' : 'days'}`}.` });
       });
     if (!(d.travellers || []).length) items.push({ tone: 'amber', text: 'Nobody is listed as travelling yet.', label: 'Add the travellers', jump: 'sec-travellers' });
-    if (b.insurance_status === 'quote_requested') {
+    const insuranceBought = d.insurance && d.insurance.bought;
+    if (!insuranceBought && b.insurance_status === 'quote_requested') {
       items.push({ tone: 'red', text: 'The client asked for a travel insurance quote. Send it, then mark insurance bought or declined.', label: 'See the request', jump: 'sec-waiver' });
     }
-    if (d.waiver && !d.waiver.signedAt && (!b.insurance_status || b.insurance_status === 'unknown')) {
+    if (!insuranceBought && d.waiver && !d.waiver.signedAt && (!b.insurance_status || b.insurance_status === 'unknown')) {
       items.push({ tone: 'amber', text: 'Travel insurance has not been dealt with. Send the client the waiver, or mark it bought.', label: 'Open the waiver', jump: 'sec-waiver' });
     }
     if (!(d.penaltyTiers || []).length) items.push({ tone: 'blue', text: 'There are no cancellation terms on file, so nobody can say what cancelling would cost.', label: 'Add the terms', jump: 'sec-penalty' });

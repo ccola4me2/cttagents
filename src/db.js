@@ -1590,6 +1590,17 @@ export async function productionBreakdown(env, scope, sinceDate, by = 'type') {
 }
 
 /**
+ * Whether travel insurance has been bought on a reservation, and for how much. Bought when the reservation says so
+ * (purchased, or purchased outside) or when its pricing carries money against insurance, which is what a confirmation
+ * with an insurance amount leaves. Nothing here needs the client to sign anything: a waiver is for a trip with none.
+ */
+export function insuranceBought(booking, lines = []) {
+  const cents = (lines || []).filter((l) => l.kind === 'insurance').reduce((n, l) => n + (l.amount_cents || 0), 0);
+  const said = booking && ['purchased', 'purchased_outside'].includes(booking.insurance_status);
+  return { bought: Boolean(said) || cents > 0, cents };
+}
+
+/**
  * Trips where insurance was never discussed.
  *
  * insurance_status has had four values since the day travellers stopped being
@@ -1615,6 +1626,8 @@ export async function insuranceExposure(env, scope, { today, limit = 20 } = {}) 
       WHERE ${scoped.sql}
         AND b.status IN ('quoted','booked')
         AND (b.insurance_status IS NULL OR b.insurance_status = 'unknown')
+        AND NOT EXISTS (SELECT 1 FROM booking_pricing p WHERE p.booking_id = b.id AND p.user_id = b.user_id
+                          AND p.kind = 'insurance' AND p.amount_cents > 0)
         AND b.depart_date IS NOT NULL AND b.depart_date >= ?
       ORDER BY b.depart_date ASC
       LIMIT ?`

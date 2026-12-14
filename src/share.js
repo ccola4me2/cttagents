@@ -507,6 +507,15 @@ function waiverBlock(trip) {
   if (!w || b.status === 'cancelled') return '';
   const chosen = (trip.options || []).some((o) => o.chosen);
   if (b.status === 'quoted' && !b.accepted_at && !chosen) return '';
+  // Bought, so there is nothing to ask for or to decline.
+  const bought = ['purchased', 'purchased_outside'].includes(b.insurance_status)
+    || (trip.pricing || []).some((l) => l.kind === 'insurance' && (l.amount_cents || 0) > 0);
+  if (bought) {
+    return `<section class="card pad" id="insurance">
+      <h2>Travel insurance</h2>
+      <p class="ochose" style="margin:0;">Travel insurance has been purchased for this trip.</p>
+    </section>`;
+  }
   const asked = b.insurance_status === 'quote_requested';
   if (w.signed_at && !asked) {
     return `<section class="card pad" id="insurance">

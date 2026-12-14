@@ -710,6 +710,7 @@ export async function handleBookingRecord(request, env, id) {
     components,
     penalty: penaltyToday(booking, tiers, new Date().toISOString().slice(0, 10)),
     pricing: priceLines,
+    insurance: db.insuranceBought(booking, priceLines),
     priceKinds: PRICE_KINDS,
     // Null when there is no breakdown: an empty summary reads as zero, and
     // zero is a claim rather than an absence.

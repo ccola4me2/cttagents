@@ -145,7 +145,9 @@ async function loadWaiver(env, code) {
             b.client_name, b.supplier, b.product_name, b.destination, b.itinerary, b.confirmation_number,
             b.depart_date, b.return_date,
             u.first_name, u.last_name, u.email AS advisor_email, u.notify_email, u.phone AS advisor_phone,
-            u.agency_name, u.agency_id, b.insurance_status
+            u.agency_name, u.agency_id, b.insurance_status,
+            (SELECT COALESCE(SUM(p.amount_cents), 0) FROM booking_pricing p
+              WHERE p.booking_id = b.id AND p.user_id = b.user_id AND p.kind = 'insurance') AS insurance_cents
        FROM insurance_waivers w
        JOIN bookings b ON b.id = w.booking_id AND b.user_id = w.user_id
        JOIN users u ON u.id = w.user_id
@@ -305,7 +307,14 @@ export async function renderWaiverPage(request, env, code) {
   const askedNote = asked
     ? `<div class="wv-ask"><strong>Quote requested.</strong> ${esc(advisor)} has your request and will send you a travel insurance quote.</div>` : '';
   let main;
-  if (w.signed_at) {
+  const bought = ['purchased', 'purchased_outside'].includes(w.insurance_status) || (w.insurance_cents || 0) > 0;
+  if (bought && !w.signed_at) {
+    // Insurance is already on the trip, so there is nothing to ask for and nothing to decline.
+    main = `<div class="wv-done"><strong>Insurance purchased.</strong> Travel insurance has already been purchased for this trip.</div>
+      ${trip}
+      <p class="dim small">Questions about your coverage? Write to ${esc(advisor)}${
+  contact ? ` at <a href="mailto:${esc(contact)}">${esc(contact)}</a>` : ''}.</p>`;
+  } else if (w.signed_at) {
     // The record, as it was signed. The stored words, not today's: a later edit to the wording must not
     // change what somebody agreed to.
     const paragraphs = String(w.wording_text || waiverRecord(view)).split(/\n{2,}/);
@@ -341,7 +350,7 @@ export async function renderWaiverPage(request, env, code) {
   }
 
   return html(page('Travel insurance', `${STYLE}<div class="card pad">
-      <p class="eyebrow">${w.signed_at ? 'Travel insurance' : 'One last step'}</p>
+      <p class="eyebrow">${w.signed_at || bought ? 'Travel insurance' : 'One last step'}</p>
       <h1>${w.signed_at ? 'Travel insurance declined' : 'Travel insurance'}</h1>
       ${main}</div>${SIGN_SCRIPT}`, brand));
 }
