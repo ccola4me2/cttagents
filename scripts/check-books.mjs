@@ -7,6 +7,7 @@
 //
 //   node scripts/check-books.mjs
 
+import { readFileSync } from 'node:fs';
 import {
   occurrence, addMonths, addDays, mileageCents, estimatedTaxDates, nextTaxDate, daysBetween,
   guessReceipt, vendorFromAddress, isoFromMailDate,
@@ -67,6 +68,18 @@ is('a mail date becomes a day', isoFromMailDate('Tue, 08 Dec 2026 10:15:00 +0000
 is('a date in the future is not believed', isoFromMailDate('Tue, 08 Dec 2026 10:15:00 +0000', '2026-12-01'), null);
 is('a date years ago is not believed', isoFromMailDate('Tue, 08 Dec 2020 10:15:00 +0000', '2026-12-15'), null);
 is('rubbish is not a date', isoFromMailDate('soon', '2026-12-15'), null);
+
+// The expense form keeps a receipt the moment the expense is saved, so nobody has to find the row and attach it afterwards.
+const PAGE = readFileSync(new URL('../public/app/books.html', import.meta.url), 'utf8');
+const formAt = PAGE.indexOf('function expenseForm()');
+const formText = PAGE.slice(formAt, PAGE.indexOf('function categories()', formAt));
+is('the expense form offers receipts', /id="receipt-files"[^>]*type="file"|type="file"[^>]*id="receipt-files"/.test(formText), true);
+is('the receipts box takes more than one file', /id="receipt-files"[^>]*multiple/.test(formText), true);
+is('the receipts box has no name, so the file never rides along in the JSON', /id="receipt-files"[^>]*\sname=/.test(formText), false);
+const submitAt = PAGE.indexOf("const xf = $('expense-form')");
+const submitText = PAGE.slice(submitAt, PAGE.indexOf("const mf = $('mileage-form')", submitAt));
+is('the saved expense gets its receipts from the form', /uploadReceipt\(edit \? edit\.id : saved\.id/.test(submitText), true);
+is('a receipt that fails does not lose the expense', /catch \(err\) \{ failed\.push/.test(submitText) && /The expense was saved/.test(submitText), true);
 
 console.log(`\n${checks - failures} of ${checks} checks passed`);
 if (failures) process.exit(1);

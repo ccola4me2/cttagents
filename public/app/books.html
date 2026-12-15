@@ -63,6 +63,8 @@ import { api, mountShell, esc, money, dateFmt, showError, onSubmit } from '/js/a
 await mountShell();
 
 const $ = (id) => document.getElementById(id);
+// The most receipts the server keeps for one expense.
+const RECEIPT_MAX = 6;
 const yearSelect = $('year');
 const thisYear = new Date().getFullYear();
 for (const y of [thisYear + 1, thisYear, thisYear - 1, thisYear - 2, thisYear - 3]) {
@@ -145,6 +147,9 @@ function expenseForm() {
       </div>
       ${channelPicker('channel', e ? e.channel : '', e ? e.category : d.categories[0].key)}
       ${tripPicker(e ? e.tripId : '')}
+      <div class="field"><label for="receipt-files">${e ? 'Add receipts' : 'Receipts'} (optional)</label>
+        <input id="receipt-files" type="file" accept="image/*,application/pdf" multiple>
+        <p class="field-hint">Photos or PDFs, up to ${RECEIPT_MAX} for one expense and 5 MB each. They are kept with it when you save.</p></div>
       <button class="btn btn-primary" type="submit">${e ? 'Save changes' : 'Add expense'}</button>
       ${e ? '<button class="btn btn-ghost" type="button" id="cancel-edit">Cancel</button>' : ''}
     </form></section>`;
@@ -217,7 +222,7 @@ function expensesTab() {
         <td><span class="name">${esc(x.vendor)}</span>${tripChip(x.tripId)}${x.channel ? `<span class="chip">${esc(channelName(x.channel))}</span>` : ''}${x.recurringId ? ' <span class="muted">repeating</span>' : ''}${x.note ? `<div class="muted">${esc(x.note)}</div>` : ''}
           <div class="receipts">${x.receipts.map((r) => `<span><a href="/api/books/receipts/${encodeURIComponent(r.id)}" target="_blank" rel="noopener">${esc(r.filename)}</a>
             <button class="x" type="button" title="Remove this receipt" aria-label="Remove this receipt" data-delete-receipt="${esc(r.id)}">&times;</button></span>`).join('')}
-            ${x.receipts.length < 6 ? `<label class="attach">${x.receipts.length ? 'Add another receipt' : 'Attach a receipt'}<input type="file" accept="image/*,application/pdf" data-receipt-for="${esc(x.id)}"></label>` : ''}</div></td>
+            ${x.receipts.length < RECEIPT_MAX ? `<label class="attach">${x.receipts.length ? 'Add another receipt' : 'Attach a receipt'}<input type="file" accept="image/*,application/pdf" data-receipt-for="${esc(x.id)}"></label>` : ''}</div></td>
         <td class="num">${money(x.amountCents)}</td>
         <td class="row-actions"><button class="btn btn-ghost btn-sm" data-edit-expense="${esc(x.id)}">Change</button>
           <button class="btn btn-danger btn-sm" data-delete-expense="${esc(x.id)}">Delete</button></td></tr>`).join('')}</tbody>
@@ -529,6 +534,14 @@ async function receiptFile(file) {
   return blob ? new File([blob], (file.name || 'receipt').replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg' }) : file;
 }
 
+/** Keeps one receipt with an expense. Used by the list and by the add and change form. */
+async function uploadReceipt(expenseId, file) {
+  const form = new FormData();
+  form.append('file', await receiptFile(file));
+  const res = await fetch(`/api/books/expenses/${encodeURIComponent(expenseId)}/receipt`, { method: 'POST', body: form, credentials: 'same-origin' });
+  if (!res.ok) { const body = await res.json().catch(() => ({})); throw new Error(body.error || 'That receipt could not be kept.'); }
+}
+
 function wire() {
   const cancel = $('cancel-edit');
   if (cancel) cancel.addEventListener('click', () => { editing = null; render(); });
@@ -536,10 +549,20 @@ function wire() {
   const xf = $('expense-form');
   if (xf) onSubmit(xf, async (values) => {
     const edit = editing && editing.kind === 'expense' ? editing : null;
-    await api(edit ? `/api/books/expenses/${encodeURIComponent(edit.id)}` : '/api/books/expenses',
+    // The receipts chosen on the form are kept with the expense the moment it is saved.
+    const files = [...(($('receipt-files') || {}).files || [])];
+    const room = RECEIPT_MAX - (edit ? (d.expenses.find((x) => x.id === edit.id) || { receipts: [] }).receipts.length : 0);
+    if (files.length > room) throw new Error(room > 0 ? `Only ${room} more receipt${room === 1 ? '' : 's'} fit on this expense.` : `This expense already has ${RECEIPT_MAX} receipts.`);
+    const saved = await api(edit ? `/api/books/expenses/${encodeURIComponent(edit.id)}` : '/api/books/expenses',
       { method: edit ? 'PUT' : 'POST', body: values });
+    const failed = [];
+    for (const file of files) {
+      try { await uploadReceipt(edit ? edit.id : saved.id, file); } catch (err) { failed.push(`${file.name} (${err.message})`); }
+    }
     editing = null;
     await load();
+    // The expense is saved either way. Say which receipt did not go up so it can be attached from the list.
+    if (failed.length) showError($('err'), new Error(`The expense was saved, but ${failed.join('; ')} could not be kept. Attach it from the expense in the list below.`));
   });
   const mf = $('mileage-form');
   if (mf) onSubmit(mf, async (values) => {
@@ -656,10 +679,7 @@ function wire() {
       const file = input.files[0];
       if (!file) return;
       try {
-        const form = new FormData();
-        form.append('file', await receiptFile(file));
-        const res = await fetch(`/api/books/expenses/${encodeURIComponent(input.dataset.receiptFor)}/receipt`, { method: 'POST', body: form, credentials: 'same-origin' });
-        if (!res.ok) { const body = await res.json().catch(() => ({})); throw new Error(body.error || 'That receipt could not be kept.'); }
+        await uploadReceipt(input.dataset.receiptFor, file);
         await load();
       } catch (err) { showError($('err'), err); }
     });
