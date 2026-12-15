@@ -10,7 +10,7 @@
 import { readFileSync } from 'node:fs';
 import {
   occurrence, addMonths, addDays, mileageCents, estimatedTaxDates, nextTaxDate, daysBetween,
-  guessReceipt, vendorFromAddress, isoFromMailDate,
+  guessReceipt, vendorFromAddress, isoFromMailDate, dateOnReceipt, vendorOnReceipt, kindOfReceipt, readReceipt,
 } from '../src/bookdates.js';
 
 let failures = 0;
@@ -69,6 +69,23 @@ is('a date in the future is not believed', isoFromMailDate('Tue, 08 Dec 2026 10:
 is('a date years ago is not believed', isoFromMailDate('Tue, 08 Dec 2020 10:15:00 +0000', '2026-12-15'), null);
 is('rubbish is not a date', isoFromMailDate('soon', '2026-12-15'), null);
 
+// A photo or PDF of a receipt: the date, who it was from and what it was for, as suggestions.
+const SLIP = ['SHELL OIL', '1234 Main Street', 'Tampa, FL 33602', 'Date: 12/08/2026  10:15 AM', 'Regular unleaded 12.4 gal', 'Total  $41.20'].join('\n');
+is('a slip is read for its total, name, day and kind', readReceipt(SLIP, '2026-12-15'), { amountCents: 4120, vendor: 'Shell Oil', spentOn: '2026-12-08', category: 'fuel' });
+is('a month written out is a date', dateOnReceipt('Paid on December 8, 2026', '2026-12-15'), '2026-12-08');
+is('a day before the month is a date', dateOnReceipt('Paid 8 Dec 2026', '2026-12-15'), '2026-12-08');
+is('a year with two digits is a date', dateOnReceipt('12/08/26', '2026-12-15'), '2026-12-08');
+is('a dashed date is a date', dateOnReceipt('2026-12-08', '2026-12-15'), '2026-12-08');
+is('a date in the future is not believed', dateOnReceipt('12/08/2027', '2026-12-15'), null);
+is('a date years ago is not believed', dateOnReceipt('12/08/2021', '2026-12-15'), null);
+is('a month that does not exist is not a date', dateOnReceipt('13/45/2026', '2026-12-15'), null);
+is('the first date on the page is the one taken', dateOnReceipt('Order 12/01/2026, shipped 12/05/2026', '2026-12-15'), '2026-12-01');
+is('a street address is not the name', vendorOnReceipt('1234 Main Street\nCanva Pty'), 'Canva Pty');
+is('the word receipt is not the name', vendorOnReceipt('Receipt\nHampton Inn\nTotal $10.00'), 'Hampton Inn');
+is('a receipt that says nothing gives nothing', readReceipt('thanks', '2026-12-15'), { amountCents: null, vendor: null, spentOn: null, category: null });
+is('a restaurant is meals', kindOfReceipt('Joes Grill\nTip $5.00'), 'meals');
+is('nothing to go on is no kind', kindOfReceipt('Order 55'), null);
+
 // The expense form keeps a receipt the moment the expense is saved, so nobody has to find the row and attach it afterwards.
 const PAGE = readFileSync(new URL('../public/app/books.html', import.meta.url), 'utf8');
 const formAt = PAGE.indexOf('function expenseForm()');
@@ -82,6 +99,9 @@ is('the saved expense gets its receipts from the form', /uploadReceipt\(edit \? 
 is('a receipt that fails does not lose the expense', /catch \(err\) \{ failed\.push/.test(submitText) && /The expense was saved/.test(submitText), true);
 is('the form has a camera button that opens the rear camera', /id="receipt-camera"[^>]*capture="environment"/.test(formText), true);
 is('photos from the camera are saved with the expense', /\.\.\.photos\]/.test(submitText), true);
+is('a receipt on a new expense is read and fills the form', /suggestFromReceipt\(/.test(PAGE) && /\/api\/books\/read-receipt/.test(PAGE), true);
+is('what somebody typed is not replaced', /!box\.value\.trim\(\)/.test(PAGE) && /!day\.dataset\.touched/.test(PAGE) && /!kind\.dataset\.touched/.test(PAGE), true);
+is('the channel is never guessed from a receipt', /found\.channel/.test(PAGE), false);
 
 console.log(`\n${checks - failures} of ${checks} checks passed`);
 if (failures) process.exit(1);

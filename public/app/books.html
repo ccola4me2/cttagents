@@ -154,7 +154,8 @@ function expenseForm() {
         <p class="field-hint">Photos or PDFs, up to ${RECEIPT_MAX} for one expense and 5 MB each. They are kept with it when you save.</p>
         <p style="margin:.4rem 0 0;"><label class="btn btn-ghost" style="cursor:pointer;">Take a photo
           <input id="receipt-camera" type="file" accept="image/*" capture="environment" hidden></label>
-          <span id="receipt-photos" class="field-hint"></span></p></div>
+          <span id="receipt-photos" class="field-hint"></span></p>
+        ${e ? '' : '<p id="receipt-read" class="field-hint" role="status" aria-live="polite" style="margin:.4rem 0 0;"></p>'}</div>
       <button class="btn btn-primary" type="submit">${e ? 'Save changes' : 'Add expense'}</button>
       ${e ? '<button class="btn btn-ghost" type="button" id="cancel-edit">Cancel</button>' : ''}
     </form></section>`;
@@ -540,6 +541,39 @@ async function receiptFile(file) {
   return blob ? new File([blob], (file.name || 'receipt').replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg' }) : file;
 }
 
+/** Reads a receipt for a new expense and fills in what it says. Never replaces what was typed, and never changes the date or kind once they were chosen by hand. */
+async function suggestFromReceipt(file) {
+  const status = $('receipt-read');
+  const form = $('expense-form');
+  if (!status || !form || (editing && editing.kind === 'expense')) return;
+  status.textContent = 'Reading the receipt...';
+  try {
+    const body = new FormData();
+    body.append('file', await receiptFile(file));
+    const res = await fetch('/api/books/read-receipt', { method: 'POST', body, credentials: 'same-origin' });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'That receipt could not be read.');
+    const found = data.found || {};
+    const filled = [];
+    const fillEmpty = (id, key, label) => { const box = $(id); if (box && found[key] && !box.value.trim()) { box.value = found[key]; filled.push(label); } };
+    fillEmpty('amount', 'amount', 'the amount');
+    fillEmpty('vendor', 'vendor', 'who it was paid to');
+    const day = $('spentOn');
+    if (day && found.spentOn && !day.dataset.touched) { day.value = found.spentOn; filled.push('the date'); }
+    const kind = $('category');
+    if (kind && found.category && !kind.dataset.touched) {
+      kind.value = found.category;
+      kind.dispatchEvent(new Event('change'));
+      filled.push('what it was for');
+    }
+    status.textContent = filled.length
+      ? `Filled in ${filled.length > 1 ? `${filled.slice(0, -1).join(', ')} and ${filled[filled.length - 1]}` : filled[0]} from the receipt. Check ${filled.length > 1 ? 'them' : 'it'} before you save.`
+      : (data.note || 'Nothing could be read from that receipt. Fill it in by hand.');
+  } catch (err) {
+    status.textContent = 'That receipt could not be read. Fill it in by hand.';
+  }
+}
+
 /** Keeps one receipt with an expense. Used by the list and by the add and change form. */
 async function uploadReceipt(expenseId, file) {
   const form = new FormData();
@@ -552,6 +586,17 @@ function wire() {
   const cancel = $('cancel-edit');
   if (cancel) cancel.addEventListener('click', () => { editing = null; photos = []; render(); });
 
+  // A receipt chosen or photographed on a new expense is read, and what it says fills the boxes that are still empty or untouched.
+  const xform = $('expense-form');
+  if (xform) {
+    for (const id of ['spentOn', 'category']) {
+      const box = $(id);
+      if (box) box.addEventListener('input', () => { box.dataset.touched = '1'; });
+    }
+    const chosen = $('receipt-files');
+    if (chosen) chosen.addEventListener('change', () => { if (chosen.files[0]) suggestFromReceipt(chosen.files[0]); });
+  }
+
   // Each photo from the camera is added to the ones already taken, so a few receipts can be photographed one after another.
   const camera = $('receipt-camera');
   const paintPhotos = () => {
@@ -562,7 +607,13 @@ function wire() {
     if (clear) clear.addEventListener('click', () => { photos = []; paintPhotos(); });
   };
   if (camera) {
-    camera.addEventListener('change', () => { photos.push(...camera.files); camera.value = ''; paintPhotos(); });
+    camera.addEventListener('change', () => {
+      const taken = [...camera.files];
+      photos.push(...taken);
+      camera.value = '';
+      paintPhotos();
+      if (taken[0]) suggestFromReceipt(taken[0]);
+    });
     paintPhotos();
   }
 

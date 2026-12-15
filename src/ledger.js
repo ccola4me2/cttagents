@@ -20,7 +20,7 @@ import { requireUser, borrowedSeat } from './auth.js';
 import { PAYOUT_METHODS } from './payouts.js';
 import {
   occurrence, mileageCents, estimatedTaxDates, nextTaxDate, daysBetween, addDays,
-  guessReceipt, vendorFromAddress, isoFromMailDate,
+  guessReceipt, vendorFromAddress, isoFromMailDate, readReceipt,
 } from './bookdates.js';
 import { sniffPicture } from './grouppicture.js';
 import { docsReady } from './documents.js';
@@ -29,6 +29,7 @@ import { leavesOf, readableParts } from './mime.js';
 import { inviteDomain } from './appointments.js';
 import { tokenOf } from './inbound.js';
 import { pdfRead } from './pdftext.js';
+import { transcribe, toBase64 } from './transcribe.js';
 import { SPLIT_PCT_SQL, ADVISOR_SHARE_SQL, UNSPLIT_SQL, EARNED_SQL } from './split.js';
 
 export const EXPENSE_CATEGORIES = [
@@ -655,6 +656,51 @@ export async function handleAddBookReceipt(request, env, expenseId) {
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
   ).bind(id, user.id, expenseId, key, clean(file.name, 120) || 'Receipt', type, bytes.length, now()).run();
   return json({ ok: true, id }, 201);
+}
+
+/**
+ * POST /api/books/read-receipt : a multipart upload with the receipt as "file". What the receipt says about the expense, as suggestions.
+ *
+ * A PDF is read for its text. A photo is read by Cloudflare's AI inside this portal's own account, which sends back the words and keeps
+ * nothing. Nothing is saved here: the page fills what it is told into the form, for the advisor to check, and the file is kept only when
+ * the expense is. A receipt that cannot be read is not an error, it is a form that stays as it was.
+ */
+export async function handleReadBookReceipt(request, env) {
+  const { response } = await ownBooks(request, env);
+  if (response) return response;
+  let form;
+  try { form = await request.formData(); } catch { form = null; }
+  const file = form && form.get('file');
+  if (!file || typeof file === 'string' || !file.arrayBuffer || !file.size) return badRequest('Choose a photo or a PDF of the receipt.');
+  if (file.size > MAX_RECEIPT_BYTES) return json({ ok: true, found: {}, note: 'That file is too big to read.' });
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const type = sniffReceipt(bytes);
+  if (!type) return badRequest('A receipt has to be a JPEG, PNG, WebP or GIF picture, or a PDF.');
+  let text = '';
+  let note = '';
+  try {
+    if (type === 'application/pdf') {
+      const read = await pdfRead(bytes);
+      text = (read && read.text) || '';
+      if (!text.trim()) note = 'That PDF is a picture of a page, so there was nothing to read. Take a photo of the receipt instead.';
+    } else if (type === 'image/gif' || !env.AI) {
+      note = env.AI ? 'A GIF cannot be read.' : 'Reading photos is not switched on for this portal yet.';
+    } else {
+      text = await transcribe(env, type, toBase64(bytes));
+    }
+  } catch (e) {
+    console.error('receipt read', e && e.message);
+    note = 'That receipt could not be read.';
+  }
+  const found = {};
+  if (text.trim()) {
+    const read = readReceipt(text, new Date().toISOString().slice(0, 10));
+    if (read.amountCents) found.amount = (read.amountCents / 100).toFixed(2);
+    if (read.vendor) found.vendor = read.vendor;
+    if (read.spentOn) found.spentOn = read.spentOn;
+    if (read.category && EXPENSE_CATEGORIES.some((c) => c.key === read.category)) found.category = read.category;
+  }
+  return json({ ok: true, found, note: Object.keys(found).length ? '' : (note || 'Nothing on that receipt could be read.') });
 }
 
 /** GET /api/books/receipts/:id : the file, to the advisor it belongs to and nobody else. It has no address that works without signing in. */

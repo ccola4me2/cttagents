@@ -99,6 +99,85 @@ export function guessReceipt(text) {
   return { amountCents, vendor };
 }
 
+const MONTHS = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+
+function isoDay(y, m, d) {
+  if (!(m >= 1 && m <= 12 && d >= 1 && d <= 31)) return null;
+  const iso = `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  const back = new Date(`${iso}T00:00:00Z`);
+  return Number.isFinite(back.getTime()) && back.toISOString().slice(0, 10) === iso ? iso : null;
+}
+
+/** The first date printed on a receipt that could be the day it was paid: not in the future, and not years ago. Null when none is. */
+export function dateOnReceipt(text, today) {
+  const t = String(text || '');
+  const found = [];
+  const add = (index, iso) => { if (iso && iso <= today && daysBetween(iso, today) <= 800) found.push({ index, iso }); };
+  for (const m of t.matchAll(/\b(20\d\d)-(\d{1,2})-(\d{1,2})\b/g)) add(m.index, isoDay(+m[1], +m[2], +m[3]));
+  for (const m of t.matchAll(/\b(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4}|\d{2})\b/g)) {
+    const y = m[3].length === 2 ? 2000 + +m[3] : +m[3];
+    add(m.index, isoDay(y, +m[1], +m[2]));
+  }
+  for (const m of t.matchAll(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(20\d\d)\b/gi)) {
+    add(m.index, isoDay(+m[3], MONTHS[m[1].toLowerCase()], +m[2]));
+  }
+  for (const m of t.matchAll(/\b(\d{1,2})(?:st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?,?\s+(20\d\d)\b/gi)) {
+    add(m.index, isoDay(+m[3], MONTHS[m[2].toLowerCase()], +m[1]));
+  }
+  found.sort((a, b) => a.index - b.index);
+  return found.length ? found[0].iso : null;
+}
+
+const NOT_A_NAME = /^(receipt|invoice|order|tax invoice|thank you|thanks|welcome|customer copy|merchant copy|duplicate|sale|payment|transaction|date|time|total|subtotal|tel|phone|www|http|guest|server|cashier|check|table|from|to|subject)\b/i;
+
+/** The name printed at the top of a receipt, or null. A line of capitals is turned into ordinary capitals; a street address or a price is not a name. */
+export function vendorOnReceipt(text) {
+  const lines = String(text || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(0, 12);
+  for (const line of lines) {
+    if (line.length < 3 || line.length > 60) continue;
+    if (!/[A-Za-z]{3}/.test(line) || NOT_A_NAME.test(line)) continue;
+    if (/\d{3,}|[$@]|\bst(reet)?\b\.?$|\b(ave|avenue|blvd|road|rd|suite|ste)\b/i.test(line)) continue;
+    const name = line.replace(/[*#=_~|]+/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!name) continue;
+    if (name === name.toUpperCase()) return name.toLowerCase().replace(/\b[a-z]/g, (c) => c.toUpperCase()).slice(0, 80);
+    return name.slice(0, 80);
+  }
+  return null;
+}
+
+// What a receipt is for, only where the words leave little doubt. Anything else is left for the advisor to choose.
+const KINDS = [
+  ['fuel', /\b(unleaded|diesel|regular gas|premium gas|gallons?|pump \d|fuel)\b|\b(shell|chevron|exxon|mobil|sunoco|speedway|wawa|racetrac|circle k|marathon)\b/i],
+  ['postage', /\b(usps|postage|stamps?|fedex|ups store|shipping label)\b/i],
+  ['phone', /\b(verizon|at&t|t-mobile|tmobile|xfinity|comcast|spectrum|wireless|mobile service|internet service)\b/i],
+  ['software', /\b(subscription|renewal|saas|domain|hosting|software|license|canva|zoom|adobe|google workspace|dropbox|godaddy|cloudflare)\b/i],
+  ['marketing', /\b(facebook|meta ads|google ads|ad spend|advertis|boost|sponsored|vistaprint|business cards)\b/i],
+  ['insurance', /\b(insurance|premium due|errors and omissions)\b/i],
+  ['meals', /\b(restaurant|cafe|café|grill|bistro|pizza|burger|diner|tavern|coffee|starbucks|bar & grill|tip|gratuity|server)\b/i],
+  ['travel', /\b(airlines?|airfare|hotel|inn\b|suites|lodging|marriott|hilton|hyatt|uber|lyft|rental car|parking)\b/i],
+];
+
+/** A category from the words on a receipt, or null. */
+export function kindOfReceipt(text) {
+  const t = String(text || '');
+  for (const [key, re] of KINDS) if (re.test(t)) return key;
+  return null;
+}
+
+/**
+ * Everything a receipt's text suggests about the expense it belongs to: the total, who it was paid to, the day, and what it was for.
+ * Each is null when the text does not say. These fill the form as suggestions, never in place of what somebody typed.
+ */
+export function readReceipt(text, today) {
+  const g = guessReceipt(text);
+  return {
+    amountCents: g.amountCents,
+    vendor: g.vendor || vendorOnReceipt(text),
+    spentOn: dateOnReceipt(text, today),
+    category: kindOfReceipt(text),
+  };
+}
+
 /** "Shell <receipts@shell.com>" gives Shell, and a bare address gives the name of its domain. */
 export function vendorFromAddress(value) {
   const v = String(value || '').trim();

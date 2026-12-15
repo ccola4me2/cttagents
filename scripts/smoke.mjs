@@ -14606,6 +14606,35 @@ async function main() {
     }
   }
 
+  // ------------------------------------------- reading a receipt to fill in --
+  step('A receipt read to fill in the expense form');
+  {
+    // The reading itself needs the AI, which a test Worker has not got, so this is what surrounds it: who may ask, what is refused, and that
+    // a receipt with nothing readable on it is an empty answer and not an error.
+    const sendRead = async (cookieJar, bytes, type) => {
+      const body = new FormData();
+      if (bytes) body.append('file', new Blob([bytes], { type }), 'slip');
+      const res = await fetch(`${BASE}/api/books/read-receipt`, {
+        method: 'POST', headers: { ...(cookieJar.header() ? { cookie: cookieJar.header() } : {}) }, body,
+      });
+      return { status: res.status, data: await res.json().catch(() => null) };
+    };
+    const tinyPng = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+    const emptyPdf = new TextEncoder().encode('%PDF-1.4\n%%EOF');
+    check((await sendRead(jar(), tinyPng, 'image/png')).status === 401, 'nobody signed out has a receipt read');
+    check((await sendRead(advisor, null)).status === 400, 'reading with no file is refused');
+    check((await sendRead(advisor, new TextEncoder().encode('not a receipt'), 'text/plain')).status === 400, 'and so is a file that is not a picture or a PDF');
+    const noText = await sendRead(advisor, emptyPdf, 'application/pdf');
+    check(noText.status === 200 && noText.data?.ok === true && Object.keys(noText.data?.found || {}).length === 0 && !!noText.data?.note,
+      'a receipt with nothing readable on it gives an empty answer that says so', JSON.stringify(noText.data));
+    const seatRead = await call(admin, 'POST', `/api/admin/act/${advisorId}`, {});
+    if (seatRead.status === 200) {
+      const inSeat = await sendRead(admin, tinyPng, 'image/png');
+      await call(admin, 'DELETE', '/api/admin/act');
+      check(inSeat.status === 403, 'working inside the advisor\'s account cannot have a receipt read there', `status ${inSeat.status}`);
+    }
+  }
+
   // ---------------------------------------------------------------- tidy --
   step('Clean up');
   await runCleanups();

@@ -405,6 +405,7 @@ import {
   handleUpdateRecurring,
   handleDeleteRecurring,
   handleAddBookReceipt,
+  handleReadBookReceipt,
   handleGetBookReceipt,
   handleDeleteBookReceipt,
   handleSaveBookSettings,
@@ -1585,6 +1586,7 @@ async function routeApi(request, env, path, method) {
   if (bookReceiptUploadMatch && method === 'POST') return handleAddBookReceipt(request, env, bookReceiptUploadMatch[1]);
   if (bookReceiptMatch && method === 'GET') return handleGetBookReceipt(request, env, bookReceiptMatch[1]);
   if (bookReceiptMatch && method === 'DELETE') return handleDeleteBookReceipt(request, env, bookReceiptMatch[1]);
+  if (path === '/api/books/read-receipt' && method === 'POST') return handleReadBookReceipt(request, env);
   if (path === '/api/books/inbox' && method === 'GET') return handleGetReceiptInbox(request, env);
   if (path === '/api/books/inbox/address' && method === 'POST') return handleMakeReceiptAddress(request, env);
   if (inboxFileMatch && method === 'GET') return handleGetInboxFile(request, env, inboxFileMatch[1]);
