@@ -33,8 +33,61 @@
         </div>
         <button class="btn btn-primary" type="submit">Sign in to CTT</button>
       </form>
-      <p class="auth-foot"><a href="/forgot-password">Forgot your password?</a></p>
-      <p class="auth-foot">Accounts are set up by the agency. If you do not have one yet,
+
+      <!-- Second step: shown instead of the form above once the password is right. -->
+      <form id="mfa-form" novalidate hidden>
+        <p id="mfa-lead" class="field-hint" style="margin-bottom:1rem;"></p>
+        <div class="notice notice-error" hidden></div>
+        <div class="field">
+          <label for="mfa-code" id="mfa-label">Code from your authenticator app</label>
+          <input id="mfa-code" name="code" type="text" inputmode="text" autocomplete="one-time-code"
+                 autocapitalize="off" spellcheck="false" required>
+          <p class="field-hint" id="mfa-hint">Six digits from Microsoft Authenticator, Google Authenticator or the app you set up. A backup code works here too.</p>
+        </div>
+        <label style="display:flex;align-items:flex-start;gap:.6rem;font-weight:400;margin:0 0 1rem;">
+          <input type="checkbox" id="mfa-trust" style="margin-top:.25rem;">
+          <span>Remember this device for <span id="mfa-days">30</span> days
+            <span class="field-hint" style="display:block;">Do not tick this on a shared or public computer.</span></span>
+        </label>
+        <button class="btn btn-primary" type="submit">Continue</button>
+        <p class="auth-foot"><a href="#" id="mfa-email-link">Email me a code instead</a></p>
+        <p class="auth-foot"><a href="#" id="mfa-app-link" hidden>Use my authenticator app instead</a></p>
+        <p class="auth-foot"><a href="#" id="mfa-back">Back to sign in</a></p>
+      </form>
+
+      <!-- Required but not set up yet: scan, enter the first code, save the backup codes. -->
+      <form id="enrol-form" novalidate hidden>
+        <h2 style="margin:0 0 .5rem;font-size:1.1rem;">Set up two-step sign-in</h2>
+        <p class="field-hint" style="margin-bottom:1rem;">Two-step sign-in is required now. It takes about two minutes.</p>
+        <ol style="padding-left:1.1rem;margin:0 0 1rem;line-height:1.5;">
+          <li>Open your authenticator app (Microsoft Authenticator, Google Authenticator, Authy or 1Password).</li>
+          <li>Add an account and scan this code. In Microsoft Authenticator, choose Add account, then Other account.</li>
+        </ol>
+        <div id="enrol-qr" style="text-align:center;margin:0 0 .5rem;"></div>
+        <p class="field-hint" style="text-align:center;">Cannot scan? Enter this key by hand:
+          <b id="enrol-key" style="font-family:ui-monospace,Menlo,monospace;word-break:break-all;"></b></p>
+        <div class="notice notice-error" hidden></div>
+        <div class="field">
+          <label for="enrol-code">Then enter the 6-digit code it shows</label>
+          <input id="enrol-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required>
+        </div>
+        <label style="display:flex;align-items:flex-start;gap:.6rem;font-weight:400;margin:0 0 1rem;">
+          <input type="checkbox" id="enrol-trust" style="margin-top:.25rem;">
+          <span>Remember this device for <span id="enrol-days">30</span> days
+            <span class="field-hint" style="display:block;">Do not tick this on a shared or public computer.</span></span>
+        </label>
+        <button class="btn btn-primary" type="submit">Turn on and sign in</button>
+        <p class="auth-foot"><a href="#" id="enrol-back">Back to sign in</a></p>
+      </form>
+
+      <div id="codes-step" hidden>
+        <h2 style="margin:0 0 .5rem;font-size:1.1rem;">Save your backup codes</h2>
+        <p class="field-hint">Each code works once if you lose your phone. Keep them somewhere safe, like a password manager. They are shown only now.</p>
+        <div id="codes-box"></div>
+        <button class="btn btn-primary" id="codes-done" type="button" style="margin-top:1rem;">I have saved them, continue</button>
+      </div>
+      <p class="auth-foot" id="login-links"><a href="/forgot-password">Forgot your password?</a></p>
+      <p class="auth-foot" id="login-links-2">Accounts are set up by the agency. If you do not have one yet,
         speak to the office at Cruises Tours &amp; Travel.</p>
     </div>
   </div>
@@ -47,13 +100,123 @@
 </div>
 <script type="module">
 import { api, onSubmit, enhancePasswordFields } from '/js/app.js';
+import { drawQr, codesBlock } from '/js/mfa-ui.js';
 enhancePasswordFields();
 const params = new URLSearchParams(location.search);
 if (params.get('error') === 'suspended') document.getElementById('suspended').hidden = false;
-onSubmit(document.getElementById('login-form'), async (values) => {
-  const res = await api('/api/auth/login', { method: 'POST', body: values });
+
+const $ = (id) => document.getElementById(id);
+const loginForm = $('login-form');
+const mfaForm = $('mfa-form');
+const enrolForm = $('enrol-form');
+const links = ['login-links', 'login-links-2'].map($);
+let challenge = null;
+let method = 'app';
+let after = null;
+
+function go(res) {
   const next = params.get('next');
   location.href = next && next.startsWith('/') ? next : (res.redirect || '/app/');
+}
+
+function show(which) {
+  loginForm.hidden = which !== 'login';
+  mfaForm.hidden = which !== 'mfa';
+  enrolForm.hidden = which !== 'enrol';
+  $('codes-step').hidden = which !== 'codes';
+  for (const l of links) l.hidden = which !== 'login';
+  document.querySelector('.auth-card-head p').hidden = which !== 'login';
+}
+
+function toLogin(message) {
+  challenge = null;
+  $('password').value = '';
+  show('login');
+  if (message) {
+    const box = loginForm.parentElement.querySelector('.notice-error');
+    box.textContent = message;
+    box.hidden = false;
+  }
+}
+
+function setMethod(m, masked) {
+  method = m;
+  const email = m === 'email';
+  $('mfa-label').textContent = email ? 'Code from your email' : 'Code from your authenticator app';
+  $('mfa-hint').textContent = email
+    ? `We sent a 6-digit code to ${masked}. It works for 10 minutes.`
+    : 'Six digits from Microsoft Authenticator, Google Authenticator or the app you set up. A backup code works here too.';
+  $('mfa-email-link').hidden = email;
+  $('mfa-app-link').hidden = !email;
+  $('mfa-code').value = '';
+  $('mfa-code').focus();
+}
+
+onSubmit(loginForm, async (values) => {
+  const res = await api('/api/auth/login', { method: 'POST', body: values });
+  if (!res.mfaRequired) return go(res);
+  challenge = res.challenge;
+  $('mfa-days').textContent = res.trustDays;
+  $('enrol-days').textContent = res.trustDays;
+  if (res.kind === 'enrol') {
+    show('enrol');
+    const s = await api('/api/auth/mfa/enrol/start', { method: 'POST', body: { challenge } });
+    drawQr($('enrol-qr'), s.uri);
+    $('enrol-key').textContent = s.secret.replace(/(.{4})/g, '$1 ').trim();
+    $('enrol-code').focus();
+    return;
+  }
+  $('mfa-lead').textContent = 'Your password is right. One more step to finish signing in.';
+  $('mfa-email-link').dataset.masked = res.maskedEmail;
+  show('mfa');
+  setMethod('app');
 });
+
+onSubmit(mfaForm, async (values) => {
+  try {
+    const res = await api('/api/auth/mfa/verify', {
+      method: 'POST',
+      body: { challenge, code: values.code, method, trust: $('mfa-trust').checked },
+    });
+    go(res);
+  } catch (e) {
+    if (e && e.data && e.data.expired) toLogin(e.message);
+    else throw e;
+  }
+});
+
+onSubmit(enrolForm, async (values) => {
+  try {
+    const res = await api('/api/auth/mfa/enrol/confirm', {
+      method: 'POST',
+      body: { challenge, code: values.code, trust: $('enrol-trust').checked },
+    });
+    after = res;
+    $('codes-box').replaceChildren(codesBlock(res.backupCodes));
+    show('codes');
+  } catch (e) {
+    if (e && e.data && e.data.expired) toLogin(e.message);
+    else throw e;
+  }
+});
+
+$('codes-done').addEventListener('click', () => go(after));
+
+$('mfa-email-link').addEventListener('click', async (e) => {
+  e.preventDefault();
+  const box = mfaForm.querySelector('.notice-error');
+  box.hidden = true;
+  try {
+    const r = await api('/api/auth/mfa/email', { method: 'POST', body: { challenge } });
+    setMethod('email', r.maskedEmail);
+  } catch (err) {
+    if (err && err.data && err.data.expired) return toLogin(err.message);
+    box.textContent = err.message || 'Could not send a code.';
+    box.hidden = false;
+  }
+});
+$('mfa-app-link').addEventListener('click', (e) => { e.preventDefault(); setMethod('app'); });
+$('mfa-back').addEventListener('click', (e) => { e.preventDefault(); toLogin(); });
+$('enrol-back').addEventListener('click', (e) => { e.preventDefault(); toLogin(); });
 </script>
 </body></html>

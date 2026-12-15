@@ -127,6 +127,55 @@
           </div>
         </div>
       </section>
+      <section class="card" id="security-card">
+        <div class="card-head"><h2>Two-step sign-in</h2>
+          <span id="mfa-state" class="muted"></span></div>
+        <div class="card-pad">
+          <div class="notice notice-error" id="mfa-err" hidden></div>
+          <div class="notice notice-ok" id="mfa-ok" hidden></div>
+          <p class="field-hint" id="mfa-intro" style="margin-bottom:1rem;"></p>
+
+          <div id="mfa-off" hidden>
+            <button class="btn btn-secondary" id="mfa-start" type="button">Turn on two-step sign-in</button>
+          </div>
+
+          <div id="mfa-setup" hidden>
+            <ol style="padding-left:1.1rem;margin:0 0 1rem;line-height:1.5;">
+              <li>Open your authenticator app (Microsoft Authenticator, Google Authenticator, Authy or 1Password).</li>
+              <li>Add an account and scan this code. In Microsoft Authenticator, choose Add account, then Other account.</li>
+            </ol>
+            <div id="mfa-qr" style="text-align:center;margin:0 0 .5rem;"></div>
+            <p class="field-hint" style="text-align:center;">Cannot scan? Enter this key by hand:
+              <b id="mfa-key" style="font-family:ui-monospace,Menlo,monospace;word-break:break-all;"></b></p>
+            <form id="mfa-confirm-form">
+              <div class="field"><label for="mfa-first">Then enter the 6-digit code it shows</label>
+                <input id="mfa-first" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required></div>
+              <button class="btn btn-primary" type="submit">Turn on</button>
+              <button class="btn btn-secondary" id="mfa-cancel" type="button">Cancel</button>
+            </form>
+          </div>
+
+          <div id="mfa-codes" hidden>
+            <p><b>Save your backup codes.</b> Each works once if you lose your phone. Keep them somewhere safe, like a password manager. They are shown only now.</p>
+            <div id="mfa-codes-box"></div>
+          </div>
+
+          <div id="mfa-on" hidden>
+            <p id="mfa-left" class="field-hint"></p>
+            <form id="mfa-manage-form">
+              <div class="field"><label for="mfa-manage-code">A current code, to make changes</label>
+                <input id="mfa-manage-code" name="code" type="text" autocomplete="one-time-code" autocapitalize="off" required>
+                <p class="field-hint">A 6-digit code from your app, or a backup code.</p></div>
+              <button class="btn btn-secondary" id="mfa-new-codes" type="submit" data-act="codes">Make new backup codes</button>
+              <button class="btn btn-secondary" id="mfa-turn-off" type="submit" data-act="off">Turn off two-step sign-in</button>
+            </form>
+            <div id="mfa-devices-wrap" style="margin-top:1.25rem;" hidden>
+              <h3 style="margin:0 0 .5rem;font-size:1rem;">Remembered devices</h3>
+              <div id="mfa-devices"></div>
+            </div>
+          </div>
+        </div>
+      </section>
       <section class="card" id="chase-card">
         <div class="card-head"><h2>Chasing clients for payment</h2>
           <span id="chase-state" class="muted"></span></div>
@@ -348,6 +397,7 @@
 
 <script type="module">
 import { api, mountShell, esc, onSubmit, showError, TIME_ZONES } from '/js/app.js';
+import { drawQr, codesBlock } from '/js/mfa-ui.js';
 const user = await mountShell();
 
 const pf = document.getElementById('profile-form');
@@ -844,6 +894,98 @@ onSubmit(document.getElementById('password-form'), async (values) => {
   const ok = document.getElementById('pw-ok');
   ok.hidden = false;
 }, { errorBox: document.getElementById('pw-err') });
+
+// ------------------------------------------------------- two-step sign-in --
+//
+// The second step after the password. See src/mfa.js for how the codes work.
+{
+  const $ = (id) => document.getElementById(id);
+  const err = $('mfa-err');
+  const ok = $('mfa-ok');
+  let status = null;
+  let pendingAct = 'codes';
+
+  const say = (box, text) => { err.hidden = true; ok.hidden = true; box.textContent = text; box.hidden = false; };
+
+  async function drawMfa() {
+    status = await api('/api/mfa');
+    for (const id of ['mfa-off', 'mfa-setup', 'mfa-on']) $(id).hidden = true;
+    $('mfa-state').textContent = status.enabled ? 'On' : 'Off';
+    const from = new Date(status.requiredFrom + 'T12:00:00').toLocaleDateString(undefined,
+      { month: 'long', day: 'numeric', year: 'numeric' });
+    if (!status.ready) {
+      $('mfa-intro').textContent = 'Two-step sign-in is not switched on for this portal yet.';
+      return;
+    }
+    $('mfa-intro').textContent = status.enabled
+      ? 'After your password, sign-in asks for a code from your authenticator app.'
+      : (status.required ? 'Two-step sign-in is required.'
+        : `Add a second step to signing in. It becomes required on ${from}.`);
+    if (!status.enabled) { $('mfa-off').hidden = false; return; }
+    $('mfa-on').hidden = false;
+    $('mfa-left').textContent = `${status.backupLeft} backup code${status.backupLeft === 1 ? '' : 's'} left.`;
+    $('mfa-turn-off').hidden = status.required;
+    const list = $('mfa-devices');
+    $('mfa-devices-wrap').hidden = !status.devices.length;
+    list.replaceChildren(...status.devices.map((d) => {
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:1rem;padding:.35rem 0;';
+      const span = document.createElement('span');
+      span.textContent = `${d.label}, until ${new Date(d.expiresAt * 1000).toLocaleDateString()}`;
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'btn btn-secondary'; b.textContent = 'Forget';
+      b.addEventListener('click', async () => {
+        await api('/api/mfa/devices/' + encodeURIComponent(d.id), { method: 'DELETE' });
+        drawMfa();
+      });
+      row.append(span, b);
+      return row;
+    }));
+  }
+
+  $('mfa-start').addEventListener('click', async () => {
+    err.hidden = true;
+    try {
+      const s = await api('/api/mfa/setup/start', { method: 'POST', body: {} });
+      drawQr($('mfa-qr'), s.uri);
+      $('mfa-key').textContent = s.secret.replace(/(.{4})/g, '$1 ').trim();
+      $('mfa-off').hidden = true;
+      $('mfa-setup').hidden = false;
+      $('mfa-first').focus();
+    } catch (e) { say(err, e.message); }
+  });
+  $('mfa-cancel').addEventListener('click', () => { $('mfa-setup').hidden = true; $('mfa-off').hidden = false; });
+
+  onSubmit($('mfa-confirm-form'), async (values) => {
+    const r = await api('/api/mfa/setup/confirm', { method: 'POST', body: values });
+    $('mfa-first').value = '';
+    $('mfa-codes-box').replaceChildren(codesBlock(r.backupCodes));
+    $('mfa-codes').hidden = false;
+    await drawMfa();
+    say(ok, 'Two-step sign-in is on.');
+  }, { errorBox: err });
+
+  for (const b of [$('mfa-new-codes'), $('mfa-turn-off')]) b.addEventListener('click', () => { pendingAct = b.dataset.act; });
+  onSubmit($('mfa-manage-form'), async (values) => {
+    if (pendingAct === 'off') {
+      if (!confirm('Turn off two-step sign-in?')) return;
+      await api('/api/mfa/disable', { method: 'POST', body: values });
+      $('mfa-codes').hidden = true;
+      await drawMfa();
+      say(ok, 'Two-step sign-in is off.');
+    } else {
+      const r = await api('/api/mfa/backup-codes', { method: 'POST', body: values });
+      $('mfa-codes-box').replaceChildren(codesBlock(r.backupCodes));
+      $('mfa-codes').hidden = false;
+      await drawMfa();
+      say(ok, 'New backup codes made. The old ones no longer work.');
+    }
+    $('mfa-manage-code').value = '';
+  }, { errorBox: err });
+
+  await drawMfa();
+  if (location.hash === '#security') $('security-card').scrollIntoView();
+}
 
 // ------------------------------------------ an address for meeting invites --
 //

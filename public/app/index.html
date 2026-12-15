@@ -52,7 +52,9 @@
 <script type="module">
 import { api, mountShell, esc, money, dateFmt, timeAgo, daysUntil, showError, sayTime,
          mountScopePicker, advisorParam } from '/js/app.js';
+import { offerMfa } from '/js/mfa-prompt.js';
 await mountShell();
+offerMfa().catch(() => {});
 
 const widgetsEl = document.getElementById('widgets');
 let d = null;
