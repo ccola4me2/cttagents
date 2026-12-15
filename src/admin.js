@@ -18,6 +18,7 @@ import { schemaDrift } from './schema-drift.js';
 import { validZone } from './eventzone.js';
 import { jobHealth } from './cronlog.js';
 import { seal, open as unseal, piiReady } from './pii.js';
+import { removeFactor } from './mfa.js';
 import { turnstileReady } from './turnstile.js';
 import { mirrorCatalogStep, mirrorStatus } from './catalogmirror.js';
 
@@ -55,8 +56,9 @@ export async function handleListAdvisors(request, env) {
     status: STATUSES.includes(status) ? status : undefined,
     agencyId,
   });
+  const on = await mfaUserIds(env);
   return json({
-    users: users.map(publicUser),
+    users: users.map((u) => ({ ...publicUser(u), mfa: on.has(u.id) })),
     counts: await db.countUsers(env, { agencyId }),
     platformOwner: Boolean(admin.platform_owner),
     // So the work-as picker can leave the reader out of their own list. The
@@ -65,6 +67,13 @@ export async function handleListAdvisors(request, env) {
     viewerId: admin.id,
     agencies: admin.platform_owner ? await agencyNames(env) : [],
   });
+}
+
+/** Who has two-step sign-in switched on. Read once per list rather than joined into the user query. */
+async function mfaUserIds(env) {
+  const { results } = await env.DB.prepare('SELECT user_id FROM mfa_factors WHERE enabled = 1')
+    .all().catch(() => ({ results: [] }));
+  return new Set((results || []).map((r) => r.user_id));
 }
 
 /** Agency names for the platform owner's advisor list, so a row says whose. */
@@ -296,6 +305,30 @@ export async function handleSetAdvisorStatus(request, env, userId) {
   await db.logActivity(env, admin.id, 'admin.status',
     `Set ${updated.email} to ${status}`, { userId, status });
   return json({ ok: true, user: publicUser(updated) });
+}
+
+/**
+ * Somebody lost their phone and their backup codes. Turns two-step sign-in off
+ * for them so they can sign in and set it up again, and signs them out
+ * everywhere.
+ *
+ * An agency owner can do this for their own advisors. An owner's or admin's own
+ * account only the person who runs the portal can reset, because this is the
+ * door a stolen admin password would otherwise be able to open.
+ */
+export async function handleResetAdvisorMfa(request, env, userId) {
+  const { user: admin, response } = await requireAdmin(request, env);
+  if (response) return response;
+  const reach = await reachable(env, admin, userId);
+  if (reach.error) return reach.error;
+  if (userId === admin.id) return badRequest('Use your own profile to change your own two-step sign-in.');
+  if (reach.target.role === 'admin' && !admin.platform_owner) {
+    return forbidden('Only the person who runs the portal can reset an admin account.');
+  }
+  await removeFactor(env, userId);
+  await db.deleteUserSessions(env, userId);
+  await db.logActivity(env, admin.id, 'admin.mfa', `Reset two-step sign-in for ${reach.target.email}`, { userId });
+  return json({ ok: true });
 }
 
 /**

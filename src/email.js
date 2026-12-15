@@ -970,6 +970,20 @@ export function sendQuoteAcceptedEmail(env, {
   });
 }
 
+/** The six digit code for somebody signing in without their phone. */
+export function sendMfaCodeEmail(env, user, code) {
+  return send(env, {
+    to: user.email,
+    subject: `Your CTT Agent Portal sign-in code is ${code}`,
+    html: layout(env, {
+      heading: 'Your sign-in code',
+      body: `<p style="margin:0 0 12px;">Enter this code to finish signing in. It is good for 10 minutes and works once.</p>
+             <p style="margin:0 0 12px;font-size:28px;font-weight:700;letter-spacing:.2em;">${escapeHtml(code)}</p>
+             <p style="margin:0;">If this was not you, somebody has your password. Change it as soon as you can.</p>`,
+    }),
+  });
+}
+
 export function sendPasswordResetEmail(env, user, token) {
   const minutes = Number(env.RESET_TTL_MINUTES || 60);
   return send(env, {

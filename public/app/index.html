@@ -53,6 +53,7 @@
 import { api, mountShell, esc, money, dateFmt, timeAgo, daysUntil, showError, sayTime,
          mountScopePicker, advisorParam } from '/js/app.js';
 await mountShell();
+import('/js/mfa-prompt.js').then((m) => m.offerMfa()).catch(() => {});
 
 const widgetsEl = document.getElementById('widgets');
 let d = null;

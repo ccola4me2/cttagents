@@ -401,6 +401,8 @@ function render(users, counts) {
             sellerOfTravel: u.sellerOfTravel || '', timezone: u.timezone || '', name: u.name || u.email,
           }))}">Edit</button>
         <button class="btn btn-ghost btn-sm" data-invite="${esc(u.id)}">New link</button>
+        ${u.mfa ? `<button class="btn btn-ghost btn-sm" data-mfa-reset="${esc(u.id)}"
+          data-who="${esc(u.name || u.email)}" title="Two-step sign-in is on. Reset it if they lost their phone.">Reset two-step</button>` : ''}
         ${u.status === 'active' ? `<button class="btn btn-danger btn-sm" data-set="suspended" data-id="${esc(u.id)}">Suspend</button>` : ''}
       </td></tr>`).join('')}</tbody></table></div>`;
 
@@ -409,6 +411,17 @@ function render(users, counts) {
   // expires, so sending two is confusing rather than dangerous.
   panel.querySelectorAll('[data-edit]').forEach((btn) =>
     btn.addEventListener('click', () => openEdit(btn.dataset.edit, JSON.parse(btn.dataset.json))));
+
+  // For somebody who lost their phone and their backup codes. Turns it off and
+  // signs them out everywhere; they set it up again at their next sign-in.
+  panel.querySelectorAll('[data-mfa-reset]').forEach((btn) => btn.addEventListener('click', async () => {
+    if (!confirm(`Reset two-step sign-in for ${btn.dataset.who}? Check it is really them first. They will be signed out everywhere.`)) return;
+    btn.disabled = true;
+    try {
+      await api(`/api/admin/advisors/${encodeURIComponent(btn.dataset.mfaReset)}/mfa-reset`, { method: 'POST', body: {} });
+      await load();
+    } catch (err) { alert(err.message); btn.disabled = false; }
+  }));
 
   panel.querySelectorAll('[data-invite]').forEach((btn) => btn.addEventListener('click', async () => {
     btn.disabled = true;

@@ -14,7 +14,12 @@ import {
 import { hostOf } from './hostname.js';
 import { validZone } from './eventzone.js';
 import * as db from './db.js';
-import { sendPasswordResetEmail } from './email.js';
+import { sendPasswordResetEmail, sendMfaCodeEmail } from './email.js';
+import {
+  TRUST_COOKIE, trustDays, mfaReady, mfaRequired, mfaOn, createChallenge, getChallenge, dropChallenge,
+  failAttempt, newEmailCode, checkEmailCode, checkSecondStep, beginSetup, confirmSetup,
+  rememberDevice, deviceTrusted, forgetAllDevices,
+} from './mfa.js';
 import { required as billingRequired, writeState, exemptFromGate } from './billinggate.js';
 
 export const SESSION_COOKIE = 'tv_session';
@@ -217,16 +222,162 @@ export async function handleLogin(request, env) {
     : false;
   if (onGroupHost && !desk) return json({ error: 'Email or password is incorrect.' }, 401);
 
-  const token = randomToken(32);
-  await db.createSession(env, row.id, await sha256Hex(token), sessionTtlSeconds(env));
-  await db.setLastLogin(env, row.id);
-  await db.logActivity(env, row.id, 'account.login', 'Signed in');
+  // The second step. A right password is not yet a session: with two-step
+  // sign-in on, or required and not yet set up, the person gets a challenge to
+  // answer and no cookie. A failure to look this up refuses the sign-in rather
+  // than waving it through, because the alternative is password-only access for
+  // exactly the people who turned this on.
+  let gate;
+  try {
+    gate = await secondStepGate(request, env, row);
+  } catch (e) {
+    console.error('mfa gate', e);
+    return json({ error: 'Sign-in is not available right now. Try again in a minute.' }, 503);
+  }
+  if (gate) return json(gate, 200);
 
-  return json(
-    { ok: true, user: { ...publicUser(row), desk }, redirect: desk ? '/app/desk' : (row.role === 'admin' ? '/admin/' : '/app/') },
-    200,
-    { 'Set-Cookie': cookieHeader(SESSION_COOKIE, token, { maxAge: sessionTtlSeconds(env) }) }
-  );
+  return finishLogin(env, row, { desk });
+}
+
+/**
+ * What stands between a right password and a session, or null for nothing.
+ * A browser that was told to remember itself skips the code, never the password.
+ */
+async function secondStepGate(request, env, row) {
+  if (await mfaOn(env, row.id)) {
+    if (await deviceTrusted(env, row.id, parseCookies(request)[TRUST_COOKIE])) return null;
+    return {
+      mfaRequired: true, kind: 'login',
+      challenge: await createChallenge(env, row.id, 'login'),
+      maskedEmail: maskEmail(row.email),
+      trustDays: trustDays(env),
+    };
+  }
+  // Required from the set date. Only enforced where setup can actually be
+  // offered: with no key to seal a secret, locking people out would be the
+  // portal's fault and not theirs.
+  if (mfaRequired(env) && mfaReady(env)) {
+    return {
+      mfaRequired: true, kind: 'enrol',
+      challenge: await createChallenge(env, row.id, 'enrol'),
+      maskedEmail: maskEmail(row.email),
+      trustDays: trustDays(env),
+    };
+  }
+  return null;
+}
+
+function maskEmail(email) {
+  const [name, host] = String(email).split('@');
+  if (!host) return '';
+  return `${name.slice(0, 2)}${'*'.repeat(Math.max(1, name.length - 2))}@${host}`;
+}
+
+/** The session, the cookie, and the log line. Shared by every way of finishing a sign-in. */
+async function finishLogin(env, row, { trust, label, how, desk }) {
+  await db.logActivity(env, row.id, 'account.login', how ? `Signed in (${how})` : 'Signed in');
+  const headers = [cookieHeader(SESSION_COOKIE, token, { maxAge: sessionTtlSeconds(env) })];
+  if (trust) {
+    const dev = await rememberDevice(env, row.id, label);
+    headers.push(cookieHeader(TRUST_COOKIE, dev.token, { maxAge: dev.maxAge }));
+  }
+  return jsonWithCookies(
+    headers
+function jsonWithCookies(obj, cookies, status = 200) {
+  const res = json(obj, status);
+  const out = new Response(res.body, res);
+  for (const c of cookies) out.headers.append('Set-Cookie', c);
+  return out;
+}
+
+function browserLabel(request) {
+  const ua = request.headers.get('User-Agent') || '';
+  const os = /iPhone|iPad/.test(ua) ? 'iPhone or iPad' : /Android/.test(ua) ? 'Android'
+    : /Mac OS X/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows' : 'A browser';
+  const br = /Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox'
+    : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : '';
+  return br ? `${br} on ${os}` : os;
+}
+
+/** Look up the challenge a sign-in page is holding, with the person it belongs to. */
+async function challengeAndUser(request, env, body, kind) {
+  const challenge = await getChallenge(env, body.challenge);
+  if (!challenge || challenge.kind !== kind) return { error: json({ error: 'That sign-in has timed out. Start again.', expired: true }, 401) };
+  const row = await db.getUserById(env, challenge.user_id);
+  if (!row || row.status !== 'active') return { error: json({ error: 'That sign-in has timed out. Start again.', expired: true }, 401) };
+  return { challenge, row };
+}
+
+/** Send a code to the account's address, for somebody without their phone. */
+export async function handleMfaEmail(request, env) {
+  const body = await readJson(request);
+  const { challenge, row, error } = await challengeAndUser(request, env, body, 'login');
+  if (error) return error;
+  const code = await newEmailCode(env, challenge);
+  if (!code) return json({ error: 'Too many codes have been sent. Use a backup code, or start again later.' }, 429);
+  await sendMfaCodeEmail(env, row, code);
+  return json({ ok: true, maskedEmail: maskEmail(row.email) });
+}
+
+/** The second step for somebody who has two-step sign-in on. */
+export async function handleMfaVerify(request, env) {
+  const body = await readJson(request);
+  const { challenge, row, error } = await challengeAndUser(request, env, body, 'login');
+  if (error) return error;
+
+  let how = null;
+  if (body.method === 'email') {
+    if (await checkEmailCode(env, challenge, body.code)) how = 'emailed code';
+  } else {
+    const kind = await checkSecondStep(env, row.id, body.code);
+    if (kind === 'app') how = 'authenticator app';
+    if (kind === 'backup') how = 'backup code';
+  }
+  if (!how) {
+    const alive = await failAttempt(env, challenge);
+    return json({
+      error: alive ? 'That code is not right. Check it and try again.'
+        : 'Too many wrong codes. Sign in again to get a new try.',
+      expired: !alive,
+    }, 401);
+  }
+  await dropChallenge(env, challenge.id);
+  return finishLogin(env, row, { trust: Boolean(body.trust), label: browserLabel(request), how, desk: await isDesk(env, row) });
+}
+
+/** Required but not set up: make the secret, before any session exists. */
+export async function handleMfaEnrolStart(request, env) {
+  const body = await readJson(request);
+  const { row, error } = await challengeAndUser(request, env, body, 'enrol');
+  if (error) return error;
+  try {
+    return json({ ok: true, ...(await beginSetup(env, row)) });
+  } catch (e) {
+    return badRequest(e.message);
+  }
+}
+
+/** The first code from the phone. Switches it on, shows the backup codes, and signs in. */
+export async function handleMfaEnrolConfirm(request, env) {
+  const body = await readJson(request);
+  const { challenge, row, error } = await challengeAndUser(request, env, body, 'enrol');
+  if (error) return error;
+  const codes = await confirmSetup(env, row.id, body.code);
+  if (!codes) {
+    const alive = await failAttempt(env, challenge);
+    return json({ error: alive ? 'That code is not right. Check it and try again.' : 'Too many wrong codes. Sign in again.', expired: !alive }, 401);
+  }
+  await dropChallenge(env, challenge.id);
+  const res = await finishLogin(env, row, { trust: Boolean(body.trust), label: browserLabel(request), how: 'two-step setup', desk: await isDesk(env, row) });
+  const data = await res.json();
+  return jsonWithCookies({ ...data, backupCodes: codes }, res.headers.getSetCookie());
+}
+
+async function isDesk(env, row) {
+  return row.agency_id
+    ? await env.DB.prepare('SELECT is_desk FROM agencies WHERE id = ?').bind(row.agency_id).first()
+      .then((a) => Boolean(a && a.is_desk)).catch(() => false)
+    : false;
 }
 
 export async function handleLogout(request, env) {
@@ -323,6 +474,8 @@ export async function handleChangePassword(request, env) {
   // does not get thrown out of the app they are standing in. Signing them out
   // too adds no security and turns a mistyped password into a lockout.
   await db.deleteUserSessions(env, user.id);
+  // A remembered browser was trusted on the old password's say-so.
+  await forgetAllDevices(env, user.id);
   const token = randomToken(32);
   await db.createSession(env, user.id, await sha256Hex(token), sessionTtlSeconds(env));
 
@@ -365,6 +518,7 @@ export async function handleReset(request, env) {
 
   await db.setUserPassword(env, userId, await hashPassword(password));
   await db.deleteUserSessions(env, userId);
+  await forgetAllDevices(env, userId);
   await db.logActivity(env, userId, 'account.password', 'Reset password');
   return json({ ok: true });
 }
