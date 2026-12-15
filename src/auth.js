@@ -275,14 +275,22 @@ function maskEmail(email) {
 
 /** The session, the cookie, and the log line. Shared by every way of finishing a sign-in. */
 async function finishLogin(env, row, { trust, label, how, desk }) {
+  const token = randomToken(32);
+  await db.createSession(env, row.id, await sha256Hex(token), sessionTtlSeconds(env));
+  await db.setLastLogin(env, row.id);
   await db.logActivity(env, row.id, 'account.login', how ? `Signed in (${how})` : 'Signed in');
+
   const headers = [cookieHeader(SESSION_COOKIE, token, { maxAge: sessionTtlSeconds(env) })];
   if (trust) {
     const dev = await rememberDevice(env, row.id, label);
     headers.push(cookieHeader(TRUST_COOKIE, dev.token, { maxAge: dev.maxAge }));
   }
   return jsonWithCookies(
+    { ok: true, user: { ...publicUser(row), desk }, redirect: desk ? '/app/desk' : (row.role === 'admin' ? '/admin/' : '/app/') },
     headers
+  );
+}
+
 function jsonWithCookies(obj, cookies, status = 200) {
   const res = json(obj, status);
   const out = new Response(res.body, res);
