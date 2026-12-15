@@ -1682,6 +1682,51 @@ async function main() {
       JSON.stringify([made.status, dated.status, before?.nudge, after?.nudge, before?.untouched, mid?.untouched, after?.untouched]));
   }
 
+  // The free guide builder asks where the guest is with the cruise. The answer places a new card, tags it, and sets what is
+  // owed: a call today for somebody ready to book soon, nothing for somebody still planning, a friendly note for somebody
+  // who has already booked. A signup that sends no answer is filed exactly as before.
+  {
+    const gform = await call(advisor, 'POST', '/api/myforms', {
+      name: `Free Guide ${stamp}`,
+      fields: [
+        { label: 'First name', type: 'text', required: true },
+        { label: 'Last name', type: 'text', required: true },
+        { label: 'Email', type: 'email', required: true },
+      ],
+    });
+    const gf = gform.data?.form;
+    if (check(gform.status === 201 && gf?.slug, 'a free guide form to try the booking status on', `status ${gform.status}`)) {
+      cleanup('the free guide form', () => call(advisor, 'DELETE', `/api/myforms/${gf.id}`));
+      const kinds = ['soon', 'planning', 'booked', ''];
+      for (const k of kinds) {
+        const sent = await call(null, 'POST', `/api/public/forms/${gf.slug}`, {
+          first_name: `Guide${k || 'none'}`, last_name: stamp, email: `guide-${k || 'none'}-${stamp}@example.com`,
+          ...(k ? { booking_status: k } : {}),
+        });
+        check(sent.status === 200 || sent.status === 201, `a guide signup that says ${k || 'nothing'} is accepted`, `status ${sent.status}`);
+      }
+      const board = (await call(advisor, 'GET', '/api/leads?interest=all')).data;
+      const all = (board?.stages || []).flatMap((st) => (st.leads || []).map((l) => ({ ...l, col: st.id })));
+      const mine = (k) => all.find((l) => l.name === `Guide${k || 'none'} ${stamp}`) || {};
+      const soon = mine('soon');
+      const planning = mine('planning');
+      const booked = mine('booked');
+      const none = mine('');
+      check(soon.col === 'new' && soon.guideStatus === 'soon' && soon.interest === 'request' && [isoDay(-1), isoDay(0)].includes(soon.nextStepOn) && soon.ready === true,
+        'ready to book soon is a new card, counted with the requests, with a call due today',
+        JSON.stringify([soon.col, soon.guideStatus, soon.interest, soon.nextStepOn, soon.ready]));
+      check(planning.col === 'nurture' && planning.guideStatus === 'planning' && planning.interest === 'guide' && !planning.nextStepOn,
+        'still planning is kept warm, on the email list, with nothing owed',
+        JSON.stringify([planning.col, planning.guideStatus, planning.interest, planning.nextStepOn]));
+      check(booked.col === 'booked' && booked.guideStatus === 'booked' && Boolean(booked.nextStep),
+        'already booked goes in the Booked column with a friendly note owed',
+        JSON.stringify([booked.col, booked.guideStatus, booked.nextStep]));
+      check(none.col === 'new' && !none.guideStatus && !none.nextStepOn && none.interest === 'guide',
+        'and a signup with no answer is filed as it always was',
+        JSON.stringify([none.col, none.guideStatus, none.nextStepOn, none.interest]));
+    }
+  }
+
   // A task typed in the To do drawer can name who it is about, which is the
   // only way the portal ever learns that three rows on one screen are the
   // same person.

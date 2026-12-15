@@ -13,7 +13,11 @@
   .opp .w { font-size:.75rem; color: var(--ink-400); margin-top:.3rem; }
   .opp .q { font-size:.82rem; font-weight:700; color: var(--green-700, #1f7a5a); margin-top:.35rem; }
   .hot-tag { display:inline-block; font-size:.68rem; font-weight:800; letter-spacing:.06em; text-transform:uppercase; color:#fff; background:var(--red-600, #c0392b); border-radius:999px; padding:.1rem .5rem; margin-right:.3rem; }
-  .opp.is-hot { border-left:3px solid var(--red-600, #c0392b); }
+  .opp.is-hot, .opp.is-ready { border-left:3px solid var(--red-600, #c0392b); }
+  .st-tag { display:inline-block; font-size:.68rem; font-weight:800; letter-spacing:.06em; text-transform:uppercase; border-radius:999px; padding:.1rem .5rem; }
+  .st-tag.soon { color:#fff; background:var(--red-600, #c0392b); }
+  .st-tag.planning { color:var(--ink-500, #4a5a66); background:var(--ink-100, #e8ecef); }
+  .st-tag.booked { color:var(--green-800, #14583f); background:var(--green-100, #d6f0e0); }
   #hot-tile[aria-pressed="true"] { outline:2px solid var(--red-600, #c0392b); }
   .col-total { font-size:.78rem; font-weight:700; color: var(--green-700, #1f7a5a); margin: -.4rem 0 .7rem; }
   .board-col.cold { background: transparent; border:1px dashed var(--navy-100); }
@@ -334,13 +338,17 @@ function reach(l) {
 // Money always shows its cents.
 const usd = (cents) => `$${(cents / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
+// What a free guide signup said about where they are with the cruise, as the tag on the card.
+const STATUS_TAGS = { soon: 'Ready to book', planning: 'Just looking', booked: 'Already booked' };
+
 function card(l) {
   const late = l.nextStepOn && l.nextStepOn <= data.today;
-  return `<article class="opp${l.hot ? ' is-hot' : ''}" draggable="true" data-id="${esc(l.id)}">
+  return `<article class="opp${l.hot ? ' is-hot' : ''}${l.ready ? ' is-ready' : ''}" draggable="true" data-id="${esc(l.id)}">
     <div class="t">${esc(l.name)}</div>
+    ${STATUS_TAGS[l.guideStatus] ? `<div class="n"><span class="st-tag ${esc(l.guideStatus)}">${STATUS_TAGS[l.guideStatus]}</span></div>` : ''}
     ${l.askedAbout ? `<div class="c">${esc(l.askedAbout)}</div>` : ''}
     ${l.sailsOn ? `<div class="n">${l.hot ? '<span class="hot-tag">Hot</span>' : ''}Sails ${esc(dateFmt(l.sailsOn))}</div>` : ''}
-    ${l.stage === 'booked' ? '<div class="n">Booked</div>' : l.nextStep ? `<div class="n${late ? ' due' : ''}">${esc(l.nextStep)}${
+    ${l.stage === 'booked' && !l.nextStep ? '<div class="n">Booked</div>' : l.nextStep ? `<div class="n${late ? ' due' : ''}">${esc(l.nextStep)}${
       l.nextStepOn ? ` &middot; ${esc(dateFmt(l.nextStepOn))}` : ''}</div>`
       : l.interest === 'guide' ? '<div class="n">On the email list</div>'
       : '<div class="n due">No next step</div>'}
