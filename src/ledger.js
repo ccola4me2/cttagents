@@ -23,6 +23,8 @@ import {
 } from './bookdates.js';
 import { sniffPicture } from './grouppicture.js';
 import { docsReady } from './documents.js';
+import { SOURCE_KINDS } from './attribution.js';
+import { SPLIT_PCT_SQL, ADVISOR_SHARE_SQL, UNSPLIT_SQL, EARNED_SQL } from './split.js';
 
 export const EXPENSE_CATEGORIES = [
   { key: 'marketing', label: 'Marketing and advertising' },
@@ -64,6 +66,11 @@ const MOST_MILES_TENTHS = 50000;
 const MOST_CATCH_UP = 800;
 const MOST_RULES = 200;
 const MOST_TRIPS = 200;
+
+// The channels a marketing expense can be spent on: the ones a client's origin is recorded in, less the two that cost nothing to
+// buy (the agency handing over a lead, and somebody walking in).
+export const MARKETING_CHANNELS = SOURCE_KINDS.filter((k) => k.id !== 'company' && k.id !== 'walk_in');
+const CHANNEL_IDS = MARKETING_CHANNELS.map((k) => k.id);
 
 export const TRIP_KINDS = [
   { key: 'fam', label: 'FAM trip' },
@@ -111,7 +118,7 @@ function yearOf(value, today) {
 const expenseOut = (r) => ({
   id: r.id, spentOn: r.spent_on, amountCents: r.amount_cents, category: r.category,
   categoryLabel: CATEGORY_LABEL[r.category] || 'Other', vendor: r.vendor || '', note: r.note || '',
-  recurringId: r.recurring_id || '', tripId: r.trip_id || '',
+  recurringId: r.recurring_id || '', tripId: r.trip_id || '', channel: r.channel || '',
 });
 const incomeOut = (r) => ({
   id: r.id, receivedOn: r.received_on, amountCents: r.amount_cents, source: r.source, note: r.note || '',
@@ -141,7 +148,7 @@ function nextDate(r, today) {
  */
 async function catchUp(env, userId, today) {
   const { results: rules } = await env.DB.prepare(
-    `SELECT id, category, vendor, note, amount_cents, frequency, start_on, end_on, last_made_on
+    `SELECT id, category, vendor, note, channel, amount_cents, frequency, start_on, end_on, last_made_on
        FROM advisor_recurring_expenses WHERE user_id = ?`
   ).bind(userId).all();
   const ts = now();
@@ -156,9 +163,9 @@ async function catchUp(env, userId, today) {
       if (r.last_made_on && day <= r.last_made_on) continue;
       adds.push(env.DB.prepare(
         `INSERT OR IGNORE INTO advisor_expenses
-           (id, user_id, spent_on, amount_cents, category, vendor, note, created_at, updated_at, recurring_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      ).bind(uid(), userId, day, r.amount_cents, r.category, r.vendor, r.note, ts, ts, r.id));
+           (id, user_id, spent_on, amount_cents, category, vendor, note, created_at, updated_at, recurring_id, channel)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).bind(uid(), userId, day, r.amount_cents, r.category, r.vendor, r.note, ts, ts, r.id, r.channel || null));
       lastMade = day;
       budget -= 1;
     }
@@ -248,7 +255,7 @@ export async function handleGetBooks(request, env) {
       ORDER BY received_on DESC, created_at DESC`
   ).bind(user.id, from, to).all();
   const { results: spent } = await env.DB.prepare(
-    `SELECT id, spent_on, amount_cents, category, vendor, note, recurring_id, trip_id FROM advisor_expenses
+    `SELECT id, spent_on, amount_cents, category, vendor, note, recurring_id, trip_id, channel FROM advisor_expenses
       WHERE user_id = ? AND spent_on >= ? AND spent_on <= ?
       ORDER BY spent_on DESC, created_at DESC`
   ).bind(user.id, from, to).all();
@@ -261,7 +268,7 @@ export async function handleGetBooks(request, env) {
     'SELECT rate_tenths FROM advisor_mileage WHERE user_id = ? ORDER BY created_at DESC LIMIT 1'
   ).bind(user.id).first();
   const { results: rules } = await env.DB.prepare(
-    `SELECT r.id, r.category, r.vendor, r.note, r.amount_cents, r.frequency, r.start_on, r.end_on,
+    `SELECT r.id, r.category, r.vendor, r.note, r.channel, r.amount_cents, r.frequency, r.start_on, r.end_on,
             (SELECT COUNT(*) FROM advisor_expenses e WHERE e.recurring_id = r.id AND e.user_id = r.user_id) AS made
        FROM advisor_recurring_expenses r WHERE r.user_id = ? ORDER BY r.created_at`
   ).bind(user.id).all();
@@ -329,6 +336,7 @@ export async function handleGetBooks(request, env) {
     year,
     today,
     categories: EXPENSE_CATEGORIES,
+    channels: MARKETING_CHANNELS.map((k) => ({ key: k.id, label: k.name })),
     frequencies: FREQUENCIES,
     tripKinds: TRIP_KINDS,
     trips: tripRows.map((t) => tripOut(t, totalsOfTrips.get(t.id))),
@@ -359,7 +367,7 @@ export async function handleGetBooks(request, env) {
     lastRateCents: lastRate ? lastRate.rate_tenths / 10 : null,
     recurring: rules.map((r) => ({
       id: r.id, category: r.category, categoryLabel: CATEGORY_LABEL[r.category] || 'Other', vendor: r.vendor || '',
-      note: r.note || '', amountCents: r.amount_cents, frequency: r.frequency,
+      note: r.note || '', channel: r.channel || '', amountCents: r.amount_cents, frequency: r.frequency,
       frequencyLabel: FREQUENCY_LABEL[r.frequency] || '', startOn: r.start_on, endOn: r.end_on || '',
       nextOn: nextDate(r, today) || '', ended: Boolean(r.end_on && r.end_on < today), made: r.made || 0,
     })),
@@ -373,8 +381,12 @@ function readExpense(body) {
   if (!amount) return { error: 'Enter the amount, as a plain number such as 42.50.' };
   if (amount > MOST_CENTS) return { error: 'That amount is too large to be right. Check it.' };
   const category = CATEGORY_KEYS.includes(String(body.category || '')) ? String(body.category) : 'other';
+  // Only marketing carries a channel. Anything else has it cleared, and a save that does not mention it leaves it as it was.
+  const named = body.channel === undefined ? undefined : (CHANNEL_IDS.includes(String(body.channel)) ? String(body.channel) : null);
+  const channelSet = category !== 'marketing' || named !== undefined;
+  const channel = category === 'marketing' ? (named || null) : null;
   return {
-    value: { spentOn, amount, category, vendor: clean(body.vendor, 120) || null, note: clean(body.note, 500) || null },
+    value: { spentOn, amount, category, vendor: clean(body.vendor, 120) || null, note: clean(body.note, 500) || null, channel, channelSet },
   };
 }
 
@@ -400,9 +412,9 @@ export async function handleAddExpense(request, env) {
   const id = uid();
   const ts = now();
   await env.DB.prepare(
-    `INSERT INTO advisor_expenses (id, user_id, spent_on, amount_cents, category, vendor, note, trip_id, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).bind(id, user.id, value.spentOn, value.amount, value.category, value.vendor, value.note, trip.id || null, ts, ts).run();
+    `INSERT INTO advisor_expenses (id, user_id, spent_on, amount_cents, category, vendor, note, trip_id, channel, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).bind(id, user.id, value.spentOn, value.amount, value.category, value.vendor, value.note, trip.id || null, value.channel, ts, ts).run();
   return json({ ok: true, id }, 201);
 }
 
@@ -417,10 +429,11 @@ export async function handleUpdateExpense(request, env, id) {
   // A save that does not mention the trip leaves it as it was.
   const done = await env.DB.prepare(
     `UPDATE advisor_expenses SET spent_on = ?, amount_cents = ?, category = ?, vendor = ?, note = ?,
-            trip_id = CASE WHEN ? = 1 THEN ? ELSE trip_id END, updated_at = ?
+            trip_id = CASE WHEN ? = 1 THEN ? ELSE trip_id END,
+            channel = CASE WHEN ? = 1 THEN ? ELSE channel END, updated_at = ?
       WHERE id = ? AND user_id = ?`
   ).bind(value.spentOn, value.amount, value.category, value.vendor, value.note,
-    trip.id === undefined ? 0 : 1, trip.id || null, now(), id, user.id).run();
+    trip.id === undefined ? 0 : 1, trip.id || null, value.channelSet ? 1 : 0, value.channel, now(), id, user.id).run();
   if (!done.meta || !done.meta.changes) return notFound('That expense was not found.');
   return json({ ok: true });
 }
@@ -538,7 +551,7 @@ function readRecurring(body, { creating }) {
   if (error) return { error: error.replace('the day it was spent', 'the day it starts') };
   const endOn = body.endOn ? cleanDate(body.endOn) : null;
   if (body.endOn && !endOn) return { error: 'The end date is not a date.' };
-  const out = { amount: value.amount, category: value.category, vendor: value.vendor, note: value.note, endOn };
+  const out = { amount: value.amount, category: value.category, vendor: value.vendor, note: value.note, endOn, channel: value.channel, channelSet: value.channelSet };
   if (creating) {
     const startOn = cleanDate(body.startOn);
     if (!startOn) return { error: 'Choose the day it starts.' };
@@ -561,9 +574,9 @@ export async function handleAddRecurring(request, env) {
   const ts = now();
   await env.DB.prepare(
     `INSERT INTO advisor_recurring_expenses
-       (id, user_id, category, vendor, note, amount_cents, frequency, start_on, end_on, last_made_on, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`
-  ).bind(id, user.id, value.category, value.vendor, value.note, value.amount, value.frequency, value.startOn, value.endOn, ts, ts).run();
+       (id, user_id, category, vendor, note, channel, amount_cents, frequency, start_on, end_on, last_made_on, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`
+  ).bind(id, user.id, value.category, value.vendor, value.note, value.channel, value.amount, value.frequency, value.startOn, value.endOn, ts, ts).run();
   return json({ ok: true, id }, 201);
 }
 
@@ -577,9 +590,10 @@ export async function handleUpdateRecurring(request, env, id) {
   if (!row) return notFound('That repeating expense was not found.');
   if (value.endOn && value.endOn < row.start_on) return badRequest('It cannot end before it starts.');
   await env.DB.prepare(
-    `UPDATE advisor_recurring_expenses SET category = ?, vendor = ?, note = ?, amount_cents = ?, end_on = ?, updated_at = ?
+    `UPDATE advisor_recurring_expenses SET category = ?, vendor = ?, note = ?, amount_cents = ?, end_on = ?,
+            channel = CASE WHEN ? = 1 THEN ? ELSE channel END, updated_at = ?
       WHERE id = ? AND user_id = ?`
-  ).bind(value.category, value.vendor, value.note, value.amount, value.endOn, now(), id, user.id).run();
+  ).bind(value.category, value.vendor, value.note, value.amount, value.endOn, value.channelSet ? 1 : 0, value.channel, now(), id, user.id).run();
   return json({ ok: true });
 }
 
@@ -842,7 +856,7 @@ export async function handleGetBookTrip(request, env, id) {
   ).bind(id, user.id).first();
   if (!row) return notFound('That trip was not found.');
   const { results: spent } = await env.DB.prepare(
-    `SELECT id, spent_on, amount_cents, category, vendor, note, recurring_id, trip_id FROM advisor_expenses
+    `SELECT id, spent_on, amount_cents, category, vendor, note, recurring_id, trip_id, channel FROM advisor_expenses
       WHERE user_id = ? AND trip_id = ? ORDER BY spent_on, created_at`
   ).bind(user.id, id).all();
   const { results: drives } = await env.DB.prepare(
@@ -874,5 +888,101 @@ export async function handleGetBookTrip(request, env, id) {
     byCategory: [...byCategory.entries()]
       .map(([key, cents]) => ({ key, label: key === 'mileage' ? 'Mileage' : (CATEGORY_LABEL[key] || 'Other'), cents }))
       .sort((a, b) => b.cents - a.cents),
+  });
+}
+
+// ------------------------------------------------------------ marketing --
+
+/**
+ * GET /api/books/marketing?year= : what marketing cost, channel by channel, against what clients from that channel went on to book.
+ *
+ * Two rules keep it honest. The sales side is the same one the attribution report uses, a client has one origin and a reservation
+ * belongs to its client's, so nothing here is guessed: a client with no channel recorded is shown as exactly that. And the return is
+ * what the advisor keeps, their own share of the commission after the split, counted when the trip was booked and not when the
+ * cruise line paid, so it is an expectation and the page says so. Personal travel is left out, as it is everywhere else.
+ */
+export async function handleGetMarketing(request, env) {
+  const { user, response } = await ownBooks(request, env);
+  if (response) return response;
+  const today = isoDay();
+  const year = yearOf(new URL(request.url).searchParams.get('year'), today);
+  const from = `${year}-01-01`;
+  const to = `${year}-12-31`;
+  const yearText = String(year);
+
+  const { results: spend } = await env.DB.prepare(
+    `SELECT channel, COUNT(*) AS n, SUM(amount_cents) AS cents FROM advisor_expenses
+      WHERE user_id = ? AND category = 'marketing' AND spent_on >= ? AND spent_on <= ? GROUP BY channel`
+  ).bind(user.id, from, to).all();
+
+  const earned = EARNED_SQL('b.commission_cents', 'b.commission_status');
+  const share = ADVISOR_SHARE_SQL(earned, SPLIT_PCT_SQL(), UNSPLIT_SQL('b.id'));
+  const isFirst = `NOT EXISTS (SELECT 1 FROM bookings e
+    WHERE e.client_id = b.client_id AND e.status IN ('booked','travelled')
+      AND (e.created_at < b.created_at OR (e.created_at = b.created_at AND e.id < b.id)))`;
+  const { results: sales } = await env.DB.prepare(
+    `SELECT c.source_kind AS kind, COUNT(b.id) AS bookings,
+            SUM(CASE WHEN b.client_id IS NOT NULL AND ${isFirst} THEN 1 ELSE 0 END) AS first_bookings,
+            COALESCE(SUM(b.gross_cents), 0) AS gross_cents, COALESCE(SUM(${share}), 0) AS share_cents
+       FROM bookings b
+       LEFT JOIN clients c ON c.id = b.client_id
+       LEFT JOIN users u ON u.id = b.user_id
+      WHERE b.user_id = ? AND b.status IN ('booked','travelled') AND b.personal = 0
+        AND strftime('%Y', b.created_at, 'unixepoch') = ?
+      GROUP BY c.source_kind`
+  ).bind(user.id, yearText).all();
+  const { results: fresh } = await env.DB.prepare(
+    `SELECT c.source_kind AS kind, COUNT(*) AS n FROM clients c
+      WHERE c.user_id = ? AND strftime('%Y', c.created_at, 'unixepoch') = ? GROUP BY c.source_kind`
+  ).bind(user.id, yearText).all();
+
+  const by = new Map();
+  const row = (kind) => {
+    if (!by.has(kind)) by.set(kind, { kind, spendCents: 0, spendEntries: 0, newContacts: 0, bookings: 0, firstBookings: 0, grossCents: 0, shareCents: 0 });
+    return by.get(kind);
+  };
+  let untagged = { cents: 0, entries: 0 };
+  for (const r of spend) {
+    if (r.channel && CHANNEL_IDS.includes(r.channel)) { const x = row(r.channel); x.spendCents = r.cents || 0; x.spendEntries = r.n || 0; }
+    else untagged = { cents: untagged.cents + (r.cents || 0), entries: untagged.entries + (r.n || 0) };
+  }
+  let notRecorded = { newContacts: 0, bookings: 0, grossCents: 0, shareCents: 0 };
+  for (const r of fresh) {
+    if (r.kind) row(r.kind).newContacts = r.n || 0; else notRecorded.newContacts = r.n || 0;
+  }
+  for (const r of sales) {
+    if (r.kind) {
+      const x = row(r.kind);
+      x.bookings = r.bookings || 0; x.firstBookings = r.first_bookings || 0; x.grossCents = r.gross_cents || 0; x.shareCents = r.share_cents || 0;
+    } else {
+      notRecorded = { ...notRecorded, bookings: r.bookings || 0, grossCents: r.gross_cents || 0, shareCents: r.share_cents || 0 };
+    }
+  }
+  const nameOf = Object.fromEntries(SOURCE_KINDS.map((k) => [k.id, k.name]));
+  const channels = [...by.values()].map((x) => ({
+    ...x,
+    name: nameOf[x.kind] || 'Something else',
+    returnCents: x.shareCents - x.spendCents,
+    // Only where something was spent: a multiple of nothing is not a number.
+    multiple: x.spendCents > 0 ? Math.round((x.shareCents / x.spendCents) * 10) / 10 : null,
+    perContactCents: x.spendCents > 0 && x.newContacts ? Math.round(x.spendCents / x.newContacts) : null,
+    perBookingCents: x.spendCents > 0 && x.bookings ? Math.round(x.spendCents / x.bookings) : null,
+  })).sort((a, b) => (b.spendCents > 0) - (a.spendCents > 0) || b.shareCents - a.shareCents);
+
+  const spentTagged = channels.reduce((n, c) => n + c.spendCents, 0);
+  const paidFor = channels.filter((c) => c.spendCents > 0);
+  const earnedFromPaid = paidFor.reduce((n, c) => n + c.shareCents, 0);
+  const spentCents = spentTagged + untagged.cents;
+  return json({
+    year,
+    channels,
+    untagged,
+    notRecorded,
+    totals: {
+      spentCents,
+      earnedCents: earnedFromPaid,
+      returnCents: earnedFromPaid - spentCents,
+      multiple: spentCents > 0 ? Math.round((earnedFromPaid / spentCents) * 10) / 10 : null,
+    },
   });
 }

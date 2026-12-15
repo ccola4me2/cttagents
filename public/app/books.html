@@ -47,6 +47,7 @@
         <button class="tab" role="tab" data-tab="mileage">Mileage</button>
         <button class="tab" role="tab" data-tab="income">Income</button>
         <button class="tab" role="tab" data-tab="trips">Trips</button>
+        <button class="tab" role="tab" data-tab="marketing">Marketing</button>
         <button class="tab" role="tab" data-tab="months">By month</button>
         <button class="tab" role="tab" data-tab="tax">Tax</button>
       </div>
@@ -78,6 +79,8 @@ let editing = null;
 // The trip whose page is open on the Trips tab, and what came back for it.
 let openTrip = null;
 let tripData = null;
+// The marketing page's figures, fetched when that tab is open.
+let marketing = null;
 
 const plain = (cents) => (cents / 100).toFixed(2);
 const signed = (cents) => `<span class="${cents < 0 ? 'neg' : ''}">${money(cents)}</span>`;
@@ -91,6 +94,16 @@ function tripPicker(selected) {
   return `<div class="field-row"><div class="field"><label for="tripId">Trip (optional)</label>
     <select id="tripId" name="tripId"><option value="">Not part of a trip</option>${d.trips.map((t) =>
     `<option value="${esc(t.id)}"${selected === t.id ? ' selected' : ''}>${esc(t.name)}</option>`).join('')}</select></div><div></div></div>`;
+}
+
+const channelName = (key) => { const c = d.channels.find((x) => x.key === key); return c ? c.label : ''; };
+
+/** The channel a marketing expense was spent on, shown only while the expense is a marketing one. */
+function channelPicker(id, selected, category) {
+  return `<div class="field" id="${id}-field"${category === 'marketing' ? '' : ' hidden'}><label for="${id}">Marketing channel (optional)</label>
+    <select id="${id}" name="channel"><option value="">Not tagged to a channel</option>${d.channels.map((c) =>
+    `<option value="${esc(c.key)}"${selected === c.key ? ' selected' : ''}>${esc(c.label)}</option>`).join('')}</select>
+    <p class="field-hint">Tag it and the Marketing tab can set it against what clients from that channel went on to book.</p></div>`;
 }
 
 function stats() {
@@ -127,6 +140,7 @@ function expenseForm() {
         <div class="field"><label for="note">Note</label>
           <input id="note" name="note" maxlength="500" placeholder="Anything to remember it by" value="${esc(e ? e.note : '')}"></div>
       </div>
+      ${channelPicker('channel', e ? e.channel : '', e ? e.category : d.categories[0].key)}
       ${tripPicker(e ? e.tripId : '')}
       <button class="btn btn-primary" type="submit">${e ? 'Save changes' : 'Add expense'}</button>
       ${e ? '<button class="btn btn-ghost" type="button" id="cancel-edit">Cancel</button>' : ''}
@@ -165,6 +179,7 @@ function recurringForm() {
         <div class="field"><label for="rend">Stops on (optional)</label>
           <input id="rend" name="endOn" type="date" value="${esc(e ? e.endOn : '')}"></div>
       </div>
+      ${channelPicker('rchannel', e ? e.channel : '', e ? e.category : 'software')}
       <div class="field"><label for="rnote">Note</label>
         <input id="rnote" name="note" maxlength="500" value="${esc(e ? e.note : '')}"></div>
       <button class="btn btn-primary" type="submit">${e ? 'Save changes' : 'Add repeating expense'}</button>
@@ -196,7 +211,7 @@ function expensesTab() {
       <tbody>${d.expenses.map((x) => `<tr>
         <td>${esc(dateFmt(x.spentOn))}</td>
         <td>${esc(x.categoryLabel)}</td>
-        <td><span class="name">${esc(x.vendor)}</span>${tripChip(x.tripId)}${x.recurringId ? ' <span class="muted">repeating</span>' : ''}${x.note ? `<div class="muted">${esc(x.note)}</div>` : ''}
+        <td><span class="name">${esc(x.vendor)}</span>${tripChip(x.tripId)}${x.channel ? `<span class="chip">${esc(channelName(x.channel))}</span>` : ''}${x.recurringId ? ' <span class="muted">repeating</span>' : ''}${x.note ? `<div class="muted">${esc(x.note)}</div>` : ''}
           <div class="receipts">${x.receipts.map((r) => `<span><a href="/api/books/receipts/${encodeURIComponent(r.id)}" target="_blank" rel="noopener">${esc(r.filename)}</a>
             <button class="x" type="button" title="Remove this receipt" aria-label="Remove this receipt" data-delete-receipt="${esc(r.id)}">&times;</button></span>`).join('')}
             ${x.receipts.length < 6 ? `<label class="attach">${x.receipts.length ? 'Add another receipt' : 'Attach a receipt'}<input type="file" accept="image/*,application/pdf" data-receipt-for="${esc(x.id)}"></label>` : ''}</div></td>
@@ -391,6 +406,38 @@ function tripsTab() {
     ${d.trips.length ? '' : none}`;
 }
 
+function marketingTab() {
+  if (!marketing) return '<div class="empty">Loading.</div>';
+  const m = marketing;
+  const t = m.totals;
+  const mult = (x) => (x === null ? '' : `${x.toFixed(1)}x`);
+  const rows = m.channels.length ? `<div class="table-wrap"><table>
+      <thead><tr><th>Channel</th><th class="num">Spent</th><th class="num">New contacts</th><th class="num">Sold</th><th class="num">You keep</th><th class="num">Return</th><th class="num">Per contact</th></tr></thead>
+      <tbody>${m.channels.map((c) => `<tr>
+        <td><span class="name">${esc(c.name)}</span>${c.spendCents ? '' : ' <span class="muted">no spend recorded</span>'}</td>
+        <td class="num">${c.spendCents ? money(c.spendCents) : ''}</td>
+        <td class="num">${c.newContacts}</td>
+        <td class="num">${c.bookings}${c.bookings ? `<div class="muted">${money(c.grossCents)}</div>` : ''}</td>
+        <td class="num">${money(c.shareCents)}</td>
+        <td class="num">${c.spendCents ? `${signed(c.returnCents)}<div class="muted">${mult(c.multiple)}</div>` : ''}</td>
+        <td class="num">${c.perContactCents === null ? '' : money(c.perContactCents)}</td></tr>`).join('')}
+        ${m.notRecorded.bookings || m.notRecorded.newContacts ? `<tr><td><span class="name">Channel not recorded</span> <span class="muted">on the client</span></td><td class="num"></td>
+          <td class="num">${m.notRecorded.newContacts}</td><td class="num">${m.notRecorded.bookings}${m.notRecorded.bookings ? `<div class="muted">${money(m.notRecorded.grossCents)}</div>` : ''}</td>
+          <td class="num">${money(m.notRecorded.shareCents)}</td><td class="num"></td><td class="num"></td></tr>` : ''}</tbody></table></div>`
+    : '<div class="empty">Nothing yet for this year. Tag a marketing expense with its channel, and record where each client came from, and the two meet here.</div>';
+  return `<section class="stat-grid" style="margin-bottom:1.2rem;">
+      <div class="stat"><p class="label">Spent on marketing</p><p class="value">${money(t.spentCents)}</p><p class="stat-note">${m.year}, all marketing expenses</p></div>
+      <div class="stat"><p class="label">You kept from those channels</p><p class="value">${money(t.earnedCents)}</p><p class="stat-note">your share of commission, trips booked in ${m.year}</p></div>
+      <div class="stat"><p class="label">Return</p><p class="value">${signed(t.returnCents)}</p><p class="stat-note">${t.multiple === null ? 'nothing spent yet' : `${t.multiple.toFixed(1)} back for every 1.0 spent`}</p></div>
+    </section>
+    ${m.untagged.cents ? `<div class="notice" style="margin-bottom:1.2rem;">${money(m.untagged.cents)} of marketing (${m.untagged.entries} ${m.untagged.entries === 1 ? 'entry' : 'entries'}) is not tagged to a channel, so its return cannot be shown. Choose a channel when you change those expenses.</div>` : ''}
+    <section class="card" style="margin-bottom:1.2rem;"><div class="card-head"><h2>Channel by channel, ${m.year}</h2></div>${rows}</section>
+    <section class="card"><div class="card-pad"><p class="field-hint" style="margin:0;">How to read this. A client has one origin, set on their record, and every trip they book counts for that channel, the first and the repeat ones.
+      Sales are counted in the year the trip was booked, and the figure is your own share of the commission after the split, so it is what you expect to keep, not what the
+      cruise line has paid yet. Personal travel is left out. A channel with no spend recorded still shows what it brought in, which is how to see what free ones are worth.
+      A good return is not proof that the spending caused the booking, so use it to compare channels, not as an accounting figure.</p></div></section>`;
+}
+
 function tools() {
   $('tools').innerHTML = `<a class="btn btn-ghost btn-sm" href="/api/books/export?year=${encodeURIComponent(d.year)}">Download ${d.year} as a spreadsheet (CSV)</a>
     <a class="btn btn-ghost btn-sm" href="/app/books-summary?year=${encodeURIComponent(d.year)}" target="_blank" rel="noopener">Year-end summary to print</a>`;
@@ -425,7 +472,7 @@ function render() {
   stats();
   tools();
   for (const b of document.querySelectorAll('#tabs .tab')) b.setAttribute('aria-selected', String(b.dataset.tab === tab));
-  $('panel').innerHTML = tab === 'income' ? incomeTab() : tab === 'months' ? monthsTab() : tab === 'mileage' ? mileageTab() : tab === 'tax' ? taxTab() : tab === 'trips' ? tripsTab() : expensesTab();
+  $('panel').innerHTML = tab === 'income' ? incomeTab() : tab === 'months' ? monthsTab() : tab === 'mileage' ? mileageTab() : tab === 'tax' ? taxTab() : tab === 'trips' ? tripsTab() : tab === 'marketing' ? marketingTab() : expensesTab();
   wire();
 }
 
@@ -483,6 +530,11 @@ function wire() {
 
   for (const b of document.querySelectorAll('[data-edit-expense]')) {
     b.addEventListener('click', () => { editing = { kind: 'expense', id: b.dataset.editExpense }; render(); $('expense-form').scrollIntoView({ block: 'center' }); });
+  }
+  for (const [selectId, fieldId] of [['category', 'channel-field'], ['rcategory', 'rchannel-field']]) {
+    const cat = $(selectId);
+    const field = $(fieldId);
+    if (cat && field) cat.addEventListener('change', () => { field.hidden = cat.value !== 'marketing'; });
   }
   const tf = $('trip-form');
   if (tf) onSubmit(tf, async (values) => {
@@ -598,6 +650,10 @@ async function load() {
   try {
     d = await api(`/api/books?year=${yearSelect.value}`);
     tripData = null;
+    marketing = null;
+    if (tab === 'marketing') {
+      try { marketing = await api(`/api/books/marketing?year=${yearSelect.value}`); } catch (err) { showError($('err'), err); }
+    }
     if (openTrip) {
       try { tripData = await api(`/api/books/trips/${encodeURIComponent(openTrip)}`); } catch { openTrip = null; }
     }
@@ -615,6 +671,7 @@ $('tabs').addEventListener('click', (e) => {
   tab = b.dataset.tab;
   editing = null;
   if (tab === 'trips') { openTrip = null; tripData = null; }
+  if (tab === 'marketing') { load(); return; }
   if (d) render();
 });
 yearSelect.addEventListener('change', () => { editing = null; load(); });

@@ -14429,6 +14429,91 @@ async function main() {
       'deleting a trip keeps its expenses and drives and only takes the tag off', JSON.stringify([gone.status, hotel?.tripId, run?.tripId]));
   }
 
+  // --------------------------------------------------- marketing return --
+  step('Marketing return in an advisor\'s own books');
+  {
+    const bookYear = Number(isoDay(0).slice(0, 4));
+    const market = async (cookieJar = advisor) => (await call(cookieJar, 'GET', `/api/books/marketing?year=${bookYear}`)).data;
+    const rowOf = (m, kind) => (m?.channels || []).find((c) => c.kind === kind) || { spendCents: 0, bookings: 0, grossCents: 0, shareCents: 0, newContacts: 0 };
+    const before = await market();
+
+    // The channel on an expense: only marketing carries one, and only a real one.
+    const tagged = await call(advisor, 'POST', '/api/books/expenses', { spentOn: isoDay(-1), amount: '100.00', category: 'marketing', vendor: `Facebook ads ${stamp}`, channel: 'advertising' });
+    cleanup('the tagged ad', () => call(advisor, 'DELETE', `/api/books/expenses/${tagged.data?.id}`));
+    const loose = await call(advisor, 'POST', '/api/books/expenses', { spentOn: isoDay(-1), amount: '25.00', category: 'marketing', vendor: `Flyers ${stamp}` });
+    cleanup('the untagged flyers', () => call(advisor, 'DELETE', `/api/books/expenses/${loose.data?.id}`));
+    const wrong = await call(advisor, 'POST', '/api/books/expenses', { spentOn: isoDay(-1), amount: '3.00', category: 'marketing', vendor: `Odd ${stamp}`, channel: 'walk_in' });
+    cleanup('the odd channel', () => call(advisor, 'DELETE', `/api/books/expenses/${wrong.data?.id}`));
+    const notMarketing = await call(advisor, 'POST', '/api/books/expenses', { spentOn: isoDay(-1), amount: '4.00', category: 'supplies', vendor: `Pens ${stamp}`, channel: 'advertising' });
+    cleanup('the pens', () => call(advisor, 'DELETE', `/api/books/expenses/${notMarketing.data?.id}`));
+    const listed = (await call(advisor, 'GET', `/api/books?year=${bookYear}`)).data?.expenses || [];
+    const find = (r) => listed.find((e) => e.id === r.data?.id);
+    check(find(tagged)?.channel === 'advertising' && find(loose)?.channel === '' && find(wrong)?.channel === '' && find(notMarketing)?.channel === '',
+      'a marketing expense can name its channel, and a made-up one or any other kind of expense cannot',
+      JSON.stringify([find(tagged)?.channel, find(loose)?.channel, find(wrong)?.channel, find(notMarketing)?.channel]));
+
+    await call(advisor, 'PUT', `/api/books/expenses/${tagged.data?.id}`, { spentOn: isoDay(-1), amount: '100.00', category: 'marketing', vendor: `Facebook ads ${stamp}` });
+    const kept = ((await call(advisor, 'GET', `/api/books?year=${bookYear}`)).data?.expenses || []).find((e) => e.id === tagged.data?.id);
+    check(kept?.channel === 'advertising', 'a save that does not mention the channel leaves it');
+    await call(advisor, 'PUT', `/api/books/expenses/${notMarketing.data?.id}`, { spentOn: isoDay(-1), amount: '4.00', category: 'marketing', vendor: `Pens ${stamp}`, channel: 'social' });
+    await call(advisor, 'PUT', `/api/books/expenses/${notMarketing.data?.id}`, { spentOn: isoDay(-1), amount: '4.00', category: 'supplies', vendor: `Pens ${stamp}`, channel: 'social' });
+    const cleared = ((await call(advisor, 'GET', `/api/books?year=${bookYear}`)).data?.expenses || []).find((e) => e.id === notMarketing.data?.id);
+    check(cleared?.channel === '', 'moving an expense out of marketing clears its channel');
+
+    // A client from that channel who books.
+    const clientName = `Ad Client ${stamp}`;
+    const lead = await call(advisor, 'POST', '/api/clients', { name: clientName, sourceKind: 'advertising' });
+    cleanup('the ad client', () => call(advisor, 'DELETE', `/api/clients/${lead.data?.client?.id}`));
+    const sale = await call(advisor, 'POST', '/api/bookings', {
+      clientName, supplier: 'Carnival', productName: 'Bahamas', productType: 'cruise', confirmationNumber: `MKT${stamp}`,
+      departDate: isoDay(90), returnDate: isoDay(97), gross: '5000', deposit: '500', commission: '600', status: 'booked',
+    });
+    cleanup('the ad reservation', () => dropBooking(sale.data?.booking?.id));
+    check(lead.status === 201 && sale.status === 201 && sale.data?.booking?.client_id === lead.data?.client?.id,
+      'a client who came from advertising books a cruise', JSON.stringify([lead.status, sale.status]));
+
+    const after = await market();
+    const ad = rowOf(after, 'advertising');
+    const adBefore = rowOf(before, 'advertising');
+    check(ad.spendCents - adBefore.spendCents === 10000, 'the channel shows what was spent on it', `${ad.spendCents - adBefore.spendCents}`);
+    check(ad.newContacts - adBefore.newContacts === 1 && ad.bookings - adBefore.bookings === 1 && ad.grossCents - adBefore.grossCents === 500000,
+      'and the contact and the sale that came from it',
+      JSON.stringify([ad.newContacts - adBefore.newContacts, ad.bookings - adBefore.bookings, ad.grossCents - adBefore.grossCents]));
+    const gained = ad.shareCents - adBefore.shareCents;
+    check(Number.isInteger(gained) && gained > 0 && gained <= 60000,
+      'the return is the advisor\'s own share of the commission, never more than the commission', `${gained}`);
+    check(ad.returnCents === ad.shareCents - ad.spendCents && (ad.multiple === null || Math.abs(ad.multiple - Math.round((ad.shareCents / ad.spendCents) * 10) / 10) < 0.001),
+      'the return and the multiple are worked out from them');
+    check(after.untagged.cents - before.untagged.cents === 2500,
+      'marketing not tagged to a channel is said out loud, not dropped', `${after.untagged.cents - before.untagged.cents}`);
+    check(after.totals.spentCents - before.totals.spentCents === 12500 && after.totals.returnCents === after.totals.earnedCents - after.totals.spentCents,
+      'the headline spend counts the tagged and the untagged together');
+
+    // A repeating marketing expense carries its channel onto every entry it makes.
+    const rule = await call(advisor, 'POST', '/api/books/recurring', { startOn: isoDay(0), frequency: 'weekly', amount: '10.00', category: 'marketing', vendor: `Boost ${stamp}`, channel: 'social' });
+    cleanup('the boost rule', async () => {
+      const mine = ((await call(advisor, 'GET', `/api/books?year=${bookYear}`)).data?.expenses || []).filter((e) => e.vendor === `Boost ${stamp}`);
+      for (const e of mine) await call(advisor, 'DELETE', `/api/books/expenses/${e.id}`);
+      await call(advisor, 'DELETE', `/api/books/recurring/${rule.data?.id}`);
+    });
+    const made = ((await call(advisor, 'GET', `/api/books?year=${bookYear}`)).data?.expenses || []).filter((e) => e.vendor === `Boost ${stamp}`);
+    check(made.length >= 1 && made.every((e) => e.channel === 'social'), 'a repeating expense tags every entry it makes', JSON.stringify(made.map((e) => e.channel)));
+
+    // The fence.
+    const ownerView = await market(admin);
+    check(rowOf(ownerView, 'advertising').spendCents < ad.spendCents || ad.spendCents === 0, 'an owner\'s marketing page is their own, not an advisor\'s');
+    const seat = await call(admin, 'POST', `/api/admin/act/${advisorId}`, {});
+    if (seat.status === 200) {
+      const inSeat = await call(admin, 'GET', `/api/books/marketing?year=${bookYear}`);
+      await call(admin, 'DELETE', '/api/admin/act');
+      check(inSeat.status === 403, 'working inside the advisor\'s account opens no marketing figures', `status ${inSeat.status}`);
+    } else {
+      fail('the owner could not be put in the advisor\'s seat to prove marketing stays shut', `status ${seat.status}`);
+    }
+    const signedOut = await call(jar(), 'GET', `/api/books/marketing?year=${bookYear}`);
+    check(signedOut.status === 401, 'and signed out there are none', `status ${signedOut.status}`);
+  }
+
   // ---------------------------------------------------------------- tidy --
   step('Clean up');
   await runCleanups();
