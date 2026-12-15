@@ -246,6 +246,11 @@ jobs:
       - name: Pay dates, and what an advisor may see before one
         run: npm run check:paydates
 
+      # An advisor's repeating expenses and mileage: a bill on the 31st, a leap day, a quarter that
+      # crosses the year end, and a deduction worked out in whole cents.
+      - name: Advisor books, repeating dates and mileage
+        run: npm run check:books
+
       - name: Build the database from the migrations
         run: npx wrangler d1 migrations apply cttagents --local
 

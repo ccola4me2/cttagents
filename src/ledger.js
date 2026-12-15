@@ -7,6 +7,10 @@
 //   * a session that is working inside somebody else's account is refused outright, so "act as" is not a way in;
 //   * nothing is written to the activity log, because an owner reads that, and an expense does not belong in it.
 //
+// Mileage is logged here too and counted as an expense at the rate the advisor chose for each trip, and an expense that
+// repeats (a subscription, a phone plan) is entered once and added on its own dates, caught up whenever the books are opened.
+// Nothing runs on a timer, so nothing happens in an advisor's books except while they, and only they, are looking at them.
+//
 // The commission half is never stored. It is read from the payouts the agency recorded to this advisor, so what an advisor
 // sees here and what the agency paid them cannot drift apart. Income is counted on the day it was paid, the cash basis most
 // independent agents use.
@@ -14,6 +18,7 @@
 import { json, badRequest, forbidden, notFound, clean, cleanDate, toCents, uid, now, readJson } from './util.js';
 import { requireUser, borrowedSeat } from './auth.js';
 import { PAYOUT_METHODS } from './payouts.js';
+import { occurrence, mileageCents } from './bookdates.js';
 
 export const EXPENSE_CATEGORIES = [
   { key: 'marketing', label: 'Marketing and advertising' },
@@ -38,11 +43,32 @@ export const EXPENSE_CATEGORIES = [
 const CATEGORY_KEYS = EXPENSE_CATEGORIES.map((c) => c.key);
 const CATEGORY_LABEL = Object.fromEntries(EXPENSE_CATEGORIES.map((c) => [c.key, c.label]));
 
+export const FREQUENCIES = [
+  { key: 'weekly', label: 'Every week' },
+  { key: 'monthly', label: 'Every month' },
+  { key: 'quarterly', label: 'Every 3 months' },
+  { key: 'yearly', label: 'Every year' },
+];
+const FREQUENCY_KEYS = FREQUENCIES.map((f) => f.key);
+const FREQUENCY_LABEL = Object.fromEntries(FREQUENCIES.map((f) => [f.key, f.label]));
+
 // A single entry above this is a typo, not an expense.
 const MOST_CENTS = 100000000;
+// One drive of more than this is a typo too; a long trip can be entered in legs.
+const MOST_MILES_TENTHS = 50000;
+// A repeating expense is caught up at most this far in one go, and an advisor keeps a sensible number of them.
+const MOST_CATCH_UP = 800;
+const MOST_RULES = 200;
 
 function isoDay() {
   return new Date().toISOString().slice(0, 10);
+}
+
+const pad2 = (n) => String(n).padStart(2, '0');
+
+function toTenths(value) {
+  const n = Number(String(value ?? '').replace(/[,\s]/g, ''));
+  return Number.isFinite(n) && n > 0 ? Math.round(n * 10) : 0;
 }
 
 /** The signed-in advisor, and nobody else's seat. */
@@ -63,10 +89,66 @@ function yearOf(value, today) {
 const expenseOut = (r) => ({
   id: r.id, spentOn: r.spent_on, amountCents: r.amount_cents, category: r.category,
   categoryLabel: CATEGORY_LABEL[r.category] || 'Other', vendor: r.vendor || '', note: r.note || '',
+  recurringId: r.recurring_id || '',
 });
 const incomeOut = (r) => ({
   id: r.id, receivedOn: r.received_on, amountCents: r.amount_cents, source: r.source, note: r.note || '',
 });
+
+const mileageOut = (r) => ({
+  id: r.id, drivenOn: r.driven_on, miles: r.miles_x10 / 10, rateTenths: r.rate_tenths, rateCents: r.rate_tenths / 10,
+  deductionCents: mileageCents(r.miles_x10, r.rate_tenths), purpose: r.purpose, route: r.route || '',
+});
+
+/** The next date a repeating expense falls on after today, or null once it has ended. */
+function nextDate(r, today) {
+  for (let k = 0; k < 5000; k += 1) {
+    const day = occurrence(r.start_on, r.frequency, k);
+    if (r.end_on && day > r.end_on) return null;
+    if (day > today) return day;
+  }
+  return null;
+}
+
+/**
+ * Add the entries a repeating expense has come due for, up to today.
+ *
+ * Only the dates after the last one made are added, so an entry the advisor deleted stays deleted, and the unique index on
+ * (recurring_id, spent_on) means two pages opened at once cannot add the same day twice. It runs under the advisor's own
+ * session, so it only ever happens while they are the one looking.
+ */
+async function catchUp(env, userId, today) {
+  const { results: rules } = await env.DB.prepare(
+    `SELECT id, category, vendor, note, amount_cents, frequency, start_on, end_on, last_made_on
+       FROM advisor_recurring_expenses WHERE user_id = ?`
+  ).bind(userId).all();
+  const ts = now();
+  const adds = [];
+  let budget = MOST_CATCH_UP;
+  for (const r of rules) {
+    const stop = r.end_on && r.end_on < today ? r.end_on : today;
+    let lastMade = null;
+    for (let k = 0; k < 5000 && budget > 0; k += 1) {
+      const day = occurrence(r.start_on, r.frequency, k);
+      if (day > stop) break;
+      if (r.last_made_on && day <= r.last_made_on) continue;
+      adds.push(env.DB.prepare(
+        `INSERT OR IGNORE INTO advisor_expenses
+           (id, user_id, spent_on, amount_cents, category, vendor, note, created_at, updated_at, recurring_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).bind(uid(), userId, day, r.amount_cents, r.category, r.vendor, r.note, ts, ts, r.id));
+      lastMade = day;
+      budget -= 1;
+    }
+    if (lastMade) {
+      adds.push(env.DB.prepare(
+        `UPDATE advisor_recurring_expenses SET last_made_on = ?
+          WHERE id = ? AND user_id = ? AND (last_made_on IS NULL OR last_made_on < ?)`
+      ).bind(lastMade, r.id, userId, lastMade));
+    }
+  }
+  for (let i = 0; i < adds.length; i += 50) await env.DB.batch(adds.slice(i, i + 50));
+}
 
 export async function handleGetBooks(request, env) {
   const { user, response } = await ownBooks(request, env);
@@ -77,6 +159,8 @@ export async function handleGetBooks(request, env) {
   const from = `${year}-01-01`;
   const to = `${year}-12-31`;
   const methodLabel = Object.fromEntries(PAYOUT_METHODS.map((m) => [m.key, m.label]));
+
+  await catchUp(env, user.id, today);
 
   const { results: payouts } = await env.DB.prepare(
     `SELECT p.id, p.paid_on, p.amount_cents, p.method, p.reference,
@@ -91,41 +175,68 @@ export async function handleGetBooks(request, env) {
       ORDER BY received_on DESC, created_at DESC`
   ).bind(user.id, from, to).all();
   const { results: spent } = await env.DB.prepare(
-    `SELECT id, spent_on, amount_cents, category, vendor, note FROM advisor_expenses
+    `SELECT id, spent_on, amount_cents, category, vendor, note, recurring_id FROM advisor_expenses
       WHERE user_id = ? AND spent_on >= ? AND spent_on <= ?
       ORDER BY spent_on DESC, created_at DESC`
   ).bind(user.id, from, to).all();
+  const { results: drives } = await env.DB.prepare(
+    `SELECT id, driven_on, miles_x10, rate_tenths, purpose, route FROM advisor_mileage
+      WHERE user_id = ? AND driven_on >= ? AND driven_on <= ?
+      ORDER BY driven_on DESC, created_at DESC`
+  ).bind(user.id, from, to).all();
+  const lastRate = await env.DB.prepare(
+    'SELECT rate_tenths FROM advisor_mileage WHERE user_id = ? ORDER BY created_at DESC LIMIT 1'
+  ).bind(user.id).first();
+  const { results: rules } = await env.DB.prepare(
+    `SELECT r.id, r.category, r.vendor, r.note, r.amount_cents, r.frequency, r.start_on, r.end_on,
+            (SELECT COUNT(*) FROM advisor_expenses e WHERE e.recurring_id = r.id AND e.user_id = r.user_id) AS made
+       FROM advisor_recurring_expenses r WHERE r.user_id = ? ORDER BY r.created_at`
+  ).bind(user.id).all();
 
   const months = Array.from({ length: 12 }, (_, i) => ({
-    month: `${year}-${String(i + 1).padStart(2, '0')}`, commissionCents: 0, otherCents: 0, expenseCents: 0,
+    month: `${year}-${pad2(i + 1)}`, commissionCents: 0, otherCents: 0, expenseCents: 0, mileageCents: 0,
   }));
   const at = (iso) => months[Math.min(11, Math.max(0, Number(String(iso).slice(5, 7)) - 1))];
   let commissionCents = 0;
   let otherCents = 0;
-  let expenseCents = 0;
+  let typedCents = 0;
+  let driveCents = 0;
+  let milesTenths = 0;
   const byCategory = new Map();
   for (const p of payouts) { commissionCents += p.amount_cents; at(p.paid_on).commissionCents += p.amount_cents; }
   for (const o of others) { otherCents += o.amount_cents; at(o.received_on).otherCents += o.amount_cents; }
   for (const e of spent) {
-    expenseCents += e.amount_cents;
+    typedCents += e.amount_cents;
     at(e.spent_on).expenseCents += e.amount_cents;
     byCategory.set(e.category, (byCategory.get(e.category) || 0) + e.amount_cents);
   }
+  for (const m of drives) {
+    const cents = mileageCents(m.miles_x10, m.rate_tenths);
+    driveCents += cents;
+    milesTenths += m.miles_x10;
+    at(m.driven_on).expenseCents += cents;
+    at(m.driven_on).mileageCents += cents;
+  }
+  if (driveCents) byCategory.set('mileage', driveCents);
   for (const m of months) {
     m.incomeCents = m.commissionCents + m.otherCents;
     m.netCents = m.incomeCents - m.expenseCents;
   }
+  const expenseCents = typedCents + driveCents;
 
   return json({
     year,
     today,
     categories: EXPENSE_CATEGORIES,
+    frequencies: FREQUENCIES,
     totals: {
       commissionCents, otherCents, incomeCents: commissionCents + otherCents, expenseCents,
+      typedCents, mileageCents: driveCents, miles: milesTenths / 10,
       netCents: commissionCents + otherCents - expenseCents,
     },
     months,
-    byCategory: [...byCategory.entries()].map(([key, cents]) => ({ key, label: CATEGORY_LABEL[key] || 'Other', cents }))
+    byCategory: [...byCategory.entries()]
+      .map(([key, cents]) => ({ key, label: key === 'mileage' ? 'Mileage' : (CATEGORY_LABEL[key] || 'Other'), cents }))
       .sort((a, b) => b.cents - a.cents),
     payouts: payouts.map((p) => ({
       id: p.id, paidOn: p.paid_on, amountCents: p.amount_cents, method: p.method || '',
@@ -133,6 +244,14 @@ export async function handleGetBooks(request, env) {
     })),
     otherIncome: others.map(incomeOut),
     expenses: spent.map(expenseOut),
+    mileage: drives.map(mileageOut),
+    lastRateCents: lastRate ? lastRate.rate_tenths / 10 : null,
+    recurring: rules.map((r) => ({
+      id: r.id, category: r.category, categoryLabel: CATEGORY_LABEL[r.category] || 'Other', vendor: r.vendor || '',
+      note: r.note || '', amountCents: r.amount_cents, frequency: r.frequency,
+      frequencyLabel: FREQUENCY_LABEL[r.frequency] || '', startOn: r.start_on, endOn: r.end_on || '',
+      nextOn: nextDate(r, today) || '', ended: Boolean(r.end_on && r.end_on < today), made: r.made || 0,
+    })),
   });
 }
 
@@ -226,5 +345,116 @@ export async function handleDeleteIncome(request, env, id) {
   if (response) return response;
   const done = await env.DB.prepare('DELETE FROM advisor_other_income WHERE id = ? AND user_id = ?').bind(id, user.id).run();
   if (!done.meta || !done.meta.changes) return notFound('That income was not found.');
+  return json({ ok: true });
+}
+
+function readMileage(body) {
+  const drivenOn = cleanDate(body.drivenOn);
+  if (!drivenOn) return { error: 'Choose the day you drove.' };
+  const miles = toTenths(body.miles);
+  if (!miles) return { error: 'Enter the miles driven, such as 12.5.' };
+  if (miles > MOST_MILES_TENTHS) return { error: 'That is too many miles for one drive to be right. Enter a long trip in legs.' };
+  // Entered as cents per mile, such as 72.5. Anything outside a believable range is the wrong unit, not a rate.
+  const rate = Math.round(Number(String(body.rate ?? '').replace(/[,\s]/g, '')) * 10);
+  if (!Number.isFinite(rate) || rate < 100 || rate > 3000) {
+    return { error: 'Enter the rate in cents per mile, such as 72.5. The IRS publishes it each year.' };
+  }
+  const purpose = clean(body.purpose, 200);
+  if (!purpose) return { error: 'Say what the drive was for. A business purpose is what makes the mileage count.' };
+  return { value: { drivenOn, miles, rate, purpose, route: clean(body.route, 200) || null } };
+}
+
+export async function handleAddMileage(request, env) {
+  const { user, response } = await ownBooks(request, env);
+  if (response) return response;
+  const { value, error } = readMileage(await readJson(request));
+  if (error) return badRequest(error);
+  const id = uid();
+  const ts = now();
+  await env.DB.prepare(
+    `INSERT INTO advisor_mileage (id, user_id, driven_on, miles_x10, rate_tenths, purpose, route, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).bind(id, user.id, value.drivenOn, value.miles, value.rate, value.purpose, value.route, ts, ts).run();
+  return json({ ok: true, id }, 201);
+}
+
+export async function handleUpdateMileage(request, env, id) {
+  const { user, response } = await ownBooks(request, env);
+  if (response) return response;
+  const { value, error } = readMileage(await readJson(request));
+  if (error) return badRequest(error);
+  const done = await env.DB.prepare(
+    `UPDATE advisor_mileage SET driven_on = ?, miles_x10 = ?, rate_tenths = ?, purpose = ?, route = ?, updated_at = ?
+      WHERE id = ? AND user_id = ?`
+  ).bind(value.drivenOn, value.miles, value.rate, value.purpose, value.route, now(), id, user.id).run();
+  if (!done.meta || !done.meta.changes) return notFound('That drive was not found.');
+  return json({ ok: true });
+}
+
+export async function handleDeleteMileage(request, env, id) {
+  const { user, response } = await ownBooks(request, env);
+  if (response) return response;
+  const done = await env.DB.prepare('DELETE FROM advisor_mileage WHERE id = ? AND user_id = ?').bind(id, user.id).run();
+  if (!done.meta || !done.meta.changes) return notFound('That drive was not found.');
+  return json({ ok: true });
+}
+
+function readRecurring(body, { creating }) {
+  const { value, error } = readExpense({ ...body, spentOn: body.startOn || body.spentOn || '2000-01-01' });
+  if (error) return { error: error.replace('the day it was spent', 'the day it starts') };
+  const endOn = body.endOn ? cleanDate(body.endOn) : null;
+  if (body.endOn && !endOn) return { error: 'The end date is not a date.' };
+  const out = { amount: value.amount, category: value.category, vendor: value.vendor, note: value.note, endOn };
+  if (creating) {
+    const startOn = cleanDate(body.startOn);
+    if (!startOn) return { error: 'Choose the day it starts.' };
+    if (!FREQUENCY_KEYS.includes(String(body.frequency || ''))) return { error: 'Choose how often it repeats.' };
+    if (endOn && endOn < startOn) return { error: 'It cannot end before it starts.' };
+    out.startOn = startOn;
+    out.frequency = String(body.frequency);
+  }
+  return { value: out };
+}
+
+export async function handleAddRecurring(request, env) {
+  const { user, response } = await ownBooks(request, env);
+  if (response) return response;
+  const { value, error } = readRecurring(await readJson(request), { creating: true });
+  if (error) return badRequest(error);
+  const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM advisor_recurring_expenses WHERE user_id = ?').bind(user.id).first();
+  if ((count?.n || 0) >= MOST_RULES) return badRequest('That is a lot of repeating expenses. Delete the ones that have ended first.');
+  const id = uid();
+  const ts = now();
+  await env.DB.prepare(
+    `INSERT INTO advisor_recurring_expenses
+       (id, user_id, category, vendor, note, amount_cents, frequency, start_on, end_on, last_made_on, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`
+  ).bind(id, user.id, value.category, value.vendor, value.note, value.amount, value.frequency, value.startOn, value.endOn, ts, ts).run();
+  return json({ ok: true, id }, 201);
+}
+
+/** What it costs, what it is for and when it ends can change. When it starts and how often are the rule itself: make a new one. */
+export async function handleUpdateRecurring(request, env, id) {
+  const { user, response } = await ownBooks(request, env);
+  if (response) return response;
+  const { value, error } = readRecurring(await readJson(request), { creating: false });
+  if (error) return badRequest(error);
+  const row = await env.DB.prepare('SELECT start_on FROM advisor_recurring_expenses WHERE id = ? AND user_id = ?').bind(id, user.id).first();
+  if (!row) return notFound('That repeating expense was not found.');
+  if (value.endOn && value.endOn < row.start_on) return badRequest('It cannot end before it starts.');
+  await env.DB.prepare(
+    `UPDATE advisor_recurring_expenses SET category = ?, vendor = ?, note = ?, amount_cents = ?, end_on = ?, updated_at = ?
+      WHERE id = ? AND user_id = ?`
+  ).bind(value.category, value.vendor, value.note, value.amount, value.endOn, now(), id, user.id).run();
+  return json({ ok: true });
+}
+
+/** The entries already made stay in the books. Only the rule goes, so nothing more is added. */
+export async function handleDeleteRecurring(request, env, id) {
+  const { user, response } = await ownBooks(request, env);
+  if (response) return response;
+  const done = await env.DB.prepare('DELETE FROM advisor_recurring_expenses WHERE id = ? AND user_id = ?').bind(id, user.id).run();
+  if (!done.meta || !done.meta.changes) return notFound('That repeating expense was not found.');
+  await env.DB.prepare('UPDATE advisor_expenses SET recurring_id = NULL WHERE recurring_id = ? AND user_id = ?').bind(id, user.id).run();
   return json({ ok: true });
 }

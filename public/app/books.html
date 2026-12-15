@@ -35,6 +35,7 @@
       <section id="stats" class="stat-grid" style="margin-bottom:1.2rem;"></section>
       <div class="tabs" id="tabs" role="tablist">
         <button class="tab" role="tab" data-tab="expenses">Expenses</button>
+        <button class="tab" role="tab" data-tab="mileage">Mileage</button>
         <button class="tab" role="tab" data-tab="income">Income</button>
         <button class="tab" role="tab" data-tab="months">By month</button>
       </div>
@@ -74,7 +75,7 @@ function stats() {
     <div class="stat"><p class="label">Other income</p><p class="value">${money(t.otherCents)}</p>
       <p class="stat-note">what you entered yourself</p></div>
     <div class="stat"><p class="label">Expenses</p><p class="value">${money(t.expenseCents)}</p>
-      <p class="stat-note">${d.expenses.length} ${d.expenses.length === 1 ? 'entry' : 'entries'}</p></div>
+      <p class="stat-note">${d.expenses.length} ${d.expenses.length === 1 ? 'entry' : 'entries'}${t.mileageCents ? `, and ${money(t.mileageCents)} of mileage` : ''}</p></div>
     <div class="stat"><p class="label">Left after expenses</p><p class="value">${signed(t.netCents)}</p>
       <p class="stat-note">income less expenses, before tax</p></div>`;
 }
@@ -115,19 +116,111 @@ function categories() {
       <strong>${money(c.cents)}</strong></div>`).join('')}</div></section>`;
 }
 
+function recurringForm() {
+  const e = editing && editing.kind === 'recurring' ? d.recurring.find((x) => x.id === editing.id) : null;
+  return `<form id="recurring-form">
+      <div class="notice notice-error" hidden></div>
+      <div class="field-row-3">
+        <div class="field"><label for="rstart">${e ? 'Started' : 'First date'}</label>
+          <input id="rstart" name="startOn" type="date" required value="${esc(e ? e.startOn : d.today)}" ${e ? 'disabled' : ''}></div>
+        <div class="field"><label for="ramount">Amount each time (USD)</label>
+          <input id="ramount" name="amount" inputmode="decimal" required placeholder="29.99" autocomplete="off" value="${e ? plain(e.amountCents) : ''}"></div>
+        <div class="field"><label for="rfreq">How often</label>
+          <select id="rfreq" name="frequency" ${e ? 'disabled' : ''}>${d.frequencies.map((f) =>
+    `<option value="${esc(f.key)}"${e && e.frequency === f.key ? ' selected' : ''}${!e && f.key === 'monthly' ? ' selected' : ''}>${esc(f.label)}</option>`).join('')}</select></div>
+      </div>
+      <div class="field-row-3">
+        <div class="field"><label for="rcategory">What it is for</label>
+          <select id="rcategory" name="category">${d.categories.map((c) =>
+    `<option value="${esc(c.key)}"${e && e.category === c.key ? ' selected' : (!e && c.key === 'software' ? ' selected' : '')}>${esc(c.label)}</option>`).join('')}</select></div>
+        <div class="field"><label for="rvendor">Paid to</label>
+          <input id="rvendor" name="vendor" maxlength="120" placeholder="Canva, Verizon" value="${esc(e ? e.vendor : '')}"></div>
+        <div class="field"><label for="rend">Stops on (optional)</label>
+          <input id="rend" name="endOn" type="date" value="${esc(e ? e.endOn : '')}"></div>
+      </div>
+      <div class="field"><label for="rnote">Note</label>
+        <input id="rnote" name="note" maxlength="500" value="${esc(e ? e.note : '')}"></div>
+      <button class="btn btn-primary" type="submit">${e ? 'Save changes' : 'Add repeating expense'}</button>
+      ${e ? '<button class="btn btn-ghost" type="button" id="cancel-edit">Cancel</button>' : ''}
+    </form>`;
+}
+
+function recurringCard() {
+  const rows = d.recurring.length ? `<div class="table-wrap"><table>
+      <thead><tr><th>What</th><th>How often</th><th>Next</th><th class="num">Each time</th><th></th></tr></thead>
+      <tbody>${d.recurring.map((r) => `<tr>
+        <td><span class="name">${esc(r.vendor || r.categoryLabel)}</span><div class="muted">${esc(r.categoryLabel)}${r.note ? `, ${esc(r.note)}` : ''}</div></td>
+        <td>${esc(r.frequencyLabel)}<div class="muted">from ${esc(dateFmt(r.startOn))}${r.endOn ? `, to ${esc(dateFmt(r.endOn))}` : ''}</div></td>
+        <td>${r.nextOn ? esc(dateFmt(r.nextOn)) : '<span class="muted">Ended</span>'}<div class="muted">${r.made} added so far</div></td>
+        <td class="num">${money(r.amountCents)}</td>
+        <td class="row-actions"><button class="btn btn-ghost btn-sm" data-edit-recurring="${esc(r.id)}">Change</button>
+          <button class="btn btn-danger btn-sm" data-delete-recurring="${esc(r.id)}">Delete</button></td></tr>`).join('')}</tbody></table></div>` : '';
+  return `<section class="card" style="margin-bottom:1.2rem;">
+    <div class="card-head"><h2>${editing && editing.kind === 'recurring' ? 'Change this repeating expense' : 'Repeating expenses'}</h2></div>
+    <div class="card-pad"><p class="field-hint" style="margin:0 0 1rem;">For anything that comes round on its own, such as a subscription, a phone plan or
+      yearly dues. Enter it once and it is added on each date, up to today, whenever you open this page. A first date in the past adds the
+      earlier ones now. The ones already added stay if you delete it, and you can delete or correct any of them yourself.</p>
+      ${recurringForm()}</div>${rows}</section>`;
+}
+
 function expensesTab() {
   const rows = d.expenses.length ? `<div class="table-wrap"><table>
       <thead><tr><th>Date</th><th>What it was for</th><th>Paid to</th><th class="num">Amount</th><th></th></tr></thead>
       <tbody>${d.expenses.map((x) => `<tr>
         <td>${esc(dateFmt(x.spentOn))}</td>
         <td>${esc(x.categoryLabel)}</td>
-        <td><span class="name">${esc(x.vendor)}</span>${x.note ? `<div class="muted">${esc(x.note)}</div>` : ''}</td>
+        <td><span class="name">${esc(x.vendor)}</span>${x.recurringId ? ' <span class="muted">repeating</span>' : ''}${x.note ? `<div class="muted">${esc(x.note)}</div>` : ''}</td>
         <td class="num">${money(x.amountCents)}</td>
         <td class="row-actions"><button class="btn btn-ghost btn-sm" data-edit-expense="${esc(x.id)}">Change</button>
           <button class="btn btn-danger btn-sm" data-delete-expense="${esc(x.id)}">Delete</button></td></tr>`).join('')}</tbody>
       </table></div>`
     : '<div class="empty">No expenses entered for this year yet. Fuel, marketing, supplies, FAM trips, meetings and trade shows all go here.</div>';
-  return `${expenseForm()}${categories()}<section class="card"><div class="card-head"><h2>Expenses in ${d.year}</h2></div>${rows}</section>`;
+  return `${expenseForm()}${recurringCard()}${categories()}<section class="card"><div class="card-head"><h2>Expenses in ${d.year}</h2></div>${rows}</section>`;
+}
+
+function mileageForm() {
+  const e = editing && editing.kind === 'mileage' ? d.mileage.find((x) => x.id === editing.id) : null;
+  const rate = e ? e.rateCents : d.lastRateCents;
+  return `<section class="card" style="margin-bottom:1.2rem;">
+    <div class="card-head"><h2>${e ? 'Change this drive' : 'Log a drive'}</h2></div>
+    <form id="mileage-form" class="card-pad">
+      <div class="notice notice-error" hidden></div>
+      <p class="field-hint" style="margin:0 0 1rem;">The IRS asks for the date, the miles and the business reason for each drive, so all three are kept. The rate is
+        cents per mile and is yours to set: the IRS publishes it each year at
+        <a href="https://www.irs.gov/tax-professionals/standard-mileage-rates" target="_blank" rel="noopener">irs.gov</a>. It is kept with each drive, so a new
+        year's rate does not change the old ones. Check the figure with your accountant.</p>
+      <div class="field-row-3">
+        <div class="field"><label for="drivenOn">Date</label>
+          <input id="drivenOn" name="drivenOn" type="date" required value="${esc(e ? e.drivenOn : d.today)}"></div>
+        <div class="field"><label for="miles">Miles</label>
+          <input id="miles" name="miles" inputmode="decimal" required placeholder="24.5" autocomplete="off" value="${e ? esc(String(e.miles)) : ''}"></div>
+        <div class="field"><label for="rate">Rate (cents per mile)</label>
+          <input id="rate" name="rate" inputmode="decimal" required placeholder="72.5" autocomplete="off" value="${rate ? esc(String(rate)) : ''}"></div>
+      </div>
+      <div class="field-row">
+        <div class="field"><label for="purpose">What it was for</label>
+          <input id="purpose" name="purpose" required maxlength="200" placeholder="Site inspection, client meeting, port visit" value="${esc(e ? e.purpose : '')}"></div>
+        <div class="field"><label for="route">From and to (optional)</label>
+          <input id="route" name="route" maxlength="200" placeholder="Home to Port Everglades and back" value="${esc(e ? e.route : '')}"></div>
+      </div>
+      <button class="btn btn-primary" type="submit">${e ? 'Save changes' : 'Add drive'}</button>
+      ${e ? '<button class="btn btn-ghost" type="button" id="cancel-edit">Cancel</button>' : ''}
+    </form></section>`;
+}
+
+function mileageTab() {
+  const t = d.totals;
+  const rows = d.mileage.length ? `<div class="table-wrap"><table>
+      <thead><tr><th>Date</th><th>What it was for</th><th class="num">Miles</th><th class="num">Rate</th><th class="num">Deduction</th><th></th></tr></thead>
+      <tbody>${d.mileage.map((m) => `<tr><td>${esc(dateFmt(m.drivenOn))}</td>
+        <td><span class="name">${esc(m.purpose)}</span>${m.route ? `<div class="muted">${esc(m.route)}</div>` : ''}</td>
+        <td class="num">${esc(String(m.miles))}</td><td class="num">${esc(String(m.rateCents))}&cent;</td><td class="num">${money(m.deductionCents)}</td>
+        <td class="row-actions"><button class="btn btn-ghost btn-sm" data-edit-mileage="${esc(m.id)}">Change</button>
+          <button class="btn btn-danger btn-sm" data-delete-mileage="${esc(m.id)}">Delete</button></td></tr>`).join('')}</tbody>
+      <tfoot><tr><td colspan="2">Total for ${d.year}</td><td class="num">${esc(String(t.miles))}</td><td></td><td class="num">${money(t.mileageCents)}</td><td></td></tr></tfoot>
+      </table></div>`
+    : '<div class="empty">No drives logged for this year yet. Mileage counts as an expense, at the rate you enter for each drive.</div>';
+  return `${mileageForm()}<section class="card"><div class="card-head"><h2>Mileage in ${d.year}</h2></div>${rows}</section>`;
 }
 
 function incomeForm() {
@@ -189,7 +282,7 @@ function monthsTab() {
 function render() {
   stats();
   for (const b of document.querySelectorAll('#tabs .tab')) b.setAttribute('aria-selected', String(b.dataset.tab === tab));
-  $('panel').innerHTML = tab === 'income' ? incomeTab() : tab === 'months' ? monthsTab() : expensesTab();
+  $('panel').innerHTML = tab === 'income' ? incomeTab() : tab === 'months' ? monthsTab() : tab === 'mileage' ? mileageTab() : expensesTab();
   wire();
 }
 
@@ -205,6 +298,23 @@ function wire() {
     editing = null;
     await load();
   });
+  const mf = $('mileage-form');
+  if (mf) onSubmit(mf, async (values) => {
+    const edit = editing && editing.kind === 'mileage' ? editing : null;
+    await api(edit ? `/api/books/mileage/${encodeURIComponent(edit.id)}` : '/api/books/mileage',
+      { method: edit ? 'PUT' : 'POST', body: values });
+    editing = null;
+    await load();
+  });
+  const rf = $('recurring-form');
+  if (rf) onSubmit(rf, async (values) => {
+    const edit = editing && editing.kind === 'recurring' ? editing : null;
+    // A disabled box is not sent, and what an existing one started and how often it repeats cannot change.
+    await api(edit ? `/api/books/recurring/${encodeURIComponent(edit.id)}` : '/api/books/recurring',
+      { method: edit ? 'PUT' : 'POST', body: values });
+    editing = null;
+    await load();
+  });
   const inf = $('income-form');
   if (inf) onSubmit(inf, async (values) => {
     const edit = editing && editing.kind === 'income' ? editing : null;
@@ -216,6 +326,26 @@ function wire() {
 
   for (const b of document.querySelectorAll('[data-edit-expense]')) {
     b.addEventListener('click', () => { editing = { kind: 'expense', id: b.dataset.editExpense }; render(); $('expense-form').scrollIntoView({ block: 'center' }); });
+  }
+  for (const b of document.querySelectorAll('[data-edit-mileage]')) {
+    b.addEventListener('click', () => { editing = { kind: 'mileage', id: b.dataset.editMileage }; render(); $('mileage-form').scrollIntoView({ block: 'center' }); });
+  }
+  for (const b of document.querySelectorAll('[data-edit-recurring]')) {
+    b.addEventListener('click', () => { editing = { kind: 'recurring', id: b.dataset.editRecurring }; render(); $('recurring-form').scrollIntoView({ block: 'center' }); });
+  }
+  for (const b of document.querySelectorAll('[data-delete-mileage]')) {
+    b.addEventListener('click', async () => {
+      if (!confirm('Delete this drive? This cannot be undone.')) return;
+      try { await api(`/api/books/mileage/${encodeURIComponent(b.dataset.deleteMileage)}`, { method: 'DELETE' }); await load(); }
+      catch (err) { showError($('err'), err); }
+    });
+  }
+  for (const b of document.querySelectorAll('[data-delete-recurring]')) {
+    b.addEventListener('click', async () => {
+      if (!confirm('Delete this repeating expense? The entries already added stay in your books, and nothing more is added.')) return;
+      try { await api(`/api/books/recurring/${encodeURIComponent(b.dataset.deleteRecurring)}`, { method: 'DELETE' }); await load(); }
+      catch (err) { showError($('err'), err); }
+    });
   }
   for (const b of document.querySelectorAll('[data-edit-income]')) {
     b.addEventListener('click', () => { editing = { kind: 'income', id: b.dataset.editIncome }; render(); $('income-form').scrollIntoView({ block: 'center' }); });

@@ -14137,6 +14137,107 @@ async function main() {
       JSON.stringify([gone.status, goneAgain.status]));
   }
 
+  // ------------------------------------------- mileage and repeating costs --
+  step('Mileage and repeating expenses in an advisor\'s own books');
+  {
+    const bookYear = Number(isoDay(0).slice(0, 4));
+    const why = `Port visit ${stamp}`;
+
+    const bad1 = await call(advisor, 'POST', '/api/books/mileage', { drivenOn: isoDay(-1), miles: '12.5', rate: '72.5', purpose: '' });
+    const bad2 = await call(advisor, 'POST', '/api/books/mileage', { drivenOn: isoDay(-1), miles: '12.5', rate: '0.70', purpose: why });
+    const bad3 = await call(advisor, 'POST', '/api/books/mileage', { drivenOn: isoDay(-1), miles: '0', rate: '72.5', purpose: why });
+    check(bad1.status === 400 && bad2.status === 400 && bad3.status === 400,
+      'a drive needs a business reason, a believable rate and some miles',
+      JSON.stringify([bad1.status, bad2.status, bad3.status]));
+
+    const drive = await call(advisor, 'POST', '/api/books/mileage',
+      { drivenOn: isoDay(-1), miles: '12.5', rate: '72.5', purpose: why, route: 'Home to the port and back' });
+    const driveId = drive.data?.id;
+    check(drive.status === 201 && driveId, 'a drive is logged', `status ${drive.status}`);
+    cleanup('the drive', () => call(advisor, 'DELETE', `/api/books/mileage/${driveId}`));
+
+    const read = await call(advisor, 'GET', `/api/books?year=${bookYear}`);
+    const mine = (read.data?.mileage || []).find((m) => m.id === driveId);
+    check(mine?.miles === 12.5 && mine?.rateCents === 72.5 && mine?.deductionCents === 906,
+      'its deduction is worked out in whole cents', JSON.stringify(mine));
+    check(read.data?.totals?.mileageCents === 906 && read.data?.totals?.miles === 12.5
+      && read.data?.totals?.expenseCents === read.data?.totals?.typedCents + 906,
+      'and counted with the expenses', JSON.stringify(read.data?.totals));
+    check((read.data?.byCategory || []).some((c) => c.key === 'mileage' && c.cents === 906) && read.data?.lastRateCents === 72.5,
+      'it shows in where the money went, and its rate is offered for the next one', String(read.data?.lastRateCents));
+
+    const corrected = await call(advisor, 'PUT', `/api/books/mileage/${driveId}`,
+      { drivenOn: isoDay(-1), miles: '100', rate: '70', purpose: why });
+    const after = ((await call(advisor, 'GET', `/api/books?year=${bookYear}`)).data?.mileage || []).find((m) => m.id === driveId);
+    check(corrected.status === 200 && after?.deductionCents === 7000, 'a drive can be corrected', JSON.stringify(after));
+
+    // Repeating expenses are added on their own dates, and only the dates that have come.
+    const repeatName = `Repeat ${stamp}`;
+    const rule = await call(advisor, 'POST', '/api/books/recurring',
+      { startOn: isoDay(-15), amount: '29.99', category: 'software', vendor: repeatName, frequency: 'weekly' });
+    const ruleId = rule.data?.id;
+    check(rule.status === 201 && ruleId, 'a repeating expense is added', `status ${rule.status}`);
+    cleanup('the repeating expense', () => call(advisor, 'DELETE', `/api/books/recurring/${ruleId}`));
+    check((await call(advisor, 'POST', '/api/books/recurring', { startOn: isoDay(-15), amount: '5.00', category: 'software', frequency: 'sometimes' })).status === 400,
+      'but not with a way of repeating nobody has heard of');
+
+    const first = await call(advisor, 'GET', `/api/books?year=${bookYear}`);
+    const r1 = (first.data?.recurring || []).find((r) => r.id === ruleId);
+    check(r1?.made === 3 && r1?.nextOn === isoDay(6) && r1?.frequencyLabel === 'Every week',
+      'opening the books adds the three weeks that have passed and says when the next is', JSON.stringify(r1));
+    cleanup('the entries it made', async () => {
+      const rows = ((await call(advisor, 'GET', `/api/books?year=${bookYear}`)).data?.expenses || []).filter((e) => e.vendor === repeatName);
+      for (const e of rows) await call(advisor, 'DELETE', `/api/books/expenses/${e.id}`);
+    });
+    const second = await call(advisor, 'GET', `/api/books?year=${bookYear}`);
+    check((second.data?.recurring || []).find((r) => r.id === ruleId)?.made === 3,
+      'opening them again adds nothing more');
+
+    const madeHere = (second.data?.expenses || []).filter((e) => e.recurringId === ruleId);
+    if (madeHere.length === 3) {
+      await call(advisor, 'DELETE', `/api/books/expenses/${madeHere[0].id}`);
+      const third = await call(advisor, 'GET', `/api/books?year=${bookYear}`);
+      check((third.data?.recurring || []).find((r) => r.id === ruleId)?.made === 2,
+        'an entry that was deleted is not put back', JSON.stringify((third.data?.recurring || []).find((r) => r.id === ruleId)));
+    }
+
+    const edited = await call(advisor, 'PUT', `/api/books/recurring/${ruleId}`,
+      { amount: '34.99', category: 'software', vendor: repeatName, startOn: isoDay(-400), frequency: 'yearly' });
+    const r2 = ((await call(advisor, 'GET', `/api/books?year=${bookYear}`)).data?.recurring || []).find((r) => r.id === ruleId);
+    check(edited.status === 200 && r2?.amountCents === 3499 && r2?.startOn === isoDay(-15) && r2?.frequency === 'weekly',
+      'what it costs can change, but when it started and how often cannot', JSON.stringify(r2));
+
+    // The same fence as the rest of the books.
+    const ownerSees = await call(admin, 'GET', `/api/books?year=${bookYear}`);
+    check(ownerSees.status === 200 && !ownerSees.raw.includes(why) && !ownerSees.raw.includes(repeatName),
+      'an owner sees none of an advisor\'s drives or repeating expenses');
+    const oDrive = await call(admin, 'DELETE', `/api/books/mileage/${driveId}`);
+    const oDriveEdit = await call(admin, 'PUT', `/api/books/mileage/${driveId}`, { drivenOn: isoDay(-1), miles: '1', rate: '70', purpose: 'tampered' });
+    const oRule = await call(admin, 'DELETE', `/api/books/recurring/${ruleId}`);
+    const oRuleEdit = await call(admin, 'PUT', `/api/books/recurring/${ruleId}`, { amount: '1.00', category: 'other' });
+    check(oDrive.status === 404 && oDriveEdit.status === 404 && oRule.status === 404 && oRuleEdit.status === 404,
+      'and cannot change or delete them', JSON.stringify([oDrive.status, oDriveEdit.status, oRule.status, oRuleEdit.status]));
+
+    const seat = await call(admin, 'POST', `/api/admin/act/${advisorId}`, {});
+    if (seat.status === 200) {
+      const sDrive = await call(admin, 'POST', '/api/books/mileage', { drivenOn: isoDay(-1), miles: '5', rate: '70', purpose: 'inside their account' });
+      const sRule = await call(admin, 'POST', '/api/books/recurring', { startOn: isoDay(-1), amount: '5.00', category: 'other', frequency: 'monthly' });
+      const sRuleDel = await call(admin, 'DELETE', `/api/books/recurring/${ruleId}`);
+      await call(admin, 'DELETE', '/api/admin/act');
+      check(sDrive.status === 403 && sRule.status === 403 && sRuleDel.status === 403,
+        'working inside the advisor\'s account cannot reach them either', JSON.stringify([sDrive.status, sRule.status, sRuleDel.status]));
+    } else {
+      fail('the owner could not be put in the advisor\'s seat to prove mileage and repeating expenses stay shut', `status ${seat.status}`);
+    }
+
+    const ruleGone = await call(advisor, 'DELETE', `/api/books/recurring/${ruleId}`);
+    const afterGone = await call(advisor, 'GET', `/api/books?year=${bookYear}`);
+    const keptAfter = (afterGone.data?.expenses || []).filter((e) => e.vendor === repeatName);
+    check(ruleGone.status === 200 && !(afterGone.data?.recurring || []).some((r) => r.id === ruleId)
+      && keptAfter.every((e) => e.recurringId === ''),
+    'deleting a repeating expense stops it and keeps what it already added', `${ruleGone.status}, ${keptAfter.length} kept`);
+  }
+
   // ---------------------------------------------------------------- tidy --
   step('Clean up');
   await runCleanups();

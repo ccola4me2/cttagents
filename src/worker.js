@@ -398,6 +398,12 @@ import {
   handleAddIncome,
   handleUpdateIncome,
   handleDeleteIncome,
+  handleAddMileage,
+  handleUpdateMileage,
+  handleDeleteMileage,
+  handleAddRecurring,
+  handleUpdateRecurring,
+  handleDeleteRecurring,
 } from './ledger.js';
 import {
   handleListCommissions,
@@ -913,6 +919,8 @@ async function routeApi(request, env, path, method) {
   const bookingStatusMatch = path.match(/^\/api\/bookings\/([^/]+)\/status$/);
   const expenseMatch = path.match(/^\/api\/books\/expenses\/([^/]+)$/);
   const incomeMatch = path.match(/^\/api\/books\/income\/([^/]+)$/);
+  const mileageMatch = path.match(/^\/api\/books\/mileage\/([^/]+)$/);
+  const recurringMatch = path.match(/^\/api\/books\/recurring\/([^/]+)$/);
   const cancelReasonMatch = path.match(/^\/api\/bookings\/([^/]+)\/cancel-reason$/);
   const advisorMatch = path.match(/^\/api\/admin\/advisors\/([^/]+)\/(status|split|invite|mfa-reset)$/);
   const advisorOneMatch = path.match(/^\/api\/admin\/advisors\/([^/]+)$/);
@@ -1533,6 +1541,12 @@ async function routeApi(request, env, path, method) {
   if (path === '/api/books/income' && method === 'POST') return handleAddIncome(request, env);
   if (incomeMatch && method === 'PUT') return handleUpdateIncome(request, env, incomeMatch[1]);
   if (incomeMatch && method === 'DELETE') return handleDeleteIncome(request, env, incomeMatch[1]);
+  if (path === '/api/books/mileage' && method === 'POST') return handleAddMileage(request, env);
+  if (mileageMatch && method === 'PUT') return handleUpdateMileage(request, env, mileageMatch[1]);
+  if (mileageMatch && method === 'DELETE') return handleDeleteMileage(request, env, mileageMatch[1]);
+  if (path === '/api/books/recurring' && method === 'POST') return handleAddRecurring(request, env);
+  if (recurringMatch && method === 'PUT') return handleUpdateRecurring(request, env, recurringMatch[1]);
+  if (recurringMatch && method === 'DELETE') return handleDeleteRecurring(request, env, recurringMatch[1]);
   if (path === '/api/goals' && method === 'GET') return handleGetGoals(request, env);
   if (path === '/api/goals' && method === 'PUT') return handleSaveGoals(request, env);
   if (path === '/api/client' && method === 'GET') return handleClientRecord(request, env);
