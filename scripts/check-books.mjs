@@ -7,7 +7,9 @@
 //
 //   node scripts/check-books.mjs
 
-import { occurrence, addMonths, addDays, mileageCents } from '../src/bookdates.js';
+import {
+  occurrence, addMonths, addDays, mileageCents, estimatedTaxDates, nextTaxDate, daysBetween,
+} from '../src/bookdates.js';
 
 let failures = 0;
 let checks = 0;
@@ -37,6 +39,17 @@ is('12.5 miles at 72.5 cents is $9.06, the half cent rounded', mileageCents(125,
 is('100 miles at 70 cents is $70.00', mileageCents(1000, 700), 7000);
 is('a tenth of a mile is not free', mileageCents(1, 725), 7);
 is('nothing driven is nothing', mileageCents(0, 725), 0);
+
+// The estimated tax dates: the 15th of April, June, September and January, moved off a weekend, January belonging to the year before.
+is('2027 has four payment dates in date order, January first and for the year before',
+  estimatedTaxDates(2027).map((d) => [d.dueOn, d.quarter, d.forYear]),
+  [['2027-01-15', 4, 2026], ['2027-04-15', 1, 2027], ['2027-06-15', 2, 2027], ['2027-09-15', 3, 2027]]);
+is('a 15th on a Saturday moves to the Monday after', estimatedTaxDates(2028)[0].dueOn, '2028-01-17');
+is('a 15th on a Sunday moves to the Monday after', estimatedTaxDates(2029).find((d) => d.quarter === 1).dueOn, '2029-04-16');
+is('after the September date the next one is in January of the next year', nextTaxDate('2026-09-16'), { quarter: 4, forYear: 2026, dueOn: '2027-01-15' });
+is('on the day itself it is still the next one', nextTaxDate('2027-04-15').dueOn, '2027-04-15');
+is('the day after, it moves on to June', nextTaxDate('2027-04-16').dueOn, '2027-06-15');
+is('days between two dates across a year end', daysBetween('2026-12-14', '2027-01-15'), 32);
 
 console.log(`\n${checks - failures} of ${checks} checks passed`);
 if (failures) process.exit(1);

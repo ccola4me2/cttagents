@@ -14238,6 +14238,114 @@ async function main() {
     'deleting a repeating expense stops it and keeps what it already added', `${ruleGone.status}, ${keptAfter.length} kept`);
   }
 
+  // ----------------------------------- receipts, tax and the year-end files --
+  step('Receipts, tax settings and the year-end export in an advisor\'s own books');
+  {
+    const bookYear = Number(isoDay(0).slice(0, 4));
+    const shop = `Receipt Co ${stamp}`;
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+    const pdf = new TextEncoder().encode('%PDF-1.4\n%%EOF');
+    const sendReceipt = async (cookieJar, expenseId, bytes, type, filename) => {
+      const body = new FormData();
+      body.append('file', new Blob([bytes], { type }), filename);
+      const res = await fetch(`${BASE}/api/books/expenses/${expenseId}/receipt`, {
+        method: 'POST', headers: { ...(cookieJar.header() ? { cookie: cookieJar.header() } : {}) }, body,
+      });
+      return { status: res.status, data: await res.json().catch(() => null) };
+    };
+    const readReceipt = (cookieJar, id) => fetch(`${BASE}/api/books/receipts/${id}`, {
+      headers: { ...(cookieJar.header() ? { cookie: cookieJar.header() } : {}) }, redirect: 'manual',
+    });
+
+    const made = await call(advisor, 'POST', '/api/books/expenses', { spentOn: isoDay(-1), amount: '3.50', category: 'supplies', vendor: shop });
+    const expenseId = made.data?.id;
+    cleanup('the receipt expense', () => call(advisor, 'DELETE', `/api/books/expenses/${expenseId}`));
+    const formula = await call(advisor, 'POST', '/api/books/expenses', { spentOn: isoDay(-1), amount: '1.00', category: 'other', vendor: `=2+2 ${stamp}` });
+    cleanup('the formula expense', () => call(advisor, 'DELETE', `/api/books/expenses/${formula.data?.id}`));
+
+    const kept = await sendReceipt(advisor, expenseId, png, 'image/png', 'till-roll.png');
+    const receiptId = kept.data?.id;
+    check(kept.status === 201 && receiptId, 'a receipt photo is kept with an expense', `status ${kept.status}`);
+    const asPdf = await sendReceipt(advisor, expenseId, pdf, 'application/pdf', 'invoice.pdf');
+    check(asPdf.status === 201, 'and so is a PDF', `status ${asPdf.status}`);
+    const notAReceipt = await sendReceipt(advisor, expenseId, new TextEncoder().encode('<script>alert(1)</script>'), 'image/png', 'evil.png');
+    check(notAReceipt.status === 400, 'but not a file that only calls itself a picture', `status ${notAReceipt.status}`);
+
+    const listed = ((await call(advisor, 'GET', `/api/books?year=${bookYear}`)).data?.expenses || []).find((e) => e.id === expenseId);
+    check((listed?.receipts || []).length === 2 && listed.receipts[0].contentType === 'image/png' && listed.receipts[0].filename === 'till-roll.png',
+      'the expense lists its receipts', JSON.stringify(listed?.receipts));
+
+    const mine = await readReceipt(advisor, receiptId);
+    const mineBytes = new Uint8Array(await mine.arrayBuffer());
+    check(mine.status === 200 && mine.headers.get('content-type') === 'image/png' && mineBytes.length === png.length
+      && /no-store/.test(mine.headers.get('cache-control') || '') && mine.headers.get('x-content-type-options') === 'nosniff',
+    'the advisor reads it back, never cached and never sniffed', `${mine.status} ${mine.headers.get('content-type')}`);
+
+    // Nobody else reads it, or removes it.
+    const ownerRead = await readReceipt(admin, receiptId);
+    const ownerRemove = await call(admin, 'DELETE', `/api/books/receipts/${receiptId}`);
+    const ownerAttach = await sendReceipt(admin, expenseId, png, 'image/png', 'planted.png');
+    const signedOutRead = await readReceipt(jar(), receiptId);
+    check(ownerRead.status === 404 && ownerRemove.status === 404 && ownerAttach.status === 404 && signedOutRead.status === 401,
+      'an owner cannot read, remove or add a receipt, and nobody signed out can read one',
+      JSON.stringify([ownerRead.status, ownerRemove.status, ownerAttach.status, signedOutRead.status]));
+    const seat = await call(admin, 'POST', `/api/admin/act/${advisorId}`, {});
+    if (seat.status === 200) {
+      const inSeatRead = await readReceipt(admin, receiptId);
+      const inSeatExport = await call(admin, 'GET', `/api/books/export?year=${bookYear}`);
+      const inSeatSettings = await call(admin, 'PUT', '/api/books/settings', { setAsidePct: 33, taxReminders: true });
+      await call(admin, 'DELETE', '/api/admin/act');
+      check(inSeatRead.status === 403 && inSeatExport.status === 403 && inSeatSettings.status === 403,
+        'working inside the advisor\'s account opens neither a receipt, the export nor the tax settings',
+        JSON.stringify([inSeatRead.status, inSeatExport.status, inSeatSettings.status]));
+    } else {
+      fail('the owner could not be put in the advisor\'s seat to prove receipts stay shut', `status ${seat.status}`);
+    }
+
+    // The tax side: their own percentage, never ours, kept within reason.
+    cleanup('the tax settings', () => call(advisor, 'PUT', '/api/books/settings', { setAsidePct: 0, taxReminders: false }));
+    const saved = await call(advisor, 'PUT', '/api/books/settings', { setAsidePct: 25, taxReminders: true });
+    check(saved.status === 200 && saved.data?.settings?.setAsidePct === 25 && saved.data?.settings?.taxReminders === true,
+      'the advisor chooses what share to see put aside, and whether the bell mentions payment dates', JSON.stringify(saved.data?.settings));
+    const wild = await call(advisor, 'PUT', '/api/books/settings', { setAsidePct: 99, taxReminders: true });
+    check(wild.data?.settings?.setAsidePct === 60, 'a share above sixty percent is held at sixty', JSON.stringify(wild.data?.settings));
+    await call(advisor, 'PUT', '/api/books/settings', { setAsidePct: 25, taxReminders: true });
+    const withTax = await call(advisor, 'GET', `/api/books?year=${bookYear}`);
+    const net = withTax.data?.totals?.netCents || 0;
+    check(withTax.data?.tax?.setAsideCents === Math.floor((Math.max(0, net) * 25) / 100)
+      && (withTax.data?.tax?.dates || []).length === 4 && withTax.data?.tax?.next?.daysAway >= 0,
+    'the set-aside is their percentage of what is left, and the four payment dates are listed', JSON.stringify(withTax.data?.tax));
+    const adminSets = await call(admin, 'PUT', '/api/books/settings', { setAsidePct: 5, taxReminders: false });
+    cleanup('the owner\'s own tax settings', () => call(admin, 'PUT', '/api/books/settings', { setAsidePct: 0, taxReminders: false }));
+    const stillTheirs = await call(advisor, 'GET', `/api/books?year=${bookYear}`);
+    check(adminSets.status === 200 && stillTheirs.data?.settings?.setAsidePct === 25,
+      'an owner\'s own settings never touch an advisor\'s', JSON.stringify(stillTheirs.data?.settings));
+    const bell = await call(advisor, 'GET', '/api/alerts');
+    const taxItem = (bell.data?.items || []).find((i) => i.kind === 'tax');
+    const near = withTax.data?.tax?.next?.daysAway <= 14;
+    check(bell.status === 200 && Boolean(taxItem) === near,
+      near ? 'within two weeks of a payment date the bell says so' : 'and further off than that the bell says nothing',
+      JSON.stringify([bell.status, taxItem?.title, withTax.data?.tax?.next?.daysAway]));
+
+    // The year-end files.
+    const csv = await call(advisor, 'GET', `/api/books/export?year=${bookYear}`);
+    const csvHead = await fetch(`${BASE}/api/books/export?year=${bookYear}`, { headers: { cookie: advisor.header() } });
+    check(csv.status === 200 && csv.raw.includes('Date,Type,Category,Description,Note,Income,Expense,Miles,Receipts') && csv.raw.includes(shop)
+      && /text\/csv/.test(csvHead.headers.get('content-type') || '') && /attachment/.test(csvHead.headers.get('content-disposition') || ''),
+    'the year can be downloaded as a spreadsheet of every entry', `status ${csv.status}`);
+    check(csv.raw.includes(`'=2+2 ${stamp}`) && !csv.raw.includes(`,=2+2 ${stamp}`),
+      'and a cell that starts like a formula is made text, so a spreadsheet never runs it');
+    const ownerCsv = await call(admin, 'GET', `/api/books/export?year=${bookYear}`);
+    const signedOutCsv = await call(jar(), 'GET', `/api/books/export?year=${bookYear}`);
+    check(ownerCsv.status === 200 && !ownerCsv.raw.includes(shop) && signedOutCsv.status === 401,
+      'an owner\'s download holds their own entries only, and signed out there is none');
+
+    // Taking the expense away takes its receipts with it.
+    const gone = await call(advisor, 'DELETE', `/api/books/expenses/${expenseId}`);
+    const after = await readReceipt(advisor, receiptId);
+    check(gone.status === 200 && after.status === 404, 'deleting an expense deletes its receipts', JSON.stringify([gone.status, after.status]));
+  }
+
   // ---------------------------------------------------------------- tidy --
   step('Clean up');
   await runCleanups();

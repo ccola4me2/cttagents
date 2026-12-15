@@ -22,6 +22,7 @@ import { requireUser, borrowedSeat } from './auth.js';
 import * as db from './db.js';
 import { pushReady, pushTo, devicesFor } from './push.js';
 import { hasFinished, zoneOf } from './appointments.js';
+import { taxReminderItems } from './ledger.js';
 
 /** Midnight UTC on a plain date, as seconds. When a due thing became due. */
 function dayStart(iso) {
@@ -265,6 +266,9 @@ export async function gather(env, user) {
       href: `/app/chat?c=${encodeURIComponent(r.channel_id)}`,
     });
   }
+
+  // An estimated tax payment date coming near, for an advisor who asked for it. Their own books, so only ever theirs.
+  items.push(...await taxReminderItems(env, user, today));
 
   // Newest first, and a cap: a bell is read from the top, and the hundredth
   // line is one nobody will ever reach.

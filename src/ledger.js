@@ -18,7 +18,11 @@
 import { json, badRequest, forbidden, notFound, clean, cleanDate, toCents, uid, now, readJson } from './util.js';
 import { requireUser, borrowedSeat } from './auth.js';
 import { PAYOUT_METHODS } from './payouts.js';
-import { occurrence, mileageCents } from './bookdates.js';
+import {
+  occurrence, mileageCents, estimatedTaxDates, nextTaxDate, daysBetween, addDays,
+} from './bookdates.js';
+import { sniffPicture } from './grouppicture.js';
+import { docsReady } from './documents.js';
 
 export const EXPENSE_CATEGORIES = [
   { key: 'marketing', label: 'Marketing and advertising' },
@@ -59,6 +63,13 @@ const MOST_MILES_TENTHS = 50000;
 // A repeating expense is caught up at most this far in one go, and an advisor keeps a sensible number of them.
 const MOST_CATCH_UP = 800;
 const MOST_RULES = 200;
+// A receipt is a photo or a PDF kept with an expense, in the private bucket and nowhere else.
+const MAX_RECEIPT_BYTES = 5 * 1024 * 1024;
+const MOST_RECEIPTS = 6;
+const RECEIPT_EXT = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'application/pdf': 'pdf' };
+// The most of what is left after expenses that can be asked to be shown as set aside. A figure above this is a slip of the finger.
+const MOST_SET_ASIDE_PCT = 60;
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 function isoDay() {
   return new Date().toISOString().slice(0, 10);
@@ -193,6 +204,22 @@ export async function handleGetBooks(request, env) {
        FROM advisor_recurring_expenses r WHERE r.user_id = ? ORDER BY r.created_at`
   ).bind(user.id).all();
 
+  const { results: receiptRows } = await env.DB.prepare(
+    `SELECT r.id, r.expense_id, r.filename, r.content_type, r.bytes FROM advisor_receipts r
+      WHERE r.user_id = ? AND r.expense_id IN
+        (SELECT e.id FROM advisor_expenses e WHERE e.user_id = ? AND e.spent_on >= ? AND e.spent_on <= ?)
+      ORDER BY r.created_at`
+  ).bind(user.id, user.id, from, to).all();
+  const receiptsOf = new Map();
+  for (const r of receiptRows) {
+    const list = receiptsOf.get(r.expense_id) || [];
+    list.push({ id: r.id, filename: r.filename || 'Receipt', contentType: r.content_type, bytes: r.bytes });
+    receiptsOf.set(r.expense_id, list);
+  }
+  const setting = await env.DB.prepare(
+    'SELECT tax_reminders, set_aside_pct FROM advisor_books_settings WHERE user_id = ?'
+  ).bind(user.id).first();
+
   const months = Array.from({ length: 12 }, (_, i) => ({
     month: `${year}-${pad2(i + 1)}`, commissionCents: 0, otherCents: 0, expenseCents: 0, mileageCents: 0,
   }));
@@ -223,6 +250,9 @@ export async function handleGetBooks(request, env) {
     m.netCents = m.incomeCents - m.expenseCents;
   }
   const expenseCents = typedCents + driveCents;
+  const netCents = commissionCents + otherCents - expenseCents;
+  const setAsidePct = setting ? setting.set_aside_pct : 0;
+  const nextTax = nextTaxDate(today);
 
   return json({
     year,
@@ -232,7 +262,14 @@ export async function handleGetBooks(request, env) {
     totals: {
       commissionCents, otherCents, incomeCents: commissionCents + otherCents, expenseCents,
       typedCents, mileageCents: driveCents, miles: milesTenths / 10,
-      netCents: commissionCents + otherCents - expenseCents,
+      netCents,
+    },
+    settings: { taxReminders: Boolean(setting && setting.tax_reminders), setAsidePct },
+    // Only what the advisor asked to see: the share of what is left after expenses they chose to put aside, never a rate of our own.
+    tax: {
+      setAsideCents: Math.floor((Math.max(0, netCents) * setAsidePct) / 100),
+      next: nextTax ? { ...nextTax, daysAway: daysBetween(today, nextTax.dueOn) } : null,
+      dates: estimatedTaxDates(year).map((d) => ({ ...d, past: d.dueOn < today })),
     },
     months,
     byCategory: [...byCategory.entries()]
@@ -243,7 +280,7 @@ export async function handleGetBooks(request, env) {
       methodLabel: methodLabel[p.method] || '', reference: p.reference || '', trips: p.trips || 0,
     })),
     otherIncome: others.map(incomeOut),
-    expenses: spent.map(expenseOut),
+    expenses: spent.map((r) => ({ ...expenseOut(r), receipts: receiptsOf.get(r.id) || [] })),
     mileage: drives.map(mileageOut),
     lastRateCents: lastRate ? lastRate.rate_tenths / 10 : null,
     recurring: rules.map((r) => ({
@@ -308,8 +345,14 @@ export async function handleUpdateExpense(request, env, id) {
 export async function handleDeleteExpense(request, env, id) {
   const { user, response } = await ownBooks(request, env);
   if (response) return response;
+  const { results: files } = await env.DB.prepare(
+    'SELECT r2_key FROM advisor_receipts WHERE expense_id = ? AND user_id = ?'
+  ).bind(id, user.id).all();
   const done = await env.DB.prepare('DELETE FROM advisor_expenses WHERE id = ? AND user_id = ?').bind(id, user.id).run();
   if (!done.meta || !done.meta.changes) return notFound('That expense was not found.');
+  // The receipts go with the expense they belonged to, from the bucket as well as the list.
+  if (docsReady(env)) for (const f of files || []) await env.DOCS.delete(f.r2_key).catch(() => {});
+  await env.DB.prepare('DELETE FROM advisor_receipts WHERE expense_id = ? AND user_id = ?').bind(id, user.id).run();
   return json({ ok: true });
 }
 
@@ -457,4 +500,185 @@ export async function handleDeleteRecurring(request, env, id) {
   if (!done.meta || !done.meta.changes) return notFound('That repeating expense was not found.');
   await env.DB.prepare('UPDATE advisor_expenses SET recurring_id = NULL WHERE recurring_id = ? AND user_id = ?').bind(id, user.id).run();
   return json({ ok: true });
+}
+
+// ------------------------------------------------------------- receipts --
+
+/** What a file is, from its first bytes: one of the four pictures, or a PDF. Null for anything else. */
+function sniffReceipt(bytes) {
+  const picture = sniffPicture(bytes);
+  if (picture) return picture;
+  if (bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46) return 'application/pdf';
+  return null;
+}
+
+/** POST /api/books/expenses/:id/receipt : a multipart upload with the receipt as "file". */
+export async function handleAddBookReceipt(request, env, expenseId) {
+  const { user, response } = await ownBooks(request, env);
+  if (response) return response;
+  const expense = await env.DB.prepare('SELECT id FROM advisor_expenses WHERE id = ? AND user_id = ?').bind(expenseId, user.id).first();
+  if (!expense) return notFound('That expense was not found.');
+  if (!docsReady(env)) return badRequest('File storage is not set up yet, so a receipt cannot be kept.');
+
+  let form;
+  try { form = await request.formData(); } catch { form = null; }
+  const file = form && form.get('file');
+  if (!file || typeof file === 'string' || !file.arrayBuffer) return badRequest('Choose a photo or a PDF of the receipt.');
+  if (!file.size) return badRequest('That file is empty.');
+  if (file.size > MAX_RECEIPT_BYTES) {
+    return badRequest(`That file is ${(file.size / 1048576).toFixed(1)} MB. The limit is 5 MB.`);
+  }
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const type = sniffReceipt(bytes);
+  if (!type) return badRequest('A receipt has to be a JPEG, PNG, WebP or GIF picture, or a PDF.');
+
+  const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM advisor_receipts WHERE expense_id = ? AND user_id = ?').bind(expenseId, user.id).first();
+  if ((count && count.n) >= MOST_RECEIPTS) return badRequest(`An expense holds ${MOST_RECEIPTS} receipts at most.`);
+
+  const id = uid();
+  const key = `${user.id}/books/${expenseId}/${id}.${RECEIPT_EXT[type]}`;
+  await env.DOCS.put(key, bytes, { httpMetadata: { contentType: type } });
+  await env.DB.prepare(
+    `INSERT INTO advisor_receipts (id, user_id, expense_id, r2_key, filename, content_type, bytes, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  ).bind(id, user.id, expenseId, key, clean(file.name, 120) || 'Receipt', type, bytes.length, now()).run();
+  return json({ ok: true, id }, 201);
+}
+
+/** GET /api/books/receipts/:id : the file, to the advisor it belongs to and nobody else. It has no address that works without signing in. */
+export async function handleGetBookReceipt(request, env, id) {
+  const { user, response } = await ownBooks(request, env);
+  if (response) return response;
+  const row = await env.DB.prepare(
+    'SELECT r2_key, filename, content_type FROM advisor_receipts WHERE id = ? AND user_id = ?'
+  ).bind(id, user.id).first();
+  if (!row || !docsReady(env)) return notFound('That receipt was not found.');
+  const object = await env.DOCS.get(row.r2_key);
+  if (!object) return notFound('That receipt was not found.');
+  const name = String(row.filename || 'receipt').replace(/[^\w.\- ]+/g, '_').slice(0, 80);
+  return new Response(object.body, {
+    headers: {
+      'content-type': row.content_type,
+      'content-disposition': `inline; filename="${name}"`,
+      'cache-control': 'private, no-store',
+      'x-content-type-options': 'nosniff',
+    },
+  });
+}
+
+export async function handleDeleteBookReceipt(request, env, id) {
+  const { user, response } = await ownBooks(request, env);
+  if (response) return response;
+  const row = await env.DB.prepare('SELECT r2_key FROM advisor_receipts WHERE id = ? AND user_id = ?').bind(id, user.id).first();
+  if (!row) return notFound('That receipt was not found.');
+  if (docsReady(env)) await env.DOCS.delete(row.r2_key).catch(() => {});
+  await env.DB.prepare('DELETE FROM advisor_receipts WHERE id = ? AND user_id = ?').bind(id, user.id).run();
+  return json({ ok: true });
+}
+
+// ------------------------------------------------------------------ tax --
+
+/** PUT /api/books/settings : whether the bell mentions estimated payment dates, and the share to show as set aside. */
+export async function handleSaveBookSettings(request, env) {
+  const { user, response } = await ownBooks(request, env);
+  if (response) return response;
+  const body = await readJson(request);
+  const pct = Math.round(Number(body.setAsidePct));
+  const setAside = Number.isFinite(pct) ? Math.max(0, Math.min(MOST_SET_ASIDE_PCT, pct)) : 0;
+  const reminders = body.taxReminders === true || body.taxReminders === 'true' || body.taxReminders === 1 || body.taxReminders === '1' ? 1 : 0;
+  await env.DB.prepare(
+    `INSERT INTO advisor_books_settings (user_id, tax_reminders, set_aside_pct, updated_at) VALUES (?, ?, ?, ?)
+     ON CONFLICT (user_id) DO UPDATE SET tax_reminders = excluded.tax_reminders, set_aside_pct = excluded.set_aside_pct,
+       updated_at = excluded.updated_at`
+  ).bind(user.id, reminders, setAside, now()).run();
+  return json({ ok: true, settings: { taxReminders: Boolean(reminders), setAsidePct: setAside } });
+}
+
+const sayDay = (iso) => `${MONTHS[Number(iso.slice(5, 7)) - 1]} ${Number(iso.slice(8, 10))}`;
+
+/**
+ * What the bell says about the next estimated tax payment, for an advisor who asked for it: from two weeks before until the day.
+ * Never for somebody working inside their account, so nothing about it reaches anybody else. The bell is built to survive a
+ * failing read, so a failure here is a missing reminder and not a missing bell.
+ */
+export async function taxReminderItems(env, user, today) {
+  if (borrowedSeat(user)) return [];
+  const row = await env.DB.prepare('SELECT tax_reminders FROM advisor_books_settings WHERE user_id = ?').bind(user.id).first()
+    .catch(() => null);
+  if (!row || !row.tax_reminders) return [];
+  const next = nextTaxDate(today);
+  if (!next) return [];
+  const away = daysBetween(today, next.dueOn);
+  if (away > 14) return [];
+  return [{
+    id: `tax:${next.dueOn}`,
+    kind: 'tax',
+    at: Math.floor(Date.parse(`${addDays(next.dueOn, -14)}T00:00:00Z`) / 1000),
+    title: `Estimated tax payment date: ${sayDay(next.dueOn)}`,
+    detail: away === 0 ? 'Today, if you make estimated payments' : `In ${away} day${away === 1 ? '' : 's'}, if you make estimated payments`,
+    late: false,
+    href: '/app/books',
+  }];
+}
+
+// --------------------------------------------------------------- export --
+
+/** A cell that a spreadsheet will not run: anything starting with = + - @ or a control character is made text. */
+function cell(value) {
+  let t = String(value ?? '');
+  if (/^[=+\-@\t\r]/.test(t)) t = `'${t}`;
+  return /[",\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+}
+const dollars = (cents) => (cents / 100).toFixed(2);
+
+/** GET /api/books/export?year= : every entry of the year as one CSV for an accountant, income and expense in their own columns. */
+export async function handleExportBooks(request, env) {
+  const { user, response } = await ownBooks(request, env);
+  if (response) return response;
+  const today = isoDay();
+  const year = yearOf(new URL(request.url).searchParams.get('year'), today);
+  const from = `${year}-01-01`;
+  const to = `${year}-12-31`;
+  const methodLabel = Object.fromEntries(PAYOUT_METHODS.map((m) => [m.key, m.label]));
+
+  const { results: payouts } = await env.DB.prepare(
+    `SELECT paid_on, amount_cents, method, reference FROM advisor_payouts
+      WHERE user_id = ? AND paid_on >= ? AND paid_on <= ?`
+  ).bind(user.id, from, to).all();
+  const { results: others } = await env.DB.prepare(
+    `SELECT received_on, amount_cents, source, note FROM advisor_other_income
+      WHERE user_id = ? AND received_on >= ? AND received_on <= ?`
+  ).bind(user.id, from, to).all();
+  const { results: spent } = await env.DB.prepare(
+    `SELECT e.spent_on, e.amount_cents, e.category, e.vendor, e.note,
+            (SELECT COUNT(*) FROM advisor_receipts r WHERE r.expense_id = e.id AND r.user_id = e.user_id) AS receipts
+       FROM advisor_expenses e WHERE e.user_id = ? AND e.spent_on >= ? AND e.spent_on <= ?`
+  ).bind(user.id, from, to).all();
+  const { results: drives } = await env.DB.prepare(
+    `SELECT driven_on, miles_x10, rate_tenths, purpose, route FROM advisor_mileage
+      WHERE user_id = ? AND driven_on >= ? AND driven_on <= ?`
+  ).bind(user.id, from, to).all();
+
+  const rows = [];
+  for (const p of payouts) {
+    rows.push([p.paid_on, 'Commission paid', 'Commission', [methodLabel[p.method], p.reference].filter(Boolean).join(' '), '', dollars(p.amount_cents), '', '', '']);
+  }
+  for (const o of others) rows.push([o.received_on, 'Other income', 'Other income', o.source, o.note || '', dollars(o.amount_cents), '', '', '']);
+  for (const e of spent) {
+    rows.push([e.spent_on, 'Expense', CATEGORY_LABEL[e.category] || 'Other', e.vendor || '', e.note || '', '', dollars(e.amount_cents), '', e.receipts || '']);
+  }
+  for (const m of drives) {
+    rows.push([m.driven_on, 'Mileage', 'Mileage', m.purpose, [m.route, `${m.rate_tenths / 10} cents per mile`].filter(Boolean).join(', '),
+      '', dollars(mileageCents(m.miles_x10, m.rate_tenths)), m.miles_x10 / 10, '']);
+  }
+  rows.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : String(a[1]).localeCompare(String(b[1]))));
+  const csv = [['Date', 'Type', 'Category', 'Description', 'Note', 'Income', 'Expense', 'Miles', 'Receipts'], ...rows]
+    .map((r) => r.map(cell).join(',')).join('\r\n');
+  return new Response(`﻿${csv}\r\n`, {
+    headers: {
+      'content-type': 'text/csv; charset=utf-8',
+      'content-disposition': `attachment; filename="income-and-expenses-${year}.csv"`,
+      'cache-control': 'private, no-store',
+    },
+  });
 }

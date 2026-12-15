@@ -15,6 +15,13 @@
   .cat-row { display: grid; grid-template-columns: minmax(0, 14rem) 1fr auto; gap: .8rem; align-items: center; padding: .35rem 0; font-size: .875rem; }
   .cat-bar { background: var(--navy-50); border-radius: 999px; height: .55rem; overflow: hidden; }
   .cat-bar span { display: block; height: 100%; background: var(--coral-400); border-radius: 999px; }
+  .receipts { margin-top: .35rem; font-size: .8rem; display: flex; flex-wrap: wrap; gap: .3rem .8rem; align-items: center; }
+  .receipts a { color: var(--navy-700); }
+  .receipts .x { background: none; border: 0; cursor: pointer; color: var(--ink-400); font-size: 1rem; line-height: 1; padding: 0 .2rem; }
+  .receipts .x:hover { color: var(--red-600); }
+  .attach { cursor: pointer; color: var(--teal-600, var(--navy-700)); text-decoration: underline; }
+  .attach input { display: none; }
+  .tools { display: flex; gap: .6rem; flex-wrap: wrap; margin-bottom: 1rem; }
   tfoot td { font-weight: 700; color: var(--navy-800); border-top: 2px solid var(--navy-100); }
   .neg { color: var(--red-600); }
   .field-row-3 { display: grid; gap: 1rem; grid-template-columns: 1fr 1fr 1.4fr; }
@@ -38,7 +45,9 @@
         <button class="tab" role="tab" data-tab="mileage">Mileage</button>
         <button class="tab" role="tab" data-tab="income">Income</button>
         <button class="tab" role="tab" data-tab="months">By month</button>
+        <button class="tab" role="tab" data-tab="tax">Tax</button>
       </div>
+      <div class="tools" id="tools"></div>
       <div id="panel"></div>
     </div>
   </div>
@@ -169,7 +178,10 @@ function expensesTab() {
       <tbody>${d.expenses.map((x) => `<tr>
         <td>${esc(dateFmt(x.spentOn))}</td>
         <td>${esc(x.categoryLabel)}</td>
-        <td><span class="name">${esc(x.vendor)}</span>${x.recurringId ? ' <span class="muted">repeating</span>' : ''}${x.note ? `<div class="muted">${esc(x.note)}</div>` : ''}</td>
+        <td><span class="name">${esc(x.vendor)}</span>${x.recurringId ? ' <span class="muted">repeating</span>' : ''}${x.note ? `<div class="muted">${esc(x.note)}</div>` : ''}
+          <div class="receipts">${x.receipts.map((r) => `<span><a href="/api/books/receipts/${encodeURIComponent(r.id)}" target="_blank" rel="noopener">${esc(r.filename)}</a>
+            <button class="x" type="button" title="Remove this receipt" aria-label="Remove this receipt" data-delete-receipt="${esc(r.id)}">&times;</button></span>`).join('')}
+            ${x.receipts.length < 6 ? `<label class="attach">${x.receipts.length ? 'Add another receipt' : 'Attach a receipt'}<input type="file" accept="image/*,application/pdf" data-receipt-for="${esc(x.id)}"></label>` : ''}</div></td>
         <td class="num">${money(x.amountCents)}</td>
         <td class="row-actions"><button class="btn btn-ghost btn-sm" data-edit-expense="${esc(x.id)}">Change</button>
           <button class="btn btn-danger btn-sm" data-delete-expense="${esc(x.id)}">Delete</button></td></tr>`).join('')}</tbody>
@@ -279,11 +291,56 @@ function monthsTab() {
         <td class="num">${money(t.expenseCents)}</td><td class="num">${signed(t.netCents)}</td></tr></tfoot></table></div></section>`;
 }
 
+function tools() {
+  $('tools').innerHTML = `<a class="btn btn-ghost btn-sm" href="/api/books/export?year=${encodeURIComponent(d.year)}">Download ${d.year} as a spreadsheet (CSV)</a>
+    <a class="btn btn-ghost btn-sm" href="/app/books-summary?year=${encodeURIComponent(d.year)}" target="_blank" rel="noopener">Year-end summary to print</a>`;
+}
+
+function taxTab() {
+  const t = d.tax;
+  const when = (iso) => esc(dateFmt(iso));
+  const next = t.next ? `<p style="margin:0 0 1rem;"><strong>${when(t.next.dueOn)}</strong> is the next estimated payment date, in ${t.next.daysAway} day${t.next.daysAway === 1 ? '' : 's'}${t.next.daysAway === 0 ? ' (today)' : ''}.</p>` : '';
+  return `<section class="card" style="margin-bottom:1.2rem;"><div class="card-head"><h2>Estimated payment dates</h2></div>
+    <div class="card-pad">${next}
+      <div class="table-wrap"><table><thead><tr><th>Payment for</th><th>Due</th></tr></thead><tbody>${t.dates.map((x) => `<tr>
+        <td>${x.quarter === 1 ? 'January to March' : x.quarter === 2 ? 'April and May' : x.quarter === 3 ? 'June to August' : `September to December ${x.forYear}`}</td>
+        <td>${when(x.dueOn)}${x.past ? ' <span class="muted">passed</span>' : ''}</td></tr>`).join('')}</tbody></table></div>
+      <p class="field-hint">These are the usual federal dates for people who pay tax on their own income. A date that falls on a weekend moves to the Monday after.
+        Holidays are not allowed for, and your state may have its own. Whether you make estimated payments, and how much, is a question for your accountant.</p></div></section>
+    <section class="card"><div class="card-head"><h2>What you want to see</h2></div>
+    <form id="settings-form" class="card-pad">
+      <div class="notice notice-error" hidden></div>
+      <div class="notice notice-ok" id="settings-saved" hidden>Saved.</div>
+      <div class="field"><label for="setAsidePct">Share of what is left after expenses to show as put aside (percent)</label>
+        <input id="setAsidePct" name="setAsidePct" type="number" min="0" max="60" step="1" style="max-width:8rem;" value="${esc(String(d.settings.setAsidePct || ''))}" placeholder="0">
+        <p class="field-hint">Your own figure, not ours: the portal does not know your tax rate. Leave it at nothing to hide this. It is only a sum of your records,
+          and it is not tax advice.</p></div>
+      ${d.settings.setAsidePct ? `<p style="margin:0 0 1rem;">At ${d.settings.setAsidePct}%, that is <strong>${money(t.setAsideCents)}</strong> of the ${money(Math.max(0, d.totals.netCents))} left after expenses so far in ${d.year}.</p>` : ''}
+      <div class="field"><label><input type="checkbox" name="taxReminders" value="1" ${d.settings.taxReminders ? 'checked' : ''}> Mention an estimated payment date in the bell, for the two weeks before it</label></div>
+      <button class="btn btn-primary" type="submit">Save</button>
+    </form></section>`;
+}
+
 function render() {
   stats();
+  tools();
   for (const b of document.querySelectorAll('#tabs .tab')) b.setAttribute('aria-selected', String(b.dataset.tab === tab));
-  $('panel').innerHTML = tab === 'income' ? incomeTab() : tab === 'months' ? monthsTab() : tab === 'mileage' ? mileageTab() : expensesTab();
+  $('panel').innerHTML = tab === 'income' ? incomeTab() : tab === 'months' ? monthsTab() : tab === 'mileage' ? mileageTab() : tab === 'tax' ? taxTab() : expensesTab();
   wire();
+}
+
+/** A photo from a phone is several megabytes. Scaled to 2000 pixels on its longest side and saved as a JPEG it is a few hundred kilobytes and as readable. */
+async function receiptFile(file) {
+  if (file.type === 'application/pdf' || !file.type.startsWith('image/')) return file;
+  let bitmap;
+  try { bitmap = await window.createImageBitmap(file); } catch { return file; }
+  const scale = Math.min(1, 2000 / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(bitmap.width * scale);
+  canvas.height = Math.round(bitmap.height * scale);
+  canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85));
+  return blob ? new File([blob], (file.name || 'receipt').replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg' }) : file;
 }
 
 function wire() {
@@ -326,6 +383,33 @@ function wire() {
 
   for (const b of document.querySelectorAll('[data-edit-expense]')) {
     b.addEventListener('click', () => { editing = { kind: 'expense', id: b.dataset.editExpense }; render(); $('expense-form').scrollIntoView({ block: 'center' }); });
+  }
+  const sf = $('settings-form');
+  if (sf) onSubmit(sf, async (values) => {
+    await api('/api/books/settings', { method: 'PUT', body: { setAsidePct: values.setAsidePct, taxReminders: values.taxReminders === '1' } });
+    await load();
+    const ok = $('settings-saved');
+    if (ok) { ok.hidden = false; setTimeout(() => { ok.hidden = true; }, 2500); }
+  });
+  for (const input of document.querySelectorAll('[data-receipt-for]')) {
+    input.addEventListener('change', async () => {
+      const file = input.files[0];
+      if (!file) return;
+      try {
+        const form = new FormData();
+        form.append('file', await receiptFile(file));
+        const res = await fetch(`/api/books/expenses/${encodeURIComponent(input.dataset.receiptFor)}/receipt`, { method: 'POST', body: form, credentials: 'same-origin' });
+        if (!res.ok) { const body = await res.json().catch(() => ({})); throw new Error(body.error || 'That receipt could not be kept.'); }
+        await load();
+      } catch (err) { showError($('err'), err); }
+    });
+  }
+  for (const b of document.querySelectorAll('[data-delete-receipt]')) {
+    b.addEventListener('click', async () => {
+      if (!confirm('Remove this receipt? The file is deleted and this cannot be undone.')) return;
+      try { await api(`/api/books/receipts/${encodeURIComponent(b.dataset.deleteReceipt)}`, { method: 'DELETE' }); await load(); }
+      catch (err) { showError($('err'), err); }
+    });
   }
   for (const b of document.querySelectorAll('[data-edit-mileage]')) {
     b.addEventListener('click', () => { editing = { kind: 'mileage', id: b.dataset.editMileage }; render(); $('mileage-form').scrollIntoView({ block: 'center' }); });

@@ -404,6 +404,11 @@ import {
   handleAddRecurring,
   handleUpdateRecurring,
   handleDeleteRecurring,
+  handleAddBookReceipt,
+  handleGetBookReceipt,
+  handleDeleteBookReceipt,
+  handleSaveBookSettings,
+  handleExportBooks,
 } from './ledger.js';
 import {
   handleListCommissions,
@@ -574,6 +579,7 @@ const PAGE_FILES = {
   '/app/supplier-specials': '/app/supplier-specials.html',
   '/app/goals': '/app/goals.html',
   '/app/books': '/app/books.html',
+  '/app/books-summary': '/app/books-summary.html',
   '/app/commissions': '/app/commissions.html',
   '/app/reservations': '/app/reservations.html',
   '/app/reservation': '/app/reservation.html',
@@ -919,6 +925,8 @@ async function routeApi(request, env, path, method) {
   const bookingStatusMatch = path.match(/^\/api\/bookings\/([^/]+)\/status$/);
   const expenseMatch = path.match(/^\/api\/books\/expenses\/([^/]+)$/);
   const incomeMatch = path.match(/^\/api\/books\/income\/([^/]+)$/);
+  const bookReceiptUploadMatch = path.match(/^\/api\/books\/expenses\/([^/]+)\/receipt$/);
+  const bookReceiptMatch = path.match(/^\/api\/books\/receipts\/([^/]+)$/);
   const mileageMatch = path.match(/^\/api\/books\/mileage\/([^/]+)$/);
   const recurringMatch = path.match(/^\/api\/books\/recurring\/([^/]+)$/);
   const cancelReasonMatch = path.match(/^\/api\/bookings\/([^/]+)\/cancel-reason$/);
@@ -1541,6 +1549,11 @@ async function routeApi(request, env, path, method) {
   if (path === '/api/books/income' && method === 'POST') return handleAddIncome(request, env);
   if (incomeMatch && method === 'PUT') return handleUpdateIncome(request, env, incomeMatch[1]);
   if (incomeMatch && method === 'DELETE') return handleDeleteIncome(request, env, incomeMatch[1]);
+  if (bookReceiptUploadMatch && method === 'POST') return handleAddBookReceipt(request, env, bookReceiptUploadMatch[1]);
+  if (bookReceiptMatch && method === 'GET') return handleGetBookReceipt(request, env, bookReceiptMatch[1]);
+  if (bookReceiptMatch && method === 'DELETE') return handleDeleteBookReceipt(request, env, bookReceiptMatch[1]);
+  if (path === '/api/books/settings' && method === 'PUT') return handleSaveBookSettings(request, env);
+  if (path === '/api/books/export' && method === 'GET') return handleExportBooks(request, env);
   if (path === '/api/books/mileage' && method === 'POST') return handleAddMileage(request, env);
   if (mileageMatch && method === 'PUT') return handleUpdateMileage(request, env, mileageMatch[1]);
   if (mileageMatch && method === 'DELETE') return handleDeleteMileage(request, env, mileageMatch[1]);
