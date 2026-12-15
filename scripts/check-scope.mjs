@@ -40,7 +40,10 @@ const SCHEMA = schemaFromMigrations(ROOT);
 const OWNED = new Set([
   'bookings', 'booking_payments', 'booking_pricing', 'quote_options', 'penalty_tiers', 'documents', 'components', 'travellers',
   'amenities', 'tasks', 'client_credits', 'clients', 'travel_groups', 'vendors',
-  'goals', 'user_prefs', 'commission_statements', 'commission_receipts',
+  'goals', 'user_prefs',
+  // An advisor's own expenses and the income that did not come through the portal. Theirs alone, and not even an owner reads them:
+  // every statement names user_id, the handlers take it from the session and refuse a session working inside somebody's account.
+  'advisor_expenses', 'advisor_other_income', 'commission_statements', 'commission_receipts',
   // What the agency paid the advisor, and which reservations it covered.
   // Theirs to read and nobody's to write but an owner's, which the handlers
   // enforce with requireAdmin on top of these predicates.

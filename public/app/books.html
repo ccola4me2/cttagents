@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Income and expenses | CTT Agent Portal</title>
+<meta name="robots" content="noindex, nofollow">
+<link rel="icon" href="/logo-mark.png" type="image/png">
+<link rel="stylesheet" href="/css/app.css">
+<style>
+  .private { display: flex; gap: .6rem; align-items: flex-start; }
+  .private strong { color: var(--navy-800); }
+  .row-actions { white-space: nowrap; text-align: right; }
+  .row-actions .btn { margin-left: .3rem; }
+  .cat-row { display: grid; grid-template-columns: minmax(0, 14rem) 1fr auto; gap: .8rem; align-items: center; padding: .35rem 0; font-size: .875rem; }
+  .cat-bar { background: var(--navy-50); border-radius: 999px; height: .55rem; overflow: hidden; }
+  .cat-bar span { display: block; height: 100%; background: var(--coral-400); border-radius: 999px; }
+  tfoot td { font-weight: 700; color: var(--navy-800); border-top: 2px solid var(--navy-100); }
+  .neg { color: var(--red-600); }
+  .field-row-3 { display: grid; gap: 1rem; grid-template-columns: 1fr 1fr 1.4fr; }
+  @media (max-width: 640px) { .field-row-3 { grid-template-columns: 1fr; } .cat-row { grid-template-columns: 1fr auto; } .cat-bar { display: none; } }
+</style>
+</head>
+<body>
+<div class="shell">
+  <aside class="sidebar" id="sidebar"></aside>
+  <div class="main">
+    <header class="topbar">
+      <div><h1>Income and expenses</h1>
+        <p class="sub">Your own books. Private to you: nobody at the agency can open this, owners included.</p></div>
+      <select id="year" aria-label="Year" style="width:auto;"></select>
+    </header>
+    <div class="content">
+      <div id="err"></div>
+      <section id="stats" class="stat-grid" style="margin-bottom:1.2rem;"></section>
+      <div class="tabs" id="tabs" role="tablist">
+        <button class="tab" role="tab" data-tab="expenses">Expenses</button>
+        <button class="tab" role="tab" data-tab="income">Income</button>
+        <button class="tab" role="tab" data-tab="months">By month</button>
+      </div>
+      <div id="panel"></div>
+    </div>
+  </div>
+</div>
+
+<script type="module">
+import { api, mountShell, esc, money, dateFmt, showError, onSubmit } from '/js/app.js';
+await mountShell();
+
+const $ = (id) => document.getElementById(id);
+const yearSelect = $('year');
+const thisYear = new Date().getFullYear();
+for (const y of [thisYear + 1, thisYear, thisYear - 1, thisYear - 2, thisYear - 3]) {
+  const opt = document.createElement('option');
+  opt.value = String(y);
+  opt.textContent = String(y);
+  if (y === thisYear) opt.selected = true;
+  yearSelect.appendChild(opt);
+}
+
+let d = null;
+let tab = 'expenses';
+// What is being corrected, if anything: { kind: 'expense' | 'income', id }.
+let editing = null;
+
+const plain = (cents) => (cents / 100).toFixed(2);
+const signed = (cents) => `<span class="${cents < 0 ? 'neg' : ''}">${money(cents)}</span>`;
+
+function stats() {
+  const t = d.totals;
+  $('stats').innerHTML = `
+    <div class="stat"><p class="label">Commission paid to you</p><p class="value">${money(t.commissionCents)}</p>
+      <p class="stat-note">from the agency, counted the day it was paid</p></div>
+    <div class="stat"><p class="label">Other income</p><p class="value">${money(t.otherCents)}</p>
+      <p class="stat-note">what you entered yourself</p></div>
+    <div class="stat"><p class="label">Expenses</p><p class="value">${money(t.expenseCents)}</p>
+      <p class="stat-note">${d.expenses.length} ${d.expenses.length === 1 ? 'entry' : 'entries'}</p></div>
+    <div class="stat"><p class="label">Left after expenses</p><p class="value">${signed(t.netCents)}</p>
+      <p class="stat-note">income less expenses, before tax</p></div>`;
+}
+
+function expenseForm() {
+  const e = editing && editing.kind === 'expense' ? d.expenses.find((x) => x.id === editing.id) : null;
+  return `<section class="card" style="margin-bottom:1.2rem;">
+    <div class="card-head"><h2>${e ? 'Change this expense' : 'Add an expense'}</h2></div>
+    <form id="expense-form" class="card-pad">
+      <div class="notice notice-error" hidden></div>
+      <div class="field-row-3">
+        <div class="field"><label for="spentOn">Date</label>
+          <input id="spentOn" name="spentOn" type="date" required value="${esc(e ? e.spentOn : d.today)}"></div>
+        <div class="field"><label for="amount">Amount (USD)</label>
+          <input id="amount" name="amount" inputmode="decimal" required placeholder="42.50" autocomplete="off" value="${e ? plain(e.amountCents) : ''}"></div>
+        <div class="field"><label for="category">What it was for</label>
+          <select id="category" name="category">${d.categories.map((c) =>
+    `<option value="${esc(c.key)}"${e && e.category === c.key ? ' selected' : ''}>${esc(c.label)}</option>`).join('')}</select></div>
+      </div>
+      <div class="field-row">
+        <div class="field"><label for="vendor">Paid to</label>
+          <input id="vendor" name="vendor" maxlength="120" placeholder="Shell, Canva, the hotel" value="${esc(e ? e.vendor : '')}"></div>
+        <div class="field"><label for="note">Note</label>
+          <input id="note" name="note" maxlength="500" placeholder="Anything to remember it by" value="${esc(e ? e.note : '')}"></div>
+      </div>
+      <button class="btn btn-primary" type="submit">${e ? 'Save changes' : 'Add expense'}</button>
+      ${e ? '<button class="btn btn-ghost" type="button" id="cancel-edit">Cancel</button>' : ''}
+    </form></section>`;
+}
+
+function categories() {
+  if (!d.byCategory.length) return '';
+  const top = d.byCategory[0].cents || 1;
+  return `<section class="card" style="margin-bottom:1.2rem;">
+    <div class="card-head"><h2>Where it went</h2></div>
+    <div class="card-pad">${d.byCategory.map((c) => `<div class="cat-row"><span>${esc(c.label)}</span>
+      <div class="cat-bar"><span style="width:${Math.max(2, Math.round(c.cents / top * 100))}%"></span></div>
+      <strong>${money(c.cents)}</strong></div>`).join('')}</div></section>`;
+}
+
+function expensesTab() {
+  const rows = d.expenses.length ? `<div class="table-wrap"><table>
+      <thead><tr><th>Date</th><th>What it was for</th><th>Paid to</th><th class="num">Amount</th><th></th></tr></thead>
+      <tbody>${d.expenses.map((x) => `<tr>
+        <td>${esc(dateFmt(x.spentOn))}</td>
+        <td>${esc(x.categoryLabel)}</td>
+        <td><span class="name">${esc(x.vendor)}</span>${x.note ? `<div class="muted">${esc(x.note)}</div>` : ''}</td>
+        <td class="num">${money(x.amountCents)}</td>
+        <td class="row-actions"><button class="btn btn-ghost btn-sm" data-edit-expense="${esc(x.id)}">Change</button>
+          <button class="btn btn-danger btn-sm" data-delete-expense="${esc(x.id)}">Delete</button></td></tr>`).join('')}</tbody>
+      </table></div>`
+    : '<div class="empty">No expenses entered for this year yet. Fuel, marketing, supplies, FAM trips, meetings and trade shows all go here.</div>';
+  return `${expenseForm()}${categories()}<section class="card"><div class="card-head"><h2>Expenses in ${d.year}</h2></div>${rows}</section>`;
+}
+
+function incomeForm() {
+  const e = editing && editing.kind === 'income' ? d.otherIncome.find((x) => x.id === editing.id) : null;
+  return `<section class="card" style="margin-bottom:1.2rem;">
+    <div class="card-head"><h2>${e ? 'Change this income' : 'Add other income'}</h2></div>
+    <form id="income-form" class="card-pad">
+      <div class="notice notice-error" hidden></div>
+      <p class="field-hint" style="margin:0 0 1rem;">Commission paid by the agency appears on its own, so leave it out. This is for everything
+        else: a speaking fee, a referral payment, a vendor bonus paid straight to you.</p>
+      <div class="field-row-3">
+        <div class="field"><label for="receivedOn">Date</label>
+          <input id="receivedOn" name="receivedOn" type="date" required value="${esc(e ? e.receivedOn : d.today)}"></div>
+        <div class="field"><label for="iamount">Amount (USD)</label>
+          <input id="iamount" name="amount" inputmode="decimal" required placeholder="250.00" autocomplete="off" value="${e ? plain(e.amountCents) : ''}"></div>
+        <div class="field"><label for="source">Where it came from</label>
+          <input id="source" name="source" required maxlength="120" placeholder="Speaking fee" value="${esc(e ? e.source : '')}"></div>
+      </div>
+      <div class="field"><label for="inote">Note</label>
+        <input id="inote" name="note" maxlength="500" value="${esc(e ? e.note : '')}"></div>
+      <button class="btn btn-primary" type="submit">${e ? 'Save changes' : 'Add income'}</button>
+      ${e ? '<button class="btn btn-ghost" type="button" id="cancel-edit">Cancel</button>' : ''}
+    </form></section>`;
+}
+
+function incomeTab() {
+  const payouts = d.payouts.length ? `<div class="table-wrap"><table>
+      <thead><tr><th>Paid on</th><th>How</th><th>Reservations</th><th class="num">Amount</th></tr></thead>
+      <tbody>${d.payouts.map((p) => `<tr><td>${esc(dateFmt(p.paidOn))}</td><td>${esc(p.methodLabel)}${p.reference ? ` <span class="muted">${esc(p.reference)}</span>` : ''}</td>
+        <td>${p.trips || ''}</td><td class="num">${money(p.amountCents)}</td></tr>`).join('')}</tbody>
+      <tfoot><tr><td colspan="3">Total commission paid</td><td class="num">${money(d.totals.commissionCents)}</td></tr></tfoot></table></div>`
+    : '<div class="empty">No commission has been paid to you in this year yet.</div>';
+  const others = d.otherIncome.length ? `<div class="table-wrap"><table>
+      <thead><tr><th>Date</th><th>Where it came from</th><th class="num">Amount</th><th></th></tr></thead>
+      <tbody>${d.otherIncome.map((x) => `<tr><td>${esc(dateFmt(x.receivedOn))}</td>
+        <td><span class="name">${esc(x.source)}</span>${x.note ? `<div class="muted">${esc(x.note)}</div>` : ''}</td>
+        <td class="num">${money(x.amountCents)}</td>
+        <td class="row-actions"><button class="btn btn-ghost btn-sm" data-edit-income="${esc(x.id)}">Change</button>
+          <button class="btn btn-danger btn-sm" data-delete-income="${esc(x.id)}">Delete</button></td></tr>`).join('')}</tbody></table></div>`
+    : '<div class="empty">Nothing entered by you for this year.</div>';
+  return `<section class="card" style="margin-bottom:1.2rem;"><div class="card-head"><h2>Commission paid to you</h2>
+      <span class="muted" style="font-size:.8rem;">from the agency, read from what was recorded as paid</span></div>${payouts}</section>
+    ${incomeForm()}
+    <section class="card"><div class="card-head"><h2>Other income</h2></div>${others}</section>`;
+}
+
+function monthsTab() {
+  const names = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const t = d.totals;
+  return `<section class="card"><div class="card-head"><h2>${d.year}, month by month</h2></div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Month</th><th class="num">Commission</th><th class="num">Other income</th><th class="num">Expenses</th><th class="num">Left</th></tr></thead>
+      <tbody>${d.months.map((m, i) => `<tr><td>${names[i]}</td><td class="num">${money(m.commissionCents)}</td>
+        <td class="num">${money(m.otherCents)}</td><td class="num">${money(m.expenseCents)}</td><td class="num">${signed(m.netCents)}</td></tr>`).join('')}</tbody>
+      <tfoot><tr><td>Total</td><td class="num">${money(t.commissionCents)}</td><td class="num">${money(t.otherCents)}</td>
+        <td class="num">${money(t.expenseCents)}</td><td class="num">${signed(t.netCents)}</td></tr></tfoot></table></div></section>`;
+}
+
+function render() {
+  stats();
+  for (const b of document.querySelectorAll('#tabs .tab')) b.setAttribute('aria-selected', String(b.dataset.tab === tab));
+  $('panel').innerHTML = tab === 'income' ? incomeTab() : tab === 'months' ? monthsTab() : expensesTab();
+  wire();
+}
+
+function wire() {
+  const cancel = $('cancel-edit');
+  if (cancel) cancel.addEventListener('click', () => { editing = null; render(); });
+
+  const xf = $('expense-form');
+  if (xf) onSubmit(xf, async (values) => {
+    const edit = editing && editing.kind === 'expense' ? editing : null;
+    await api(edit ? `/api/books/expenses/${encodeURIComponent(edit.id)}` : '/api/books/expenses',
+      { method: edit ? 'PUT' : 'POST', body: values });
+    editing = null;
+    await load();
+  });
+  const inf = $('income-form');
+  if (inf) onSubmit(inf, async (values) => {
+    const edit = editing && editing.kind === 'income' ? editing : null;
+    await api(edit ? `/api/books/income/${encodeURIComponent(edit.id)}` : '/api/books/income',
+      { method: edit ? 'PUT' : 'POST', body: values });
+    editing = null;
+    await load();
+  });
+
+  for (const b of document.querySelectorAll('[data-edit-expense]')) {
+    b.addEventListener('click', () => { editing = { kind: 'expense', id: b.dataset.editExpense }; render(); $('expense-form').scrollIntoView({ block: 'center' }); });
+  }
+  for (const b of document.querySelectorAll('[data-edit-income]')) {
+    b.addEventListener('click', () => { editing = { kind: 'income', id: b.dataset.editIncome }; render(); $('income-form').scrollIntoView({ block: 'center' }); });
+  }
+  for (const b of document.querySelectorAll('[data-delete-expense]')) {
+    b.addEventListener('click', async () => {
+      if (!confirm('Delete this expense? This cannot be undone.')) return;
+      try { await api(`/api/books/expenses/${encodeURIComponent(b.dataset.deleteExpense)}`, { method: 'DELETE' }); await load(); }
+      catch (err) { showError($('err'), err); }
+    });
+  }
+  for (const b of document.querySelectorAll('[data-delete-income]')) {
+    b.addEventListener('click', async () => {
+      if (!confirm('Delete this income? This cannot be undone.')) return;
+      try { await api(`/api/books/income/${encodeURIComponent(b.dataset.deleteIncome)}`, { method: 'DELETE' }); await load(); }
+      catch (err) { showError($('err'), err); }
+    });
+  }
+}
+
+async function load() {
+  $('err').innerHTML = '';
+  try {
+    d = await api(`/api/books?year=${yearSelect.value}`);
+    render();
+  } catch (err) {
+    $('stats').innerHTML = '';
+    $('panel').innerHTML = '';
+    showError($('err'), err);
+  }
+}
+
+$('tabs').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-tab]');
+  if (!b) return;
+  tab = b.dataset.tab;
+  editing = null;
+  if (d) render();
+});
+yearSelect.addEventListener('change', () => { editing = null; load(); });
+
+await load();
+</script>
+</body></html>

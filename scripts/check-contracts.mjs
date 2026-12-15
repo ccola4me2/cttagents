@@ -36,6 +36,7 @@ const PAGES = [
   ['public/app/hotlists.html', ['/api/hotlists']],
   ['public/app/specials.html', ['/api/specials?state=all', '/api/vendors']],
   ['public/app/goals.html', ['/api/goals']],
+  ['public/app/books.html', ['/api/books']],
   // Both, because the page draws the payout list as well as the commission
   // one. With only the first address here, every field the payout rows carry
   // looked like a name the response did not have, and the page was reported

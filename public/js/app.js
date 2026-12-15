@@ -393,6 +393,8 @@ const NAV = [
       // A list is a report of who to reach, so it sits with the other reports.
       { href: '/app/segments', label: 'Lists' },
       { href: '/app/goals', label: 'Targets' },
+      // Their own income and expenses. Private: not even an owner can open it.
+      { href: '/app/books', label: 'Income and expenses' },
       // The whole agency's targets: an owner sees the line and sets them, nobody else is offered it.
       { href: '/app/corporate-targets', label: 'Corporate targets', agencyOwner: true },
     ],

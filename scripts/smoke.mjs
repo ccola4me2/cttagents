@@ -14040,6 +14040,103 @@ async function main() {
   }
   }
 
+  // ------------------------------------------------ income and expenses --
+  step('An advisor\'s own books, private even from the owner');
+  {
+    const bookYear = Number(isoDay(0).slice(0, 4));
+    const marker = `Smoke Vendor ${stamp}`;
+    const empty = await call(advisor, 'GET', `/api/books?year=${bookYear}`);
+    check(empty.status === 200 && empty.data?.totals?.expenseCents === 0 && (empty.data?.categories || []).length > 10,
+      'a new advisor opens an empty set of books with the expense categories',
+      `status ${empty.status}`);
+
+    const added = await call(advisor, 'POST', '/api/books/expenses',
+      { spentOn: isoDay(-1), amount: '42.50', category: 'fuel', vendor: marker, note: 'Trip to the port' });
+    const expenseId = added.data?.id;
+    check(added.status === 201 && expenseId, 'an expense is added', `status ${added.status}`);
+    cleanup('the expense', () => call(advisor, 'DELETE', `/api/books/expenses/${expenseId}`));
+
+    const unknown = await call(advisor, 'POST', '/api/books/expenses',
+      { spentOn: isoDay(-1), amount: '10.00', category: 'not-a-category', vendor: `${marker} b` });
+    cleanup('the second expense', () => call(advisor, 'DELETE', `/api/books/expenses/${unknown.data?.id}`));
+    check((await call(advisor, 'POST', '/api/books/expenses', { amount: '5.00', category: 'fuel' })).status === 400,
+      'an expense with no date is refused');
+    check((await call(advisor, 'POST', '/api/books/expenses', { spentOn: isoDay(-1), amount: '0', category: 'fuel' })).status === 400,
+      'and one with no amount');
+
+    const read = await call(advisor, 'GET', `/api/books?year=${bookYear}`);
+    const mine = (read.data?.expenses || []).find((e) => e.id === expenseId);
+    const other = (read.data?.expenses || []).find((e) => e.id === unknown.data?.id);
+    check(mine?.amountCents === 4250 && mine?.category === 'fuel' && mine?.categoryLabel === 'Fuel and vehicle' && mine?.vendor === marker,
+      'it is read back in cents, with its category named', JSON.stringify(mine));
+    check(other?.category === 'other', 'a category nobody has heard of is filed under Other', other?.category);
+    check(read.data?.totals?.expenseCents === 5250 && read.data?.totals?.netCents === read.data?.totals?.incomeCents - 5250,
+      'the totals add the expenses and take them from the income', JSON.stringify(read.data?.totals));
+    check((read.data?.byCategory || []).some((c) => c.key === 'fuel' && c.cents === 4250),
+      'and the spending is broken down by category');
+
+    const changed = await call(advisor, 'PUT', `/api/books/expenses/${expenseId}`,
+      { spentOn: isoDay(-1), amount: '50.00', category: 'marketing', vendor: marker, note: '' });
+    const afterChange = ((await call(advisor, 'GET', `/api/books?year=${bookYear}`)).data?.expenses || []).find((e) => e.id === expenseId);
+    check(changed.status === 200 && afterChange?.amountCents === 5000 && afterChange?.category === 'marketing',
+      'an expense can be corrected', JSON.stringify(afterChange));
+
+    // Income that did not come through the portal.
+    const gain = await call(advisor, 'POST', '/api/books/income', { receivedOn: isoDay(-1), amount: '250.00', source: `Speaking ${stamp}` });
+    cleanup('the other income', () => call(advisor, 'DELETE', `/api/books/income/${gain.data?.id}`));
+    check(gain.status === 201, 'other income is added', `status ${gain.status}`);
+    check((await call(advisor, 'POST', '/api/books/income', { receivedOn: isoDay(-1), amount: '250.00', source: '' })).status === 400,
+      'but not without saying where it came from');
+
+    // Commission is never typed in. It is the payouts the agency recorded, and the two must agree.
+    const books = await call(advisor, 'GET', `/api/books?year=${bookYear}`);
+    const theirPayouts = ((await call(advisor, 'GET', '/api/payouts')).data?.payouts || [])
+      .filter((p) => String(p.paid_on).startsWith(String(bookYear)));
+    const paidTotal = theirPayouts.reduce((n, p) => n + p.amount_cents, 0);
+    check(books.data?.totals?.commissionCents === paidTotal && (books.data?.payouts || []).length === theirPayouts.length,
+      'the commission shown is exactly what the agency recorded as paid to them',
+      `${books.data?.totals?.commissionCents} vs ${paidTotal}`);
+    check(books.data?.totals?.otherCents === 25000
+      && books.data?.totals?.incomeCents === paidTotal + 25000,
+      'and the income is that plus what they entered', JSON.stringify(books.data?.totals));
+
+    // The point of the whole feature: nobody else reads it.
+    const ownerRead = await call(admin, 'GET', `/api/books?year=${bookYear}`);
+    check(ownerRead.status === 200 && !ownerRead.raw.includes(marker) && !ownerRead.raw.includes(`Speaking ${stamp}`),
+      'an owner opening the books sees their own, never the advisor\'s');
+    const ownerChange = await call(admin, 'PUT', `/api/books/expenses/${expenseId}`,
+      { spentOn: isoDay(-1), amount: '1.00', category: 'fuel', vendor: 'tampered' });
+    const ownerDelete = await call(admin, 'DELETE', `/api/books/expenses/${expenseId}`);
+    const stillThere = ((await call(advisor, 'GET', `/api/books?year=${bookYear}`)).data?.expenses || []).find((e) => e.id === expenseId);
+    check(ownerChange.status === 404 && ownerDelete.status === 404 && stillThere?.amountCents === 5000,
+      'an owner can neither change nor delete an advisor\'s expense',
+      JSON.stringify([ownerChange.status, ownerDelete.status, stillThere?.amountCents]));
+    const ownerIncome = await call(admin, 'DELETE', `/api/books/income/${gain.data?.id}`);
+    check(ownerIncome.status === 404, 'nor their income', `status ${ownerIncome.status}`);
+
+    const seat = await call(admin, 'POST', `/api/admin/act/${advisorId}`, {});
+    if (seat.status === 200) {
+      const inSeat = await call(admin, 'GET', `/api/books?year=${bookYear}`);
+      const inSeatAdd = await call(admin, 'POST', '/api/books/expenses', { spentOn: isoDay(-1), amount: '9.99', category: 'fuel' });
+      const inSeatDelete = await call(admin, 'DELETE', `/api/books/expenses/${expenseId}`);
+      await call(admin, 'DELETE', '/api/admin/act');
+      check(inSeat.status === 403 && !inSeat.raw.includes(marker),
+        'working inside the advisor\'s account does not open their books', `status ${inSeat.status}`);
+      check(inSeatAdd.status === 403 && inSeatDelete.status === 403,
+        'or let anything be added or removed there', JSON.stringify([inSeatAdd.status, inSeatDelete.status]));
+    } else {
+      fail('the owner could not be put in the advisor\'s seat to prove the books stay shut', `status ${seat.status}`);
+    }
+
+    const signedOut = await call(jar(), 'GET', `/api/books?year=${bookYear}`);
+    check(signedOut.status === 401, 'and without signing in there is nothing to read', `status ${signedOut.status}`);
+
+    const gone = await call(advisor, 'DELETE', `/api/books/expenses/${expenseId}`);
+    const goneAgain = await call(advisor, 'DELETE', `/api/books/expenses/${expenseId}`);
+    check(gone.status === 200 && goneAgain.status === 404, 'an advisor can delete their own expense, once',
+      JSON.stringify([gone.status, goneAgain.status]));
+  }
+
   // ---------------------------------------------------------------- tidy --
   step('Clean up');
   await runCleanups();
