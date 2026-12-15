@@ -114,7 +114,6 @@ jobs:
         continue-on-error: true
         with:
           repository: ccola4me2/trip-vara-website
-          ref: mfa
           path: sibling
 
       - name: A fix that crossed the fork, or half of one
