@@ -166,6 +166,18 @@ function fieldMarkup(f, invite) {
     f.required ? ' <span class="req">*</span>' : ''}</label>${hint}${input}</div>`;
 }
 
+// Where a free guide signup says they are with the cruise, from the answer the guide builder sends.
+const GUIDE_STATUSES = ['planning', 'soon', 'booked'];
+const GUIDE_CALL_STEP = 'Call: said ready to book soon';
+const guideStatusOf = (v) => (GUIDE_STATUSES.includes(String(v || '')) ? String(v) : '');
+// Where a new card goes and what is owed on it. A signup with no answer is left exactly as it was before the question.
+function guidePlan(status, zone) {
+  if (status === 'soon') return { stage: 'new', step: GUIDE_CALL_STEP, on: dayInZone(zone, 0) };
+  if (status === 'booked') return { stage: 'booked', step: 'Say congratulations and offer help', on: dayInZone(zone, 2) };
+  if (status === 'planning') return { stage: 'nurture', step: null, on: null };
+  return { stage: 'new', step: null, on: null };
+}
+
 export async function renderPublicForm(request, env, slug) {
   const found = await loadForm(env, slug);
   if (!found || !found.form.active) {
@@ -788,9 +800,12 @@ export async function handlePublicSubmit(request, env, slug) {
         // A free guide or deal alerts signup is a reader, not a request: it is emailed by an automation, not rung, so it
         // gets no hello step to sit overdue on the board.
         const reader = /free guide|deal alerts/i.test(String(form.name || ''));
-        const helloOn = clientIsNew && !reader
-          ? dayInZone(zoneOfUser(env, await db.getUserById(env, owner).catch(() => null)), 1)
-          : null;
+        // The guide builder asks where the guest is with the cruise. It places a new card and gives it a tag: somebody ready to
+        // book soon is a call today, somebody still planning is kept warm, somebody who has booked is a friendly note.
+        const gs = reader ? guideStatusOf(body.booking_status) : '';
+        const zone = zoneOfUser(env, await db.getUserById(env, owner).catch(() => null));
+        const plan = clientIsNew ? guidePlan(gs, zone) : { stage: 'new', step: null, on: null };
+        const helloOn = clientIsNew && !reader ? dayInZone(zone, 1) : plan.on;
         await env.DB.prepare(
           `UPDATE clients
               SET email = COALESCE(NULLIF(email, ''), ?),
@@ -810,11 +825,26 @@ export async function handlePublicSubmit(request, env, slug) {
                   updated_at = ?
             WHERE id = ? AND user_id = ?`
         ).bind(email || null, phone || null, `Form: ${form.name}`.slice(0, 120),
-               clientIsNew ? 'new' : null, now(),
+               clientIsNew ? plan.stage : null, now(),
                `From the ${form.name} form`.slice(0, 500),
-               clientIsNew && !reader ? 'Say hello and ask what trip they have in mind' : null,
+               clientIsNew && !reader ? 'Say hello and ask what trip they have in mind' : plan.step,
                helloOn,
                now(), clientId, owner).run();
+        if (gs) {
+          // The latest answer wins, so somebody who said planning in the autumn and soon in the spring is a call now.
+          await env.DB.prepare('UPDATE clients SET lead_guide_status = ?, updated_at = ? WHERE id = ? AND user_id = ?')
+            .bind(gs, now(), clientId, owner).run().catch(() => null);
+          if (gs === 'soon' && !clientIsNew) {
+            // Already on the board and being worked: leave the column alone, but make sure there is a call due.
+            await env.DB.prepare(
+              `UPDATE clients
+                  SET lead_next_step = COALESCE(NULLIF(lead_next_step, ''), ?),
+                      lead_next_step_on = COALESCE(lead_next_step_on, ?),
+                      updated_at = ?
+                WHERE id = ? AND user_id = ? AND lead_stage IN ('new', 'contacted', 'talking', 'quoted', 'nurture')`
+            ).bind(GUIDE_CALL_STEP, dayInZone(zone, 0), now(), clientId, owner).run().catch(() => null);
+          }
+        }
         await env.DB.prepare('UPDATE form_submissions SET contact_id = ? WHERE id = ?')
           .bind(clientId, submissionId).run();
       }

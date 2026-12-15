@@ -1221,19 +1221,30 @@ export async function handleInboxToExpense(request, env, id) {
   return json({ ok: true, id: expenseId }, 201);
 }
 
-/** Old ones go, files and all. A receipt is a thing somebody might still turn into an expense, and not one to keep for ever. */
+/**
+ * Old ones go, files and all. A receipt is a thing somebody might still turn into an expense, and not one to keep for ever.
+ * Done one advisor at a time so every statement names the advisor it touches, as the rest of the books do.
+ */
 export async function purgeBooksInbox(env) {
   const before = now() - INBOX_KEEP_DAYS * 86400;
-  const { results } = await env.DB.prepare(
-    `SELECT f.r2_key AS r2_key FROM advisor_receipt_inbox_files f
-       JOIN advisor_receipt_inbox i ON i.id = f.inbox_id AND i.user_id = f.user_id WHERE i.created_at < ?`
+  const { results: owners } = await env.DB.prepare(
+    'SELECT DISTINCT user_id FROM advisor_receipt_inbox WHERE created_at < ? LIMIT 200'
   ).bind(before).all();
-  if (docsReady(env)) for (const f of results || []) await env.DOCS.delete(f.r2_key).catch(() => {});
-  await env.DB.prepare(
-    'DELETE FROM advisor_receipt_inbox_files WHERE inbox_id IN (SELECT id FROM advisor_receipt_inbox WHERE created_at < ?)'
-  ).bind(before).run();
-  const res = await env.DB.prepare('DELETE FROM advisor_receipt_inbox WHERE created_at < ?').bind(before).run();
-  return { removed: (res.meta && res.meta.changes) || 0 };
+  let removed = 0;
+  for (const { user_id: userId } of owners || []) {
+    const { results } = await env.DB.prepare(
+      `SELECT f.r2_key AS r2_key FROM advisor_receipt_inbox_files f
+         JOIN advisor_receipt_inbox i ON i.id = f.inbox_id AND i.user_id = f.user_id
+        WHERE f.user_id = ? AND i.created_at < ?`
+    ).bind(userId, before).all();
+    if (docsReady(env)) for (const f of results || []) await env.DOCS.delete(f.r2_key).catch(() => {});
+    await env.DB.prepare(
+      'DELETE FROM advisor_receipt_inbox_files WHERE user_id = ? AND inbox_id IN (SELECT id FROM advisor_receipt_inbox WHERE user_id = ? AND created_at < ?)'
+    ).bind(userId, userId, before).run();
+    const res = await env.DB.prepare('DELETE FROM advisor_receipt_inbox WHERE user_id = ? AND created_at < ?').bind(userId, before).run();
+    removed += (res.meta && res.meta.changes) || 0;
+  }
+  return { removed };
 }
 
 /** What the bell says about receipts waiting in the inbox, as one line however many there are. */

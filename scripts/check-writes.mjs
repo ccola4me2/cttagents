@@ -121,6 +121,16 @@ for (const column of ['address1', 'address2', 'anniversary', 'birthday', 'citize
     'the lead dialog holds a name and a way to reach somebody, and nothing about travel']);
 }
 
+// What a free guide signup said about where they are with the cruise. Written by the form handler on its own, one column at a
+// time, and by nothing else: the lead dialog has no control for it, so saving a phone number must not clear it.
+ALLOWED.push(['clients:lead_guide_status', 'SET name = ?, email = ?, phone = ?, source = ?,',
+  'the lead dialog has no control for it; the guide builder form sets it']);
+for (const fragment of ['SET name = ?, email = ?, phone = ?, notes = ?', 'INSERT INTO clients',
+  'UPDATE clients SET email = ?, phone = ?, notes = ?', "SET email = COALESCE(NULLIF(email, ''), ?)"]) {
+  ALLOWED.push(['clients:lead_guide_status', fragment,
+    'only the guide builder form writes it, in a statement of its own']);
+}
+
 // Two more on the lead writes, for the reasons the client create path already
 // gives: it is reached by name, and when somebody first got in touch is not
 // something a later edit should move.

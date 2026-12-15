@@ -51,7 +51,12 @@ const STAGE_IDS = LEAD_STAGES.map((s) => s.id);
 // need different handling: a guide signup is an email address to send to, a cruise request is somebody to ring. Told from the
 // form they came in on, since that is what they actually did.
 const GUIDE_SOURCE = /free guide|deal alerts/i;
-const interestOf = (source) => (GUIDE_SOURCE.test(String(source || '')) ? 'guide' : 'request');
+// Somebody who signed up for the guide and said they are ready to book soon is a person to ring, so they are counted with the
+// cruise requests and not with the readers.
+const interestOf = (source, guideStatus) => (guideStatus === 'soon' ? 'request'
+  : GUIDE_SOURCE.test(String(source || '')) ? 'guide' : 'request');
+// What a free guide signup said about where they are with the cruise. Anything else is a lead from before the question.
+const GUIDE_STATUS_IDS = ['planning', 'soon', 'booked'];
 
 // A lead who sails soon is the one worth a call. "Soon" is this many months out: far enough that a booking is still a real
 // possibility, near enough that a guest who has picked a date is shopping rather than dreaming.
@@ -105,7 +110,8 @@ function shape(r) {
     email: r.email || '',
     phone: r.phone || '',
     source: r.source || '',
-    interest: interestOf(r.source),
+    interest: interestOf(r.source, r.lead_guide_status),
+    guideStatus: GUIDE_STATUS_IDS.includes(r.lead_guide_status) ? r.lead_guide_status : '',
     // The channel and the note beside it. One is countable and one says which
     // form, whose party, which post.
     sourceKind: r.source_kind || '',
@@ -151,6 +157,7 @@ export async function handleLeadBoard(request, env) {
             (SELECT r.name FROM clients r WHERE r.id = c.referred_by_client_id
                AND r.user_id = c.user_id) AS referred_by_name,
             c.lead_stage, c.lead_at, c.lead_asked_about, c.lead_next_step, c.lead_next_step_on, c.lead_value_cents,
+            c.lead_guide_status,
             (SELECT COUNT(*) FROM bookings b
               WHERE b.client_id = c.id AND b.status IN ('booked','travelled')) AS trips
        FROM clients c
@@ -170,6 +177,7 @@ export async function handleLeadBoard(request, env) {
             (SELECT r.name FROM clients r WHERE r.id = c.referred_by_client_id
                AND r.user_id = c.user_id) AS referred_by_name,
             c.lead_stage, c.lead_at, c.lead_asked_about, c.lead_next_step, c.lead_next_step_on, c.lead_value_cents,
+            c.lead_guide_status,
             (SELECT COUNT(*) FROM bookings b
               WHERE b.client_id = c.id AND b.status IN ('booked','travelled')) AS trips
        FROM clients c
@@ -240,7 +248,11 @@ export async function handleLeadBoard(request, env) {
     l.hot = !!(l.sailsOn && l.sailsOn >= today && l.sailsOn <= cutoff && l.stage !== 'lost' && l.stage !== 'booked' && !l.trips);
   }
   // Within a column the hot ones come first, soonest sailing first; everyone else keeps the order they were in.
-  const hotFirst = (a, b) => (a.hot === b.hot ? 0 : a.hot ? -1 : 1) || (a.hot && b.hot ? a.sailsOn.localeCompare(b.sailsOn) : 0);
+  // Somebody who said they are ready to book soon is first of all, then the ones sailing within a few months.
+  const ready = (l) => l.guideStatus === 'soon' && l.stage !== 'lost' && l.stage !== 'booked' && !l.trips;
+  for (const l of everyone) l.ready = ready(l);
+  const hotFirst = (a, b) => (a.ready === b.ready ? 0 : a.ready ? -1 : 1)
+    || (a.hot === b.hot ? 0 : a.hot ? -1 : 1) || (a.hot && b.hot ? a.sailsOn.localeCompare(b.sailsOn) : 0);
 
   const stages = LEAD_STAGES.map((st, i) => {
     const items = open.filter((l) => l.stage === st.id).sort(hotFirst);
