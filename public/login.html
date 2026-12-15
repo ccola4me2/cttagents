@@ -87,11 +87,8 @@
         <button class="btn btn-primary" id="codes-done" type="button" style="margin-top:1rem;">I have saved them, continue</button>
       </div>
       <p class="auth-foot" id="login-links"><a href="/forgot-password">Forgot your password?</a></p>
-      <p class="auth-foot" id="login-links-2">No account yet? <a href="/signup">Request access</a></p>
-      <!-- The one page somebody lands on when they cannot get in. A demo that
-           has run out is refused here and told to get in touch, so the way to
-           do that has to be on this page rather than behind signing in. -->
-      <p class="auth-foot" id="login-links-3">Cannot get in? <a href="/support">Get in touch</a></p>
+      <p class="auth-foot" id="login-links-2">Accounts are set up by the agency. If you do not have one yet,
+        speak to the office at Cruises Tours &amp; Travel.</p>
     </div>
   </div>
   <p class="auth-legal">&copy; 2026 Cruises Tours &amp; Travel. All rights reserved.<br>
@@ -112,7 +109,7 @@ const $ = (id) => document.getElementById(id);
 const loginForm = $('login-form');
 const mfaForm = $('mfa-form');
 const enrolForm = $('enrol-form');
-const links = ['login-links', 'login-links-2', 'login-links-3'].map($);
+const links = ['login-links', 'login-links-2'].map($);
 let challenge = null;
 let method = 'app';
 let after = null;
