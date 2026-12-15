@@ -20,10 +20,15 @@ import { requireUser, borrowedSeat } from './auth.js';
 import { PAYOUT_METHODS } from './payouts.js';
 import {
   occurrence, mileageCents, estimatedTaxDates, nextTaxDate, daysBetween, addDays,
+  guessReceipt, vendorFromAddress, isoFromMailDate,
 } from './bookdates.js';
 import { sniffPicture } from './grouppicture.js';
 import { docsReady } from './documents.js';
 import { SOURCE_KINDS } from './attribution.js';
+import { leavesOf, readableParts } from './mime.js';
+import { inviteDomain } from './appointments.js';
+import { tokenOf } from './inbound.js';
+import { pdfRead } from './pdftext.js';
 import { SPLIT_PCT_SQL, ADVISOR_SHARE_SQL, UNSPLIT_SQL, EARNED_SQL } from './split.js';
 
 export const EXPENSE_CATEGORIES = [
@@ -331,6 +336,7 @@ export async function handleGetBooks(request, env) {
   const netCents = commissionCents + otherCents - expenseCents;
   const setAsidePct = setting ? setting.set_aside_pct : 0;
   const nextTax = nextTaxDate(today);
+  const waitingReceipts = await env.DB.prepare('SELECT COUNT(*) AS n FROM advisor_receipt_inbox WHERE user_id = ?').bind(user.id).first();
 
   return json({
     year,
@@ -338,6 +344,7 @@ export async function handleGetBooks(request, env) {
     categories: EXPENSE_CATEGORIES,
     channels: MARKETING_CHANNELS.map((k) => ({ key: k.id, label: k.name })),
     frequencies: FREQUENCIES,
+    inboxCount: (waitingReceipts && waitingReceipts.n) || 0,
     tripKinds: TRIP_KINDS,
     trips: tripRows.map((t) => tripOut(t, totalsOfTrips.get(t.id))),
     byTrip: [...byTrip.entries()].map(([id, cents]) => ({ id, name: tripName.get(id) || 'A deleted trip', cents })).sort((a, b) => b.cents - a.cents),
@@ -663,7 +670,7 @@ export async function handleGetBookReceipt(request, env, id) {
   const name = String(row.filename || 'receipt').replace(/[^\w.\- ]+/g, '_').slice(0, 80);
   return new Response(object.body, {
     headers: {
-      'content-type': row.content_type,
+      'content-type': row.content_type === 'text/plain' ? 'text/plain; charset=utf-8' : row.content_type,
       'content-disposition': `inline; filename="${name}"`,
       'cache-control': 'private, no-store',
       'x-content-type-options': 'nosniff',
@@ -985,4 +992,264 @@ export async function handleGetMarketing(request, env) {
       multiple: spentCents > 0 ? Math.round((earnedFromPaid / spentCents) * 10) / 10 : null,
     },
   });
+}
+
+// ----------------------------------------------------------- the inbox --
+
+const MAX_INBOX_WAITING = 60;
+const MAX_INBOX_FILES = 4;
+const INBOX_KEEP_DAYS = 45;
+export const RECEIPT_MAIL_MAX_BYTES = 8 * 1024 * 1024;
+
+/** The address an advisor forwards receipts to, from their secret token. */
+const receiptAddress = (env, token) => {
+  const domain = inviteDomain(env);
+  return token && domain ? `rcpt-${token}@${domain}` : null;
+};
+
+/**
+ * One forwarded receipt, kept for the advisor it belongs to.
+ *
+ * The token in the address is the whole permission, as it is for meeting invites, and nothing is written to the activity log: an
+ * owner reads that, and what an advisor buys is not theirs to see. A message that cannot be kept is turned away with the reason, so
+ * somebody who forwards one and hears nothing is not left guessing. Taking the suggestion off the text is a convenience and never
+ * a decision: nothing becomes an expense until the advisor says so.
+ */
+export async function handleInboundReceipt(env, { to, raw }) {
+  const token = tokenOf(to);
+  const owner = token
+    ? await env.DB.prepare(
+      `SELECT s.user_id AS user_id, u.email AS email, u.notify_email AS notify_email
+         FROM advisor_books_settings s JOIN users u ON u.id = s.user_id
+        WHERE s.receipt_token = ? AND u.status = 'active'`
+    ).bind(token).first().catch(() => null)
+    : null;
+  // The same answer whether the token is wrong or the account is closed.
+  if (!owner) return { reject: 'That address does not take receipts.' };
+  const userId = owner.user_id;
+
+  const waiting = await env.DB.prepare('SELECT COUNT(*) AS n FROM advisor_receipt_inbox WHERE user_id = ?').bind(userId).first();
+  if (((waiting && waiting.n) || 0) >= MAX_INBOX_WAITING) {
+    return { reject: `Your receipts inbox is full (${MAX_INBOX_WAITING}). Clear some in Income and expenses and forward it again.` };
+  }
+
+  const parts = readableParts(raw);
+  const body = (parts.texts.find((t) => t.source === 'html') || parts.texts[0] || { text: '' }).text.slice(0, 20000);
+  const files = [];
+  for (const leaf of leavesOf(raw)) {
+    if (files.length >= MAX_INBOX_FILES) break;
+    const kind = sniffReceipt(leaf.bytes);
+    if (!kind || leaf.bytes.length > MAX_RECEIPT_BYTES) continue;
+    // A signature logo and a tracking pixel are small, and are not a receipt.
+    if (kind !== 'application/pdf' && leaf.bytes.length < 8000) continue;
+    files.push({ bytes: leaf.bytes, type: kind, filename: clean(leaf.filename || '', 120) || `Receipt.${RECEIPT_EXT[kind]}` });
+  }
+  if (!body && !files.length) return { reject: 'There was nothing in that message to keep as a receipt.' };
+  if (files.length && !docsReady(env)) files.length = 0;
+
+  // What it came to, read from the text, or from a PDF when the email itself says nothing.
+  let text = body;
+  if (!guessReceipt(text).amountCents) {
+    const pdf = files.find((f) => f.type === 'application/pdf');
+    if (pdf) {
+      try { const read = await pdfRead(pdf.bytes); if (read && read.text) text = `${text}\n${read.text}`; } catch { /* no reading is no suggestion */ }
+    }
+  }
+  const guess = guessReceipt(text);
+  const mine = new Set([owner.email, owner.notify_email].filter(Boolean).map((a) => String(a).toLowerCase()));
+  const sender = String(parts.headers.get('from') || '');
+  const senderAddress = (sender.match(/<([^>]+)>/) || [null, sender])[1].trim().toLowerCase();
+  const vendor = guess.vendor || (mine.has(senderAddress) ? null : vendorFromAddress(sender));
+  const spentOn = isoFromMailDate(parts.headers.get('date'), isoDay());
+
+  const id = uid();
+  const kept = [];
+  for (const f of files) {
+    const fileId = uid();
+    const key = `${userId}/books-inbox/${id}/${fileId}.${RECEIPT_EXT[f.type]}`;
+    await env.DOCS.put(key, f.bytes, { httpMetadata: { contentType: f.type } });
+    kept.push({ id: fileId, key, ...f });
+  }
+  const statements = [env.DB.prepare(
+    `INSERT INTO advisor_receipt_inbox (id, user_id, from_addr, subject, body_text, guess_json, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
+  ).bind(id, userId, clean(sender, 200), clean(parts.headers.get('subject') || '', 200), body || null,
+    JSON.stringify({ vendor, amountCents: guess.amountCents, spentOn }), now())];
+  for (const f of kept) {
+    statements.push(env.DB.prepare(
+      `INSERT INTO advisor_receipt_inbox_files (id, user_id, inbox_id, r2_key, filename, content_type, bytes)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    ).bind(f.id, userId, id, f.key, f.filename, f.type, f.bytes.length));
+  }
+  await env.DB.batch(statements);
+  return { id };
+}
+
+const inboxOut = (r, files) => {
+  let guess = {};
+  try { guess = JSON.parse(r.guess_json || '{}'); } catch { guess = {}; }
+  return {
+    id: r.id, from: r.from_addr || '', subject: r.subject || '', receivedAt: r.created_at,
+    text: String(r.body_text || '').slice(0, 1500),
+    guess: { vendor: guess.vendor || '', amountCents: guess.amountCents || null, spentOn: guess.spentOn || '' },
+    files: files.map((f) => ({ id: f.id, filename: f.filename || 'Receipt', contentType: f.content_type, bytes: f.bytes })),
+  };
+};
+
+/** GET /api/books/inbox : what is waiting, and the address to forward to if the advisor has made one. */
+export async function handleGetReceiptInbox(request, env) {
+  const { user, response } = await ownBooks(request, env);
+  if (response) return response;
+  const { results } = await env.DB.prepare(
+    'SELECT id, from_addr, subject, body_text, guess_json, created_at FROM advisor_receipt_inbox WHERE user_id = ? ORDER BY created_at DESC LIMIT 60'
+  ).bind(user.id).all();
+  const { results: files } = await env.DB.prepare(
+    'SELECT id, inbox_id, filename, content_type, bytes FROM advisor_receipt_inbox_files WHERE user_id = ?'
+  ).bind(user.id).all();
+  const setting = await env.DB.prepare('SELECT receipt_token FROM advisor_books_settings WHERE user_id = ?').bind(user.id).first();
+  const domain = inviteDomain(env);
+  return json({
+    ready: Boolean(domain),
+    address: receiptAddress(env, setting && setting.receipt_token),
+    why: domain ? null : 'Forwarding is not set up for this portal yet. The office has to point an address at it first.',
+    items: results.map((r) => inboxOut(r, files.filter((f) => f.inbox_id === r.id))),
+  });
+}
+
+/** POST /api/books/inbox/address : makes the address, or with renew makes a new one and the old one stops working. */
+export async function handleMakeReceiptAddress(request, env) {
+  const { user, response } = await ownBooks(request, env);
+  if (response) return response;
+  if (!inviteDomain(env)) return badRequest('Forwarding is not set up for this portal yet.');
+  const body = await readJson(request);
+  const fresh = (uid() + uid()).replace(/-/g, '').slice(0, 32);
+  const renew = body.renew === true || body.renew === 'true';
+  await env.DB.prepare(
+    renew
+      ? `INSERT INTO advisor_books_settings (user_id, receipt_token, updated_at) VALUES (?, ?, ?)
+         ON CONFLICT (user_id) DO UPDATE SET receipt_token = excluded.receipt_token, updated_at = excluded.updated_at`
+      : `INSERT INTO advisor_books_settings (user_id, receipt_token, updated_at) VALUES (?, ?, ?)
+         ON CONFLICT (user_id) DO UPDATE SET receipt_token = COALESCE(advisor_books_settings.receipt_token, excluded.receipt_token)`
+  ).bind(user.id, fresh, now()).run();
+  const row = await env.DB.prepare('SELECT receipt_token FROM advisor_books_settings WHERE user_id = ?').bind(user.id).first();
+  return json({ ok: true, address: receiptAddress(env, row && row.receipt_token) });
+}
+
+/** GET /api/books/inbox/files/:id : an attachment of a waiting receipt, to the advisor it belongs to. */
+export async function handleGetInboxFile(request, env, id) {
+  const { user, response } = await ownBooks(request, env);
+  if (response) return response;
+  const row = await env.DB.prepare(
+    'SELECT r2_key, filename, content_type FROM advisor_receipt_inbox_files WHERE id = ? AND user_id = ?'
+  ).bind(id, user.id).first();
+  if (!row || !docsReady(env)) return notFound('That file was not found.');
+  const object = await env.DOCS.get(row.r2_key);
+  if (!object) return notFound('That file was not found.');
+  const name = String(row.filename || 'receipt').replace(/[^\w.\- ]+/g, '_').slice(0, 80);
+  return new Response(object.body, {
+    headers: {
+      'content-type': row.content_type,
+      'content-disposition': `inline; filename="${name}"`,
+      'cache-control': 'private, no-store',
+      'x-content-type-options': 'nosniff',
+    },
+  });
+}
+
+async function dropInboxItem(env, userId, id, { keepFiles }) {
+  if (!keepFiles && docsReady(env)) {
+    const { results } = await env.DB.prepare('SELECT r2_key FROM advisor_receipt_inbox_files WHERE inbox_id = ? AND user_id = ?').bind(id, userId).all();
+    for (const f of results || []) await env.DOCS.delete(f.r2_key).catch(() => {});
+  }
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM advisor_receipt_inbox_files WHERE inbox_id = ? AND user_id = ?').bind(id, userId),
+    env.DB.prepare('DELETE FROM advisor_receipt_inbox WHERE id = ? AND user_id = ?').bind(id, userId),
+  ]);
+}
+
+/** DELETE /api/books/inbox/:id : not an expense. The receipt and its files go. */
+export async function handleDismissInboxItem(request, env, id) {
+  const { user, response } = await ownBooks(request, env);
+  if (response) return response;
+  const own = await env.DB.prepare('SELECT id FROM advisor_receipt_inbox WHERE id = ? AND user_id = ?').bind(id, user.id).first();
+  if (!own) return notFound('That receipt is not waiting any more.');
+  await dropInboxItem(env, user.id, id, { keepFiles: false });
+  return json({ ok: true });
+}
+
+/**
+ * POST /api/books/inbox/:id/expense : the receipt becomes an expense, filled in and checked by the advisor, and its files become the
+ * expense's receipts. When the email had no attachment, the email itself is kept as the receipt.
+ */
+export async function handleInboxToExpense(request, env, id) {
+  const { user, response } = await ownBooks(request, env);
+  if (response) return response;
+  const item = await env.DB.prepare(
+    'SELECT id, subject, from_addr, body_text FROM advisor_receipt_inbox WHERE id = ? AND user_id = ?'
+  ).bind(id, user.id).first();
+  if (!item) return notFound('That receipt is not waiting any more.');
+  const body = await readJson(request);
+  const { value, error } = readExpense(body);
+  if (error) return badRequest(error);
+  const trip = await resolveTrip(env, user, body.tripId);
+  if (trip.error) return notFound(trip.error);
+  const { results: files } = await env.DB.prepare(
+    'SELECT id, r2_key, filename, content_type, bytes FROM advisor_receipt_inbox_files WHERE inbox_id = ? AND user_id = ?'
+  ).bind(id, user.id).all();
+
+  const expenseId = uid();
+  const ts = now();
+  const statements = [env.DB.prepare(
+    `INSERT INTO advisor_expenses (id, user_id, spent_on, amount_cents, category, vendor, note, trip_id, channel, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).bind(expenseId, user.id, value.spentOn, value.amount, value.category, value.vendor, value.note, trip.id || null, value.channel, ts, ts)];
+  const addReceipt = (key, filename, type, bytes) => statements.push(env.DB.prepare(
+    `INSERT INTO advisor_receipts (id, user_id, expense_id, r2_key, filename, content_type, bytes, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  ).bind(uid(), user.id, expenseId, key, filename, type, bytes, ts));
+  if (files.length) {
+    for (const f of files) addReceipt(f.r2_key, f.filename, f.content_type, f.bytes);
+  } else if (item.body_text && docsReady(env)) {
+    const text = new TextEncoder().encode(`${item.subject || ''}\nFrom: ${item.from_addr || ''}\n\n${item.body_text}`);
+    const key = `${user.id}/books/${expenseId}/${uid()}.txt`;
+    await env.DOCS.put(key, text, { httpMetadata: { contentType: 'text/plain' } });
+    addReceipt(key, `${clean(item.subject || 'Email receipt', 60) || 'Email receipt'}.txt`, 'text/plain', text.length);
+  }
+  await env.DB.batch(statements);
+  // The files now belong to the expense, so only the waiting row and its list go.
+  await dropInboxItem(env, user.id, id, { keepFiles: true });
+  return json({ ok: true, id: expenseId }, 201);
+}
+
+/** Old ones go, files and all. A receipt is a thing somebody might still turn into an expense, and not one to keep for ever. */
+export async function purgeBooksInbox(env) {
+  const before = now() - INBOX_KEEP_DAYS * 86400;
+  const { results } = await env.DB.prepare(
+    `SELECT f.r2_key AS r2_key FROM advisor_receipt_inbox_files f
+       JOIN advisor_receipt_inbox i ON i.id = f.inbox_id AND i.user_id = f.user_id WHERE i.created_at < ?`
+  ).bind(before).all();
+  if (docsReady(env)) for (const f of results || []) await env.DOCS.delete(f.r2_key).catch(() => {});
+  await env.DB.prepare(
+    'DELETE FROM advisor_receipt_inbox_files WHERE inbox_id IN (SELECT id FROM advisor_receipt_inbox WHERE created_at < ?)'
+  ).bind(before).run();
+  const res = await env.DB.prepare('DELETE FROM advisor_receipt_inbox WHERE created_at < ?').bind(before).run();
+  return { removed: (res.meta && res.meta.changes) || 0 };
+}
+
+/** What the bell says about receipts waiting in the inbox, as one line however many there are. */
+export async function receiptBellItems(env, user) {
+  if (borrowedSeat(user)) return [];
+  const row = await env.DB.prepare(
+    'SELECT COUNT(*) AS n, MAX(created_at) AS latest FROM advisor_receipt_inbox WHERE user_id = ?'
+  ).bind(user.id).first().catch(() => null);
+  if (!row || !row.n) return [];
+  return [{
+    id: `receipts:${row.latest}`,
+    kind: 'receipt',
+    at: row.latest,
+    title: row.n === 1 ? 'A receipt is waiting in your inbox' : `${row.n} receipts are waiting in your inbox`,
+    detail: 'Turn each into an expense, or dismiss it',
+    late: false,
+    href: '/app/books',
+  }];
 }

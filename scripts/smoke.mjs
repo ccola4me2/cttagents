@@ -14514,6 +14514,53 @@ async function main() {
     check(signedOut.status === 401, 'and signed out there are none', `status ${signedOut.status}`);
   }
 
+  // ----------------------------------------------------- receipts inbox --
+  step('The receipts inbox in an advisor\'s own books');
+  {
+    // Mail cannot be delivered to a test Worker (see check-receiptmail.mjs for what happens to a message), so this is the advisor's
+    // side: the list, the address, and the fence.
+    const inbox = await call(advisor, 'GET', '/api/books/inbox');
+    check(inbox.status === 200 && Array.isArray(inbox.data?.items) && typeof inbox.data?.ready === 'boolean',
+      'the inbox lists what is waiting and says whether forwarding is set up', JSON.stringify(inbox.data));
+    const books = await call(advisor, 'GET', `/api/books?year=${Number(isoDay(0).slice(0, 4))}`);
+    check(typeof books.data?.inboxCount === 'number', 'and the books say how many are waiting');
+    check((await call(jar(), 'GET', '/api/books/inbox')).status === 401, 'nobody signed out reads it');
+    check((await call(advisor, 'GET', '/api/books/inbox/files/not-a-file')).status === 404
+      && (await call(advisor, 'DELETE', '/api/books/inbox/not-an-item')).status === 404
+      && (await call(advisor, 'POST', '/api/books/inbox/not-an-item/expense',
+        { spentOn: isoDay(0), amount: '1.00', category: 'other' })).status === 404,
+    'a file, a receipt or an expense from something that is not there is not found');
+
+    if (inbox.data?.ready === false) {
+      const made = await call(advisor, 'POST', '/api/books/inbox/address', {});
+      check(made.status === 400, 'an address is not made where forwarding is not set up', `status ${made.status}`);
+    } else if (inbox.data?.ready === true) {
+      const first = await call(advisor, 'POST', '/api/books/inbox/address', {});
+      check(first.status === 200 && /^rcpt-[a-f0-9]{32}@[a-z0-9.-]+$/.test(first.data?.address || ''),
+        'an advisor can have a receipts address of their own', JSON.stringify(first.data));
+      const again = await call(advisor, 'POST', '/api/books/inbox/address', {});
+      const listed = await call(advisor, 'GET', '/api/books/inbox');
+      check(again.data?.address === first.data?.address && listed.data?.address === first.data?.address, 'and it is the same one every time they ask');
+
+      // The owner's is their own, and working inside the advisor's account shows none of it.
+      const ownerAddress = await call(admin, 'POST', '/api/books/inbox/address', {});
+      check(ownerAddress.status === 200 && ownerAddress.data?.address !== first.data?.address, 'an owner\'s receipts address is their own, never the advisor\'s');
+      const seat = await call(admin, 'POST', `/api/admin/act/${advisorId}`, {});
+      if (seat.status === 200) {
+        const inSeat = await call(admin, 'GET', '/api/books/inbox');
+        const inSeatMake = await call(admin, 'POST', '/api/books/inbox/address', {});
+        await call(admin, 'DELETE', '/api/admin/act');
+        check(inSeat.status === 403 && inSeatMake.status === 403, 'working inside the advisor\'s account shows neither the inbox nor the address', JSON.stringify([inSeat.status, inSeatMake.status]));
+      } else {
+        fail('the owner could not be put in the advisor\'s seat to prove the inbox stays shut', `status ${seat.status}`);
+      }
+
+      const renewed = await call(advisor, 'POST', '/api/books/inbox/address', { renew: true });
+      check(renewed.status === 200 && renewed.data?.address && renewed.data.address !== first.data?.address,
+        'a new address can be made, and the old one is replaced', JSON.stringify(renewed.data));
+    }
+  }
+
   // ---------------------------------------------------------------- tidy --
   step('Clean up');
   await runCleanups();

@@ -251,6 +251,9 @@ jobs:
       - name: Advisor books, repeating dates and mileage
         run: npm run check:books
 
+      - name: Is a receipt forwarded by email kept for the right advisor
+        run: npm run check:receiptmail
+
       - name: Build the database from the migrations
         run: npx wrangler d1 migrations apply cttagents --local
 

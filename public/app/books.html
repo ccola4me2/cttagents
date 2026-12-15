@@ -48,6 +48,7 @@
         <button class="tab" role="tab" data-tab="income">Income</button>
         <button class="tab" role="tab" data-tab="trips">Trips</button>
         <button class="tab" role="tab" data-tab="marketing">Marketing</button>
+        <button class="tab" role="tab" data-tab="inbox" id="inbox-tab">Receipt inbox</button>
         <button class="tab" role="tab" data-tab="months">By month</button>
         <button class="tab" role="tab" data-tab="tax">Tax</button>
       </div>
@@ -81,6 +82,8 @@ let openTrip = null;
 let tripData = null;
 // The marketing page's figures, fetched when that tab is open.
 let marketing = null;
+// The receipts inbox: what is waiting, and the address to forward to.
+let inbox = null;
 
 const plain = (cents) => (cents / 100).toFixed(2);
 const signed = (cents) => `<span class="${cents < 0 ? 'neg' : ''}">${money(cents)}</span>`;
@@ -438,6 +441,41 @@ function marketingTab() {
       A good return is not proof that the spending caused the booking, so use it to compare channels, not as an accounting figure.</p></div></section>`;
 }
 
+function inboxTab() {
+  if (!inbox) return '<div class="empty">Loading.</div>';
+  const when = (secs) => esc(dateFmt(new Date(secs * 1000).toISOString().slice(0, 10)));
+  const how = inbox.why ? `<p class="field-hint" style="margin:0;">${esc(inbox.why)}</p>`
+    : inbox.address ? `<p style="margin:0 0 .6rem;">Forward a receipt to this address, or set your mail to forward receipts to it automatically:</p>
+      <p style="margin:0 0 .8rem;"><strong id="rcpt-address">${esc(inbox.address)}</strong>
+        <button class="btn btn-ghost btn-sm" type="button" id="copy-address">Copy</button></p>
+      <p class="field-hint" style="margin:0 0 .8rem;">A PDF or photo attached to the email is kept with it, and if the email has none, the email itself is kept as the receipt.
+        Only you can see what arrives. Anybody who has this address can send to it, so if it gets out, make a new one and the old one stops working.</p>
+      <button class="btn btn-ghost btn-sm" type="button" id="renew-address">Make a new address</button>`
+      : `<p style="margin:0 0 .8rem;">Get a private address of your own. Whatever you forward to it waits here until you turn it into an expense.</p>
+      <button class="btn btn-primary" type="button" id="make-address">Make my receipts address</button>`;
+  const items = inbox.items.length ? inbox.items.map((it) => `<section class="card" style="margin-bottom:1.2rem;">
+      <div class="card-head"><h2>${esc(it.subject || 'A receipt')}</h2></div>
+      <form class="card-pad" data-inbox-form="${esc(it.id)}">
+        <div class="notice notice-error" hidden></div>
+        <p class="trip-meta">${esc(it.from)}, received ${when(it.receivedAt)}.${it.guess.vendor || it.guess.amountCents ? ' What is filled in below was read from the email. Check it.' : ''}</p>
+        ${it.files.length ? `<div class="receipts" style="margin:0 0 .8rem;">${it.files.map((f) => `<a href="/api/books/inbox/files/${encodeURIComponent(f.id)}" target="_blank" rel="noopener">${esc(f.filename)}</a>`).join('')}</div>` : ''}
+        ${it.text ? `<details style="margin:0 0 1rem;"><summary class="muted" style="cursor:pointer;">The email</summary><pre style="white-space:pre-wrap;font-size:.8rem;max-height:14rem;overflow:auto;">${esc(it.text)}</pre></details>` : ''}
+        <div class="field-row-3">
+          <div class="field"><label>Date</label><input name="spentOn" type="date" required value="${esc(it.guess.spentOn || d.today)}"></div>
+          <div class="field"><label>Amount (USD)</label><input name="amount" inputmode="decimal" required placeholder="42.50" autocomplete="off" value="${it.guess.amountCents ? plain(it.guess.amountCents) : ''}"></div>
+          <div class="field"><label>What it was for</label><select name="category">${d.categories.map((c) => `<option value="${esc(c.key)}"${c.key === 'other' ? ' selected' : ''}>${esc(c.label)}</option>`).join('')}</select></div>
+        </div>
+        <div class="field-row">
+          <div class="field"><label>Paid to</label><input name="vendor" maxlength="120" value="${esc(it.guess.vendor)}"></div>
+          <div class="field"><label>Note</label><input name="note" maxlength="500"></div>
+        </div>
+        ${d.trips.length ? `<div class="field-row"><div class="field"><label>Trip (optional)</label><select name="tripId"><option value="">Not part of a trip</option>${d.trips.map((t) => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('')}</select></div><div></div></div>` : ''}
+        <button class="btn btn-primary" type="submit">Make this an expense</button>
+        <button class="btn btn-ghost" type="button" data-dismiss-inbox="${esc(it.id)}">Dismiss</button>
+      </form></section>`).join('') : '<div class="empty">Nothing waiting. A receipt you forward arrives here.</div>';
+  return `<section class="card" style="margin-bottom:1.2rem;"><div class="card-head"><h2>Receipts by email</h2></div><div class="card-pad">${how}</div></section>${items}`;
+}
+
 function tools() {
   $('tools').innerHTML = `<a class="btn btn-ghost btn-sm" href="/api/books/export?year=${encodeURIComponent(d.year)}">Download ${d.year} as a spreadsheet (CSV)</a>
     <a class="btn btn-ghost btn-sm" href="/app/books-summary?year=${encodeURIComponent(d.year)}" target="_blank" rel="noopener">Year-end summary to print</a>`;
@@ -471,8 +509,9 @@ function taxTab() {
 function render() {
   stats();
   tools();
+  $('inbox-tab').textContent = d.inboxCount ? `Receipt inbox (${d.inboxCount})` : 'Receipt inbox';
   for (const b of document.querySelectorAll('#tabs .tab')) b.setAttribute('aria-selected', String(b.dataset.tab === tab));
-  $('panel').innerHTML = tab === 'income' ? incomeTab() : tab === 'months' ? monthsTab() : tab === 'mileage' ? mileageTab() : tab === 'tax' ? taxTab() : tab === 'trips' ? tripsTab() : tab === 'marketing' ? marketingTab() : expensesTab();
+  $('panel').innerHTML = tab === 'income' ? incomeTab() : tab === 'months' ? monthsTab() : tab === 'mileage' ? mileageTab() : tab === 'tax' ? taxTab() : tab === 'trips' ? tripsTab() : tab === 'marketing' ? marketingTab() : tab === 'inbox' ? inboxTab() : expensesTab();
   wire();
 }
 
@@ -535,6 +574,32 @@ function wire() {
     const cat = $(selectId);
     const field = $(fieldId);
     if (cat && field) cat.addEventListener('change', () => { field.hidden = cat.value !== 'marketing'; });
+  }
+  const copy = $('copy-address');
+  if (copy) copy.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText($('rcpt-address').textContent); copy.textContent = 'Copied'; } catch { copy.textContent = 'Select and copy it'; }
+  });
+  for (const id of ['make-address', 'renew-address']) {
+    const b = $(id);
+    if (!b) continue;
+    b.addEventListener('click', async () => {
+      if (id === 'renew-address' && !confirm('Make a new address? The old one stops working, so anything you set up to forward to it needs the new one.')) return;
+      try { await api('/api/books/inbox/address', { method: 'POST', body: { renew: id === 'renew-address' } }); await load(); }
+      catch (err) { showError($('err'), err); }
+    });
+  }
+  for (const f of document.querySelectorAll('[data-inbox-form]')) {
+    onSubmit(f, async (values) => {
+      await api(`/api/books/inbox/${encodeURIComponent(f.dataset.inboxForm)}/expense`, { method: 'POST', body: values });
+      await load();
+    });
+  }
+  for (const b of document.querySelectorAll('[data-dismiss-inbox]')) {
+    b.addEventListener('click', async () => {
+      if (!confirm('Dismiss this receipt? It and its files are deleted and this cannot be undone.')) return;
+      try { await api(`/api/books/inbox/${encodeURIComponent(b.dataset.dismissInbox)}`, { method: 'DELETE' }); await load(); }
+      catch (err) { showError($('err'), err); }
+    });
   }
   const tf = $('trip-form');
   if (tf) onSubmit(tf, async (values) => {
@@ -651,6 +716,10 @@ async function load() {
     d = await api(`/api/books?year=${yearSelect.value}`);
     tripData = null;
     marketing = null;
+    inbox = null;
+    if (tab === 'inbox') {
+      try { inbox = await api('/api/books/inbox'); } catch (err) { showError($('err'), err); }
+    }
     if (tab === 'marketing') {
       try { marketing = await api(`/api/books/marketing?year=${yearSelect.value}`); } catch (err) { showError($('err'), err); }
     }
@@ -671,7 +740,7 @@ $('tabs').addEventListener('click', (e) => {
   tab = b.dataset.tab;
   editing = null;
   if (tab === 'trips') { openTrip = null; tripData = null; }
-  if (tab === 'marketing') { load(); return; }
+  if (tab === 'marketing' || tab === 'inbox') { load(); return; }
   if (d) render();
 });
 yearSelect.addEventListener('change', () => { editing = null; load(); });

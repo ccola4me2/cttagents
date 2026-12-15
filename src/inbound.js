@@ -31,7 +31,7 @@ function localPartOf(address) {
  * as something rather than as line noise on a business card.
  */
 export function tokenOf(address) {
-  const local = localPartOf(address).replace(/^(?:appt|conf)[-.]/, '');
+  const local = localPartOf(address).replace(/^(?:appt|conf|rcpt)[-.]/, '');
   return /^[a-f0-9]{16,64}$/.test(local) ? local : null;
 }
 
@@ -40,7 +40,9 @@ export function tokenOf(address) {
  * One token serves both, so which door it came through is what decides what the message is.
  */
 export function addressKind(address) {
-  return /^conf[-.]/.test(localPartOf(address)) ? 'conf' : 'invite';
+  const local = localPartOf(address);
+  if (/^rcpt[-.]/.test(local)) return 'rcpt';
+  return /^conf[-.]/.test(local) ? 'conf' : 'invite';
 }
 
 /**

@@ -414,6 +414,14 @@ import {
   handleDeleteBookTrip,
   handleGetBookTrip,
   handleGetMarketing,
+  handleInboundReceipt,
+  handleGetReceiptInbox,
+  handleMakeReceiptAddress,
+  handleGetInboxFile,
+  handleDismissInboxItem,
+  handleInboxToExpense,
+  purgeBooksInbox,
+  RECEIPT_MAIL_MAX_BYTES,
 } from './ledger.js';
 import {
   handleListCommissions,
@@ -670,6 +678,18 @@ export default {
    */
   async email(message, env, ctx) {
     try {
+      // A receipt, forwarded to the advisor's own rcpt- address. Kept for them in their private books and turned into an
+      // expense only when they say so. Nothing about it goes in the activity log, which an owner reads.
+      if (addressKind(message.to) === 'rcpt') {
+        if (message.rawSize > RECEIPT_MAIL_MAX_BYTES) {
+          message.setReject('That message is too large to be a receipt.');
+          return;
+        }
+        const bytes = new Uint8Array(await new Response(message.raw).arrayBuffer());
+        const kept = await handleInboundReceipt(env, { to: message.to, raw: bytes });
+        if (kept.reject) message.setReject(kept.reject);
+        return;
+      }
       // A confirmation, forwarded to the advisor's conf- address. Held for them to check on the
       // Import page, never turned into a reservation here. A PDF can make it a few megabytes.
       if (addressKind(message.to) === 'conf') {
@@ -705,6 +725,10 @@ export default {
       ctx.waitUntil(Promise.resolve());
     } catch (e) {
       console.error('inbound invite', e);
+      if (addressKind(message.to) === 'rcpt') {
+        message.setReject('That receipt could not be kept. Add it from Income and expenses instead.');
+        return;
+      }
       // Whichever door it came through, what is said back and what is written down should be about that door: a
       // confirmation that failed was being answered as though it had been a meeting invite.
       if (addressKind(message.to) === 'conf') {
@@ -726,7 +750,7 @@ export default {
     const job = (name, fn) => ctx.waitUntil(runJob(env, name, fn));
 
     job('purge sessions', () => purgeExpiredSessions(env));
-    job('purge automation runs', async () => { await purgeOldRuns(env); await purgeInbox(env); await purgeExpiredProposals(env); });
+    job('purge automation runs', async () => { await purgeOldRuns(env); await purgeInbox(env); await purgeBooksInbox(env); await purgeExpiredProposals(env); });
 
     // The catalog import is a no-op once the current monthly snapshot is fully
     // imported, so running it on every tick costs one request a day and the
@@ -931,6 +955,9 @@ async function routeApi(request, env, path, method) {
   const expenseMatch = path.match(/^\/api\/books\/expenses\/([^/]+)$/);
   const incomeMatch = path.match(/^\/api\/books\/income\/([^/]+)$/);
   const bookReceiptUploadMatch = path.match(/^\/api\/books\/expenses\/([^/]+)\/receipt$/);
+  const inboxFileMatch = path.match(/^\/api\/books\/inbox\/files\/([^/]+)$/);
+  const inboxExpenseMatch = path.match(/^\/api\/books\/inbox\/([^/]+)\/expense$/);
+  const inboxItemMatch = path.match(/^\/api\/books\/inbox\/([^/]+)$/);
   const bookTripMatch = path.match(/^\/api\/books\/trips\/([^/]+)$/);
   const bookReceiptMatch = path.match(/^\/api\/books\/receipts\/([^/]+)$/);
   const mileageMatch = path.match(/^\/api\/books\/mileage\/([^/]+)$/);
@@ -1558,6 +1585,11 @@ async function routeApi(request, env, path, method) {
   if (bookReceiptUploadMatch && method === 'POST') return handleAddBookReceipt(request, env, bookReceiptUploadMatch[1]);
   if (bookReceiptMatch && method === 'GET') return handleGetBookReceipt(request, env, bookReceiptMatch[1]);
   if (bookReceiptMatch && method === 'DELETE') return handleDeleteBookReceipt(request, env, bookReceiptMatch[1]);
+  if (path === '/api/books/inbox' && method === 'GET') return handleGetReceiptInbox(request, env);
+  if (path === '/api/books/inbox/address' && method === 'POST') return handleMakeReceiptAddress(request, env);
+  if (inboxFileMatch && method === 'GET') return handleGetInboxFile(request, env, inboxFileMatch[1]);
+  if (inboxExpenseMatch && method === 'POST') return handleInboxToExpense(request, env, inboxExpenseMatch[1]);
+  if (inboxItemMatch && method === 'DELETE') return handleDismissInboxItem(request, env, inboxItemMatch[1]);
   if (path === '/api/books/marketing' && method === 'GET') return handleGetMarketing(request, env);
   if (path === '/api/books/trips' && method === 'POST') return handleAddBookTrip(request, env);
   if (bookTripMatch && method === 'GET') return handleGetBookTrip(request, env, bookTripMatch[1]);

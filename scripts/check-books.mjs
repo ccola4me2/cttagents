@@ -9,6 +9,7 @@
 
 import {
   occurrence, addMonths, addDays, mileageCents, estimatedTaxDates, nextTaxDate, daysBetween,
+  guessReceipt, vendorFromAddress, isoFromMailDate,
 } from '../src/bookdates.js';
 
 let failures = 0;
@@ -50,6 +51,22 @@ is('after the September date the next one is in January of the next year', nextT
 is('on the day itself it is still the next one', nextTaxDate('2027-04-15').dueOn, '2027-04-15');
 is('the day after, it moves on to June', nextTaxDate('2027-04-16').dueOn, '2027-06-15');
 is('days between two dates across a year end', daysBetween('2026-12-14', '2027-01-15'), 32);
+
+// A forwarded receipt: what it came to and who from, as a suggestion.
+const RECEIPT = [
+  '---------- Forwarded message ---------', 'From: Shell Oil <receipts@shell.com>', 'Subject: Your receipt',
+  'Regular unleaded 12.4 gal', 'Subtotal\t$41.20', 'Tax\t$0.00', 'Total\t$41.20', 'Total savings $2.00', 'Amount paid: $1,041.20',
+].join('\n');
+is('the last total on a receipt is taken, a subtotal and a saving are not', guessReceipt(RECEIPT).amountCents, 104120);
+is('a total with no figure is nothing', guessReceipt('Total: to be confirmed').amountCents, null);
+is('the sender of a forwarded message is the vendor', guessReceipt(RECEIPT).vendor, 'Shell Oil');
+is('a bare address gives its domain name', vendorFromAddress('billing@canva.com'), 'Canva');
+is('a name before the address wins', vendorFromAddress('"Delta Air Lines" <no-reply@delta.com>'), 'Delta Air Lines');
+is('nothing to read gives nothing', vendorFromAddress('undisclosed'), null);
+is('a mail date becomes a day', isoFromMailDate('Tue, 08 Dec 2026 10:15:00 +0000', '2026-12-15'), '2026-12-08');
+is('a date in the future is not believed', isoFromMailDate('Tue, 08 Dec 2026 10:15:00 +0000', '2026-12-01'), null);
+is('a date years ago is not believed', isoFromMailDate('Tue, 08 Dec 2020 10:15:00 +0000', '2026-12-15'), null);
+is('rubbish is not a date', isoFromMailDate('soon', '2026-12-15'), null);
 
 console.log(`\n${checks - failures} of ${checks} checks passed`);
 if (failures) process.exit(1);
