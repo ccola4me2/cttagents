@@ -2560,6 +2560,7 @@ export const CLIENT_COLUMNS = `
   c.loyalty_json, c.known_traveler, c.redress, c.nickname, c.source,
   c.source_kind, c.referred_by_client_id,
   c.lead_stage, c.lead_at, c.lead_asked_about, c.lead_next_step, c.lead_next_step_on, c.lead_value_cents,
+  c.lead_guide_status,
   c.hub_code, c.hub_at
 `;
 
