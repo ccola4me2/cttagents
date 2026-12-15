@@ -79,6 +79,8 @@ let d = null;
 let tab = 'expenses';
 // What is being corrected, if anything: { kind: 'expense' | 'income', id }.
 let editing = null;
+// Photos taken with the camera button on the form, waiting for the expense to be saved.
+let photos = [];
 // The trip whose page is open on the Trips tab, and what came back for it.
 let openTrip = null;
 let tripData = null;
@@ -149,7 +151,10 @@ function expenseForm() {
       ${tripPicker(e ? e.tripId : '')}
       <div class="field"><label for="receipt-files">${e ? 'Add receipts' : 'Receipts'} (optional)</label>
         <input id="receipt-files" type="file" accept="image/*,application/pdf" multiple>
-        <p class="field-hint">Photos or PDFs, up to ${RECEIPT_MAX} for one expense and 5 MB each. They are kept with it when you save.</p></div>
+        <p class="field-hint">Photos or PDFs, up to ${RECEIPT_MAX} for one expense and 5 MB each. They are kept with it when you save.</p>
+        <p style="margin:.4rem 0 0;"><label class="btn btn-ghost" style="cursor:pointer;">Take a photo
+          <input id="receipt-camera" type="file" accept="image/*" capture="environment" hidden></label>
+          <span id="receipt-photos" class="field-hint"></span></p></div>
       <button class="btn btn-primary" type="submit">${e ? 'Save changes' : 'Add expense'}</button>
       ${e ? '<button class="btn btn-ghost" type="button" id="cancel-edit">Cancel</button>' : ''}
     </form></section>`;
@@ -222,7 +227,8 @@ function expensesTab() {
         <td><span class="name">${esc(x.vendor)}</span>${tripChip(x.tripId)}${x.channel ? `<span class="chip">${esc(channelName(x.channel))}</span>` : ''}${x.recurringId ? ' <span class="muted">repeating</span>' : ''}${x.note ? `<div class="muted">${esc(x.note)}</div>` : ''}
           <div class="receipts">${x.receipts.map((r) => `<span><a href="/api/books/receipts/${encodeURIComponent(r.id)}" target="_blank" rel="noopener">${esc(r.filename)}</a>
             <button class="x" type="button" title="Remove this receipt" aria-label="Remove this receipt" data-delete-receipt="${esc(r.id)}">&times;</button></span>`).join('')}
-            ${x.receipts.length < RECEIPT_MAX ? `<label class="attach">${x.receipts.length ? 'Add another receipt' : 'Attach a receipt'}<input type="file" accept="image/*,application/pdf" data-receipt-for="${esc(x.id)}"></label>` : ''}</div></td>
+            ${x.receipts.length < RECEIPT_MAX ? `<label class="attach">${x.receipts.length ? 'Add another receipt' : 'Attach a receipt'}<input type="file" accept="image/*,application/pdf" data-receipt-for="${esc(x.id)}"></label>
+              <label class="attach">Take a photo<input type="file" accept="image/*" capture="environment" data-receipt-for="${esc(x.id)}"></label>` : ''}</div></td>
         <td class="num">${money(x.amountCents)}</td>
         <td class="row-actions"><button class="btn btn-ghost btn-sm" data-edit-expense="${esc(x.id)}">Change</button>
           <button class="btn btn-danger btn-sm" data-delete-expense="${esc(x.id)}">Delete</button></td></tr>`).join('')}</tbody>
@@ -544,13 +550,27 @@ async function uploadReceipt(expenseId, file) {
 
 function wire() {
   const cancel = $('cancel-edit');
-  if (cancel) cancel.addEventListener('click', () => { editing = null; render(); });
+  if (cancel) cancel.addEventListener('click', () => { editing = null; photos = []; render(); });
+
+  // Each photo from the camera is added to the ones already taken, so a few receipts can be photographed one after another.
+  const camera = $('receipt-camera');
+  const paintPhotos = () => {
+    const note = $('receipt-photos');
+    if (!note) return;
+    note.innerHTML = photos.length ? `${photos.length} photo${photos.length === 1 ? '' : 's'} ready <button type="button" class="btn btn-ghost" id="clear-photos">Clear</button>` : '';
+    const clear = $('clear-photos');
+    if (clear) clear.addEventListener('click', () => { photos = []; paintPhotos(); });
+  };
+  if (camera) {
+    camera.addEventListener('change', () => { photos.push(...camera.files); camera.value = ''; paintPhotos(); });
+    paintPhotos();
+  }
 
   const xf = $('expense-form');
   if (xf) onSubmit(xf, async (values) => {
     const edit = editing && editing.kind === 'expense' ? editing : null;
     // The receipts chosen on the form are kept with the expense the moment it is saved.
-    const files = [...(($('receipt-files') || {}).files || [])];
+    const files = [...(($('receipt-files') || {}).files || []), ...photos];
     const room = RECEIPT_MAX - (edit ? (d.expenses.find((x) => x.id === edit.id) || { receipts: [] }).receipts.length : 0);
     if (files.length > room) throw new Error(room > 0 ? `Only ${room} more receipt${room === 1 ? '' : 's'} fit on this expense.` : `This expense already has ${RECEIPT_MAX} receipts.`);
     const saved = await api(edit ? `/api/books/expenses/${encodeURIComponent(edit.id)}` : '/api/books/expenses',
@@ -560,6 +580,7 @@ function wire() {
       try { await uploadReceipt(edit ? edit.id : saved.id, file); } catch (err) { failed.push(`${file.name} (${err.message})`); }
     }
     editing = null;
+    photos = [];
     await load();
     // The expense is saved either way. Say which receipt did not go up so it can be attached from the list.
     if (failed.length) showError($('err'), new Error(`The expense was saved, but ${failed.join('; ')} could not be kept. Attach it from the expense in the list below.`));
@@ -591,7 +612,7 @@ function wire() {
   });
 
   for (const b of document.querySelectorAll('[data-edit-expense]')) {
-    b.addEventListener('click', () => { editing = { kind: 'expense', id: b.dataset.editExpense }; render(); $('expense-form').scrollIntoView({ block: 'center' }); });
+    b.addEventListener('click', () => { editing = { kind: 'expense', id: b.dataset.editExpense }; photos = []; render(); $('expense-form').scrollIntoView({ block: 'center' }); });
   }
   for (const [selectId, fieldId] of [['category', 'channel-field'], ['rcategory', 'rchannel-field']]) {
     const cat = $(selectId);

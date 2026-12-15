@@ -80,6 +80,8 @@ const submitAt = PAGE.indexOf("const xf = $('expense-form')");
 const submitText = PAGE.slice(submitAt, PAGE.indexOf("const mf = $('mileage-form')", submitAt));
 is('the saved expense gets its receipts from the form', /uploadReceipt\(edit \? edit\.id : saved\.id/.test(submitText), true);
 is('a receipt that fails does not lose the expense', /catch \(err\) \{ failed\.push/.test(submitText) && /The expense was saved/.test(submitText), true);
+is('the form has a camera button that opens the rear camera', /id="receipt-camera"[^>]*capture="environment"/.test(formText), true);
+is('photos from the camera are saved with the expense', /\.\.\.photos\]/.test(submitText), true);
 
 console.log(`\n${checks - failures} of ${checks} checks passed`);
 if (failures) process.exit(1);
