@@ -1,6 +1,6 @@
 // The notice on the dashboard about two-step sign-in. Shown to somebody who has
 // not turned it on, until they do. "Skip for now" keeps it away for a few days;
-// "Set it up now" goes straight to the Security card.
+// "Sign up now" goes straight to the Two-step sign-in card in Settings.
 //
 // Silent when anything is off: a prompt that cannot be acted on is worse than none.
 
@@ -24,9 +24,15 @@ export async function offerMfa() {
       <button class="btn btn-secondary" type="button" id="mfa-prompt-skip">Skip for now</button>
       <button class="btn btn-primary" type="button" id="mfa-prompt-go">Sign up now</button>
     </div>`;
-  dlg.querySelector('#mfa-prompt-h').textContent = `Two-step sign-in is required starting ${from}.`;
+  // From twelve days out (December 20 for a January 1 start) the heading counts down.
+  const day = 86400000;
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const left = Math.round((new Date(s.requiredFrom + 'T00:00:00') - today) / day);
+  dlg.querySelector('#mfa-prompt-h').textContent = left >= 1 && left <= 12
+    ? (left === 1 ? 'Two-step sign-in becomes required tomorrow.' : `Two-step sign-in becomes required in ${left} days.`)
+    : `Two-step sign-in is required starting ${from}.`;
   dlg.querySelector('#mfa-prompt-p').textContent =
-    'It is available now. Sign up today in your profile, under Security. It takes about two minutes '
+    'It is available now. Sign up today in Settings, under Two-step sign-in. It takes about two minutes '
     + 'and works with Microsoft Authenticator, Google Authenticator and other authenticator apps, with an '
     + `emailed code as a backup. You can tick "Remember this device" so it only asks once every ${s.trustDays} days. `
     + 'Save your backup codes when it shows them.';
