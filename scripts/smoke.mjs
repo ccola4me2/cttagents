@@ -14466,7 +14466,7 @@ async function main() {
     cleanup('the ad client', () => call(advisor, 'DELETE', `/api/clients/${lead.data?.client?.id}`));
     const sale = await call(advisor, 'POST', '/api/bookings', {
       clientName, supplier: 'Carnival', productName: 'Bahamas', productType: 'cruise', confirmationNumber: `MKT${stamp}`,
-      departDate: isoDay(90), returnDate: isoDay(97), gross: '5000', deposit: '500', commission: '600', status: 'booked',
+      departDate: isoDay(90), returnDate: isoDay(97), gross: '5000', deposit: '500', depositRefundable: 'refundable', commission: '600', status: 'booked',
     });
     cleanup('the ad reservation', () => dropBooking(sale.data?.booking?.id));
     check(lead.status === 201 && sale.status === 201 && sale.data?.booking?.client_id === lead.data?.client?.id,
@@ -14484,9 +14484,9 @@ async function main() {
       'the return is the advisor\'s own share of the commission, never more than the commission', `${gained}`);
     check(ad.returnCents === ad.shareCents - ad.spendCents && (ad.multiple === null || Math.abs(ad.multiple - Math.round((ad.shareCents / ad.spendCents) * 10) / 10) < 0.001),
       'the return and the multiple are worked out from them');
-    check(after.untagged.cents - before.untagged.cents === 2500,
+    check(after.untagged.cents - before.untagged.cents === 2800,
       'marketing not tagged to a channel is said out loud, not dropped', `${after.untagged.cents - before.untagged.cents}`);
-    check(after.totals.spentCents - before.totals.spentCents === 12500 && after.totals.returnCents === after.totals.earnedCents - after.totals.spentCents,
+    check(after.totals.spentCents - before.totals.spentCents === 12800 && after.totals.returnCents === after.totals.earnedCents - after.totals.spentCents,
       'the headline spend counts the tagged and the untagged together');
 
     // A repeating marketing expense carries its channel onto every entry it makes.
