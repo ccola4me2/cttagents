@@ -63,6 +63,17 @@ const MOST_MILES_TENTHS = 50000;
 // A repeating expense is caught up at most this far in one go, and an advisor keeps a sensible number of them.
 const MOST_CATCH_UP = 800;
 const MOST_RULES = 200;
+const MOST_TRIPS = 200;
+
+export const TRIP_KINDS = [
+  { key: 'fam', label: 'FAM trip' },
+  { key: 'conference', label: 'Trade show or conference' },
+  { key: 'training', label: 'Training' },
+  { key: 'client', label: 'Client or group trip' },
+  { key: 'other', label: 'Other' },
+];
+const TRIP_KIND_KEYS = TRIP_KINDS.map((k) => k.key);
+const TRIP_KIND_LABEL = Object.fromEntries(TRIP_KINDS.map((k) => [k.key, k.label]));
 // A receipt is a photo or a PDF kept with an expense, in the private bucket and nowhere else.
 const MAX_RECEIPT_BYTES = 5 * 1024 * 1024;
 const MOST_RECEIPTS = 6;
@@ -100,7 +111,7 @@ function yearOf(value, today) {
 const expenseOut = (r) => ({
   id: r.id, spentOn: r.spent_on, amountCents: r.amount_cents, category: r.category,
   categoryLabel: CATEGORY_LABEL[r.category] || 'Other', vendor: r.vendor || '', note: r.note || '',
-  recurringId: r.recurring_id || '',
+  recurringId: r.recurring_id || '', tripId: r.trip_id || '',
 });
 const incomeOut = (r) => ({
   id: r.id, receivedOn: r.received_on, amountCents: r.amount_cents, source: r.source, note: r.note || '',
@@ -108,7 +119,7 @@ const incomeOut = (r) => ({
 
 const mileageOut = (r) => ({
   id: r.id, drivenOn: r.driven_on, miles: r.miles_x10 / 10, rateTenths: r.rate_tenths, rateCents: r.rate_tenths / 10,
-  deductionCents: mileageCents(r.miles_x10, r.rate_tenths), purpose: r.purpose, route: r.route || '',
+  deductionCents: mileageCents(r.miles_x10, r.rate_tenths), purpose: r.purpose, route: r.route || '', tripId: r.trip_id || '',
 });
 
 /** The next date a repeating expense falls on after today, or null once it has ended. */
@@ -161,6 +172,57 @@ async function catchUp(env, userId, today) {
   for (let i = 0; i < adds.length; i += 50) await env.DB.batch(adds.slice(i, i + 50));
 }
 
+/**
+ * Which trip a request names, if any. Left out means leave it as it is, empty means take it off, and anything else has to be one
+ * of this advisor's own trips: a trip id from somebody else's books is refused as not found, the same as it would be on a read.
+ */
+async function resolveTrip(env, user, raw) {
+  if (raw === undefined) return { id: undefined };
+  if (raw === null || raw === '') return { id: null };
+  const row = await env.DB.prepare('SELECT id FROM advisor_trips WHERE id = ? AND user_id = ?').bind(String(raw), user.id).first();
+  return row ? { id: row.id } : { error: 'That trip was not found.' };
+}
+
+/** What each trip has cost, across every year, since a trip does not stay inside one: expenses, then drives at each drive's own rate. */
+async function tripTotals(env, userId) {
+  const totals = new Map();
+  const of = (id) => {
+    if (!totals.has(id)) totals.set(id, { typedCents: 0, mileageCents: 0, entries: 0, receipts: 0, miles: 0 });
+    return totals.get(id);
+  };
+  const { results: spent } = await env.DB.prepare(
+    `SELECT trip_id, COUNT(*) AS n, SUM(amount_cents) AS cents FROM advisor_expenses
+      WHERE user_id = ? AND trip_id IS NOT NULL GROUP BY trip_id`
+  ).bind(userId).all();
+  for (const r of spent) { const t = of(r.trip_id); t.typedCents = r.cents || 0; t.entries += r.n || 0; }
+  const { results: drives } = await env.DB.prepare(
+    'SELECT trip_id, miles_x10, rate_tenths FROM advisor_mileage WHERE user_id = ? AND trip_id IS NOT NULL'
+  ).bind(userId).all();
+  for (const m of drives) {
+    const t = of(m.trip_id);
+    t.mileageCents += mileageCents(m.miles_x10, m.rate_tenths);
+    t.miles += m.miles_x10 / 10;
+    t.entries += 1;
+  }
+  const { results: files } = await env.DB.prepare(
+    `SELECT e.trip_id, COUNT(*) AS n FROM advisor_receipts r
+       JOIN advisor_expenses e ON e.id = r.expense_id AND e.user_id = r.user_id
+      WHERE r.user_id = ? AND e.trip_id IS NOT NULL GROUP BY e.trip_id`
+  ).bind(userId).all();
+  for (const r of files) of(r.trip_id).receipts = r.n || 0;
+  return totals;
+}
+
+const tripOut = (r, t) => {
+  const x = t || { typedCents: 0, mileageCents: 0, entries: 0, receipts: 0, miles: 0 };
+  return {
+    id: r.id, name: r.name, kind: r.kind, kindLabel: TRIP_KIND_LABEL[r.kind] || 'Other',
+    startOn: r.start_on || '', endOn: r.end_on || '', place: r.place || '', note: r.note || '',
+    typedCents: x.typedCents, mileageCents: x.mileageCents, totalCents: x.typedCents + x.mileageCents,
+    entries: x.entries, receipts: x.receipts, miles: x.miles,
+  };
+};
+
 export async function handleGetBooks(request, env) {
   const { user, response } = await ownBooks(request, env);
   if (response) return response;
@@ -186,12 +248,12 @@ export async function handleGetBooks(request, env) {
       ORDER BY received_on DESC, created_at DESC`
   ).bind(user.id, from, to).all();
   const { results: spent } = await env.DB.prepare(
-    `SELECT id, spent_on, amount_cents, category, vendor, note, recurring_id FROM advisor_expenses
+    `SELECT id, spent_on, amount_cents, category, vendor, note, recurring_id, trip_id FROM advisor_expenses
       WHERE user_id = ? AND spent_on >= ? AND spent_on <= ?
       ORDER BY spent_on DESC, created_at DESC`
   ).bind(user.id, from, to).all();
   const { results: drives } = await env.DB.prepare(
-    `SELECT id, driven_on, miles_x10, rate_tenths, purpose, route FROM advisor_mileage
+    `SELECT id, driven_on, miles_x10, rate_tenths, purpose, route, trip_id FROM advisor_mileage
       WHERE user_id = ? AND driven_on >= ? AND driven_on <= ?
       ORDER BY driven_on DESC, created_at DESC`
   ).bind(user.id, from, to).all();
@@ -220,6 +282,13 @@ export async function handleGetBooks(request, env) {
     'SELECT tax_reminders, set_aside_pct FROM advisor_books_settings WHERE user_id = ?'
   ).bind(user.id).first();
 
+  const { results: tripRows } = await env.DB.prepare(
+    'SELECT id, name, kind, start_on, end_on, place, note FROM advisor_trips WHERE user_id = ? ORDER BY COALESCE(start_on, \'\') DESC, created_at DESC'
+  ).bind(user.id).all();
+  const totalsOfTrips = await tripTotals(env, user.id);
+  const tripName = new Map(tripRows.map((t) => [t.id, t.name]));
+  const byTrip = new Map();
+
   const months = Array.from({ length: 12 }, (_, i) => ({
     month: `${year}-${pad2(i + 1)}`, commissionCents: 0, otherCents: 0, expenseCents: 0, mileageCents: 0,
   }));
@@ -236,6 +305,7 @@ export async function handleGetBooks(request, env) {
     typedCents += e.amount_cents;
     at(e.spent_on).expenseCents += e.amount_cents;
     byCategory.set(e.category, (byCategory.get(e.category) || 0) + e.amount_cents);
+    if (e.trip_id) byTrip.set(e.trip_id, (byTrip.get(e.trip_id) || 0) + e.amount_cents);
   }
   for (const m of drives) {
     const cents = mileageCents(m.miles_x10, m.rate_tenths);
@@ -243,6 +313,7 @@ export async function handleGetBooks(request, env) {
     milesTenths += m.miles_x10;
     at(m.driven_on).expenseCents += cents;
     at(m.driven_on).mileageCents += cents;
+    if (m.trip_id) byTrip.set(m.trip_id, (byTrip.get(m.trip_id) || 0) + cents);
   }
   if (driveCents) byCategory.set('mileage', driveCents);
   for (const m of months) {
@@ -259,6 +330,9 @@ export async function handleGetBooks(request, env) {
     today,
     categories: EXPENSE_CATEGORIES,
     frequencies: FREQUENCIES,
+    tripKinds: TRIP_KINDS,
+    trips: tripRows.map((t) => tripOut(t, totalsOfTrips.get(t.id))),
+    byTrip: [...byTrip.entries()].map(([id, cents]) => ({ id, name: tripName.get(id) || 'A deleted trip', cents })).sort((a, b) => b.cents - a.cents),
     totals: {
       commissionCents, otherCents, incomeCents: commissionCents + otherCents, expenseCents,
       typedCents, mileageCents: driveCents, miles: milesTenths / 10,
@@ -318,26 +392,35 @@ function readIncome(body) {
 export async function handleAddExpense(request, env) {
   const { user, response } = await ownBooks(request, env);
   if (response) return response;
-  const { value, error } = readExpense(await readJson(request));
+  const body = await readJson(request);
+  const { value, error } = readExpense(body);
   if (error) return badRequest(error);
+  const trip = await resolveTrip(env, user, body.tripId);
+  if (trip.error) return notFound(trip.error);
   const id = uid();
   const ts = now();
   await env.DB.prepare(
-    `INSERT INTO advisor_expenses (id, user_id, spent_on, amount_cents, category, vendor, note, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).bind(id, user.id, value.spentOn, value.amount, value.category, value.vendor, value.note, ts, ts).run();
+    `INSERT INTO advisor_expenses (id, user_id, spent_on, amount_cents, category, vendor, note, trip_id, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).bind(id, user.id, value.spentOn, value.amount, value.category, value.vendor, value.note, trip.id || null, ts, ts).run();
   return json({ ok: true, id }, 201);
 }
 
 export async function handleUpdateExpense(request, env, id) {
   const { user, response } = await ownBooks(request, env);
   if (response) return response;
-  const { value, error } = readExpense(await readJson(request));
+  const body = await readJson(request);
+  const { value, error } = readExpense(body);
   if (error) return badRequest(error);
+  const trip = await resolveTrip(env, user, body.tripId);
+  if (trip.error) return notFound(trip.error);
+  // A save that does not mention the trip leaves it as it was.
   const done = await env.DB.prepare(
-    `UPDATE advisor_expenses SET spent_on = ?, amount_cents = ?, category = ?, vendor = ?, note = ?, updated_at = ?
+    `UPDATE advisor_expenses SET spent_on = ?, amount_cents = ?, category = ?, vendor = ?, note = ?,
+            trip_id = CASE WHEN ? = 1 THEN ? ELSE trip_id END, updated_at = ?
       WHERE id = ? AND user_id = ?`
-  ).bind(value.spentOn, value.amount, value.category, value.vendor, value.note, now(), id, user.id).run();
+  ).bind(value.spentOn, value.amount, value.category, value.vendor, value.note,
+    trip.id === undefined ? 0 : 1, trip.id || null, now(), id, user.id).run();
   if (!done.meta || !done.meta.changes) return notFound('That expense was not found.');
   return json({ ok: true });
 }
@@ -410,26 +493,34 @@ function readMileage(body) {
 export async function handleAddMileage(request, env) {
   const { user, response } = await ownBooks(request, env);
   if (response) return response;
-  const { value, error } = readMileage(await readJson(request));
+  const body = await readJson(request);
+  const { value, error } = readMileage(body);
   if (error) return badRequest(error);
+  const trip = await resolveTrip(env, user, body.tripId);
+  if (trip.error) return notFound(trip.error);
   const id = uid();
   const ts = now();
   await env.DB.prepare(
-    `INSERT INTO advisor_mileage (id, user_id, driven_on, miles_x10, rate_tenths, purpose, route, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).bind(id, user.id, value.drivenOn, value.miles, value.rate, value.purpose, value.route, ts, ts).run();
+    `INSERT INTO advisor_mileage (id, user_id, driven_on, miles_x10, rate_tenths, purpose, route, trip_id, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).bind(id, user.id, value.drivenOn, value.miles, value.rate, value.purpose, value.route, trip.id || null, ts, ts).run();
   return json({ ok: true, id }, 201);
 }
 
 export async function handleUpdateMileage(request, env, id) {
   const { user, response } = await ownBooks(request, env);
   if (response) return response;
-  const { value, error } = readMileage(await readJson(request));
+  const body = await readJson(request);
+  const { value, error } = readMileage(body);
   if (error) return badRequest(error);
+  const trip = await resolveTrip(env, user, body.tripId);
+  if (trip.error) return notFound(trip.error);
   const done = await env.DB.prepare(
-    `UPDATE advisor_mileage SET driven_on = ?, miles_x10 = ?, rate_tenths = ?, purpose = ?, route = ?, updated_at = ?
+    `UPDATE advisor_mileage SET driven_on = ?, miles_x10 = ?, rate_tenths = ?, purpose = ?, route = ?,
+            trip_id = CASE WHEN ? = 1 THEN ? ELSE trip_id END, updated_at = ?
       WHERE id = ? AND user_id = ?`
-  ).bind(value.drivenOn, value.miles, value.rate, value.purpose, value.route, now(), id, user.id).run();
+  ).bind(value.drivenOn, value.miles, value.rate, value.purpose, value.route,
+    trip.id === undefined ? 0 : 1, trip.id || null, now(), id, user.id).run();
   if (!done.meta || !done.meta.changes) return notFound('That drive was not found.');
   return json({ ok: true });
 }
@@ -649,30 +740,32 @@ export async function handleExportBooks(request, env) {
     `SELECT received_on, amount_cents, source, note FROM advisor_other_income
       WHERE user_id = ? AND received_on >= ? AND received_on <= ?`
   ).bind(user.id, from, to).all();
+  const { results: tripRows } = await env.DB.prepare('SELECT id, name FROM advisor_trips WHERE user_id = ?').bind(user.id).all();
+  const tripName = Object.fromEntries(tripRows.map((t) => [t.id, t.name]));
   const { results: spent } = await env.DB.prepare(
-    `SELECT e.spent_on, e.amount_cents, e.category, e.vendor, e.note,
+    `SELECT e.spent_on, e.amount_cents, e.category, e.vendor, e.note, e.trip_id,
             (SELECT COUNT(*) FROM advisor_receipts r WHERE r.expense_id = e.id AND r.user_id = e.user_id) AS receipts
        FROM advisor_expenses e WHERE e.user_id = ? AND e.spent_on >= ? AND e.spent_on <= ?`
   ).bind(user.id, from, to).all();
   const { results: drives } = await env.DB.prepare(
-    `SELECT driven_on, miles_x10, rate_tenths, purpose, route FROM advisor_mileage
+    `SELECT driven_on, miles_x10, rate_tenths, purpose, route, trip_id FROM advisor_mileage
       WHERE user_id = ? AND driven_on >= ? AND driven_on <= ?`
   ).bind(user.id, from, to).all();
 
   const rows = [];
   for (const p of payouts) {
-    rows.push([p.paid_on, 'Commission paid', 'Commission', [methodLabel[p.method], p.reference].filter(Boolean).join(' '), '', dollars(p.amount_cents), '', '', '']);
+    rows.push([p.paid_on, 'Commission paid', 'Commission', '', [methodLabel[p.method], p.reference].filter(Boolean).join(' '), '', dollars(p.amount_cents), '', '', '']);
   }
-  for (const o of others) rows.push([o.received_on, 'Other income', 'Other income', o.source, o.note || '', dollars(o.amount_cents), '', '', '']);
+  for (const o of others) rows.push([o.received_on, 'Other income', 'Other income', '', o.source, o.note || '', dollars(o.amount_cents), '', '', '']);
   for (const e of spent) {
-    rows.push([e.spent_on, 'Expense', CATEGORY_LABEL[e.category] || 'Other', e.vendor || '', e.note || '', '', dollars(e.amount_cents), '', e.receipts || '']);
+    rows.push([e.spent_on, 'Expense', CATEGORY_LABEL[e.category] || 'Other', tripName[e.trip_id] || '', e.vendor || '', e.note || '', '', dollars(e.amount_cents), '', e.receipts || '']);
   }
   for (const m of drives) {
-    rows.push([m.driven_on, 'Mileage', 'Mileage', m.purpose, [m.route, `${m.rate_tenths / 10} cents per mile`].filter(Boolean).join(', '),
+    rows.push([m.driven_on, 'Mileage', 'Mileage', tripName[m.trip_id] || '', m.purpose, [m.route, `${m.rate_tenths / 10} cents per mile`].filter(Boolean).join(', '),
       '', dollars(mileageCents(m.miles_x10, m.rate_tenths)), m.miles_x10 / 10, '']);
   }
   rows.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : String(a[1]).localeCompare(String(b[1]))));
-  const csv = [['Date', 'Type', 'Category', 'Description', 'Note', 'Income', 'Expense', 'Miles', 'Receipts'], ...rows]
+  const csv = [['Date', 'Type', 'Category', 'Trip', 'Description', 'Note', 'Income', 'Expense', 'Miles', 'Receipts'], ...rows]
     .map((r) => r.map(cell).join(',')).join('\r\n');
   return new Response(`﻿${csv}\r\n`, {
     headers: {
@@ -680,5 +773,106 @@ export async function handleExportBooks(request, env) {
       'content-disposition': `attachment; filename="income-and-expenses-${year}.csv"`,
       'cache-control': 'private, no-store',
     },
+  });
+}
+
+// ---------------------------------------------------------------- trips --
+
+function readTrip(body) {
+  const name = clean(body.name, 120);
+  if (!name) return { error: 'Give the trip a name, such as Jamaica FAM 2027.' };
+  const kind = TRIP_KIND_KEYS.includes(String(body.kind || '')) ? String(body.kind) : 'other';
+  const startOn = body.startOn ? cleanDate(body.startOn) : null;
+  const endOn = body.endOn ? cleanDate(body.endOn) : null;
+  if (body.startOn && !startOn) return { error: 'The first day is not a date.' };
+  if (body.endOn && !endOn) return { error: 'The last day is not a date.' };
+  if (startOn && endOn && endOn < startOn) return { error: 'The last day is before the first day.' };
+  return { value: { name, kind, startOn, endOn, place: clean(body.place, 120) || null, note: clean(body.note, 500) || null } };
+}
+
+export async function handleAddBookTrip(request, env) {
+  const { user, response } = await ownBooks(request, env);
+  if (response) return response;
+  const { value, error } = readTrip(await readJson(request));
+  if (error) return badRequest(error);
+  const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM advisor_trips WHERE user_id = ?').bind(user.id).first();
+  if ((count && count.n) >= MOST_TRIPS) return badRequest(`You can keep ${MOST_TRIPS} trips. Delete one you no longer need first.`);
+  const id = uid();
+  const ts = now();
+  await env.DB.prepare(
+    `INSERT INTO advisor_trips (id, user_id, name, kind, start_on, end_on, place, note, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).bind(id, user.id, value.name, value.kind, value.startOn, value.endOn, value.place, value.note, ts, ts).run();
+  return json({ ok: true, id }, 201);
+}
+
+export async function handleUpdateBookTrip(request, env, id) {
+  const { user, response } = await ownBooks(request, env);
+  if (response) return response;
+  const { value, error } = readTrip(await readJson(request));
+  if (error) return badRequest(error);
+  const done = await env.DB.prepare(
+    `UPDATE advisor_trips SET name = ?, kind = ?, start_on = ?, end_on = ?, place = ?, note = ?, updated_at = ?
+      WHERE id = ? AND user_id = ?`
+  ).bind(value.name, value.kind, value.startOn, value.endOn, value.place, value.note, now(), id, user.id).run();
+  if (!done.meta || !done.meta.changes) return notFound('That trip was not found.');
+  return json({ ok: true });
+}
+
+/** Deleting a trip takes the tag off what was tagged with it. The expenses and drives themselves stay. */
+export async function handleDeleteBookTrip(request, env, id) {
+  const { user, response } = await ownBooks(request, env);
+  if (response) return response;
+  const own = await env.DB.prepare('SELECT id FROM advisor_trips WHERE id = ? AND user_id = ?').bind(id, user.id).first();
+  if (!own) return notFound('That trip was not found.');
+  await env.DB.batch([
+    env.DB.prepare('UPDATE advisor_expenses SET trip_id = NULL WHERE trip_id = ? AND user_id = ?').bind(id, user.id),
+    env.DB.prepare('UPDATE advisor_mileage SET trip_id = NULL WHERE trip_id = ? AND user_id = ?').bind(id, user.id),
+    env.DB.prepare('DELETE FROM advisor_trips WHERE id = ? AND user_id = ?').bind(id, user.id),
+  ]);
+  return json({ ok: true });
+}
+
+/** GET /api/books/trips/:id : one trip with everything tagged to it, in any year. */
+export async function handleGetBookTrip(request, env, id) {
+  const { user, response } = await ownBooks(request, env);
+  if (response) return response;
+  const row = await env.DB.prepare(
+    'SELECT id, name, kind, start_on, end_on, place, note FROM advisor_trips WHERE id = ? AND user_id = ?'
+  ).bind(id, user.id).first();
+  if (!row) return notFound('That trip was not found.');
+  const { results: spent } = await env.DB.prepare(
+    `SELECT id, spent_on, amount_cents, category, vendor, note, recurring_id, trip_id FROM advisor_expenses
+      WHERE user_id = ? AND trip_id = ? ORDER BY spent_on, created_at`
+  ).bind(user.id, id).all();
+  const { results: drives } = await env.DB.prepare(
+    `SELECT id, driven_on, miles_x10, rate_tenths, purpose, route, trip_id FROM advisor_mileage
+      WHERE user_id = ? AND trip_id = ? ORDER BY driven_on, created_at`
+  ).bind(user.id, id).all();
+  const { results: files } = await env.DB.prepare(
+    `SELECT r.id, r.expense_id, r.filename, r.content_type, r.bytes FROM advisor_receipts r
+      WHERE r.user_id = ? AND r.expense_id IN (SELECT e.id FROM advisor_expenses e WHERE e.user_id = ? AND e.trip_id = ?)
+      ORDER BY r.created_at`
+  ).bind(user.id, user.id, id).all();
+  const receiptsOf = new Map();
+  for (const r of files) {
+    const list = receiptsOf.get(r.expense_id) || [];
+    list.push({ id: r.id, filename: r.filename || 'Receipt', contentType: r.content_type, bytes: r.bytes });
+    receiptsOf.set(r.expense_id, list);
+  }
+  const byCategory = new Map();
+  let typedCents = 0;
+  let driveCents = 0;
+  let miles = 0;
+  for (const e of spent) { typedCents += e.amount_cents; byCategory.set(e.category, (byCategory.get(e.category) || 0) + e.amount_cents); }
+  for (const m of drives) { driveCents += mileageCents(m.miles_x10, m.rate_tenths); miles += m.miles_x10 / 10; }
+  if (driveCents) byCategory.set('mileage', driveCents);
+  return json({
+    trip: tripOut(row, { typedCents, mileageCents: driveCents, entries: spent.length + drives.length, receipts: files.length, miles }),
+    expenses: spent.map((e) => ({ ...expenseOut(e), receipts: receiptsOf.get(e.id) || [] })),
+    mileage: drives.map(mileageOut),
+    byCategory: [...byCategory.entries()]
+      .map(([key, cents]) => ({ key, label: key === 'mileage' ? 'Mileage' : (CATEGORY_LABEL[key] || 'Other'), cents }))
+      .sort((a, b) => b.cents - a.cents),
   });
 }

@@ -14330,7 +14330,7 @@ async function main() {
     // The year-end files.
     const csv = await call(advisor, 'GET', `/api/books/export?year=${bookYear}`);
     const csvHead = await fetch(`${BASE}/api/books/export?year=${bookYear}`, { headers: { cookie: advisor.header() } });
-    check(csv.status === 200 && csv.raw.includes('Date,Type,Category,Description,Note,Income,Expense,Miles,Receipts') && csv.raw.includes(shop)
+    check(csv.status === 200 && csv.raw.includes('Date,Type,Category,Trip,Description,Note,Income,Expense,Miles,Receipts') && csv.raw.includes(shop)
       && /text\/csv/.test(csvHead.headers.get('content-type') || '') && /attachment/.test(csvHead.headers.get('content-disposition') || ''),
     'the year can be downloaded as a spreadsheet of every entry', `status ${csv.status}`);
     check(csv.raw.includes(`'=2+2 ${stamp}`) && !csv.raw.includes(`,=2+2 ${stamp}`),
@@ -14344,6 +14344,89 @@ async function main() {
     const gone = await call(advisor, 'DELETE', `/api/books/expenses/${expenseId}`);
     const after = await readReceipt(advisor, receiptId);
     check(gone.status === 200 && after.status === 404, 'deleting an expense deletes its receipts', JSON.stringify([gone.status, after.status]));
+  }
+
+  // ------------------------------------------------------------- trips --
+  step('Trips in an advisor\'s own books');
+  {
+    const bookYear = Number(isoDay(0).slice(0, 4));
+    const tripName = `Jamaica FAM ${stamp}`;
+    const made = await call(advisor, 'POST', '/api/books/trips', { name: tripName, kind: 'fam', startOn: isoDay(-3), endOn: isoDay(-1), place: 'Montego Bay', note: 'Hosted' });
+    const tripId = made.data?.id;
+    cleanup('the FAM trip', () => call(advisor, 'DELETE', `/api/books/trips/${tripId}`));
+    check(made.status === 201 && tripId, 'an advisor names a FAM trip', `status ${made.status}`);
+    const noName = await call(advisor, 'POST', '/api/books/trips', { name: '  ', kind: 'fam' });
+    const backwards = await call(advisor, 'POST', '/api/books/trips', { name: 'Backwards', startOn: isoDay(0), endOn: isoDay(-5) });
+    check(noName.status === 400 && backwards.status === 400, 'a trip needs a name and cannot end before it starts', JSON.stringify([noName.status, backwards.status]));
+    const oddKind = await call(advisor, 'POST', '/api/books/trips', { name: `Odd kind ${stamp}`, kind: 'banana' });
+    cleanup('the odd trip', () => call(advisor, 'DELETE', `/api/books/trips/${oddKind.data?.id}`));
+    const oddList = await call(advisor, 'GET', `/api/books?year=${bookYear}`);
+    check((oddList.data?.trips || []).find((t) => t.id === oddKind.data?.id)?.kind === 'other', 'a kind that is not one of the five is kept as Other');
+
+    // Tagging: an expense and a drive, and only with the advisor's own trip.
+    const tagged = await call(advisor, 'POST', '/api/books/expenses', { spentOn: isoDay(-2), amount: '200.00', category: 'fam', vendor: `Hotel ${stamp}`, tripId });
+    cleanup('the trip hotel', () => call(advisor, 'DELETE', `/api/books/expenses/${tagged.data?.id}`));
+    const tagged2 = await call(advisor, 'POST', '/api/books/expenses', { spentOn: isoDay(-1), amount: '50.50', category: 'meals', vendor: `Dinner ${stamp}`, tripId });
+    cleanup('the trip dinner', () => call(advisor, 'DELETE', `/api/books/expenses/${tagged2.data?.id}`));
+    const drive = await call(advisor, 'POST', '/api/books/mileage', { drivenOn: isoDay(-2), miles: '100', rate: '70', purpose: `Airport run ${stamp}`, tripId });
+    cleanup('the trip drive', () => call(advisor, 'DELETE', `/api/books/mileage/${drive.data?.id}`));
+    check(tagged.status === 201 && tagged2.status === 201 && drive.status === 201, 'expenses and a drive are tagged with the trip', JSON.stringify([tagged.status, tagged2.status, drive.status]));
+
+    const ownerTrip = await call(admin, 'POST', '/api/books/trips', { name: `Owner trip ${stamp}`, kind: 'conference' });
+    cleanup('the owner\'s trip', () => call(admin, 'DELETE', `/api/books/trips/${ownerTrip.data?.id}`));
+    const stolen = await call(advisor, 'POST', '/api/books/expenses', { spentOn: isoDay(-1), amount: '5.00', category: 'other', vendor: 'x', tripId: ownerTrip.data?.id });
+    const stolenDrive = await call(advisor, 'POST', '/api/books/mileage', { drivenOn: isoDay(-1), miles: '5', rate: '70', purpose: 'x', tripId: ownerTrip.data?.id });
+    check(stolen.status === 404 && stolenDrive.status === 404, 'a trip belonging to somebody else cannot be used to tag anything', JSON.stringify([stolen.status, stolenDrive.status]));
+
+    const books = await call(advisor, 'GET', `/api/books?year=${bookYear}`);
+    const trip = (books.data?.trips || []).find((t) => t.id === tripId);
+    check(trip && trip.typedCents === 25050 && trip.mileageCents === 7000 && trip.totalCents === 32050 && trip.entries === 3 && trip.kindLabel === 'FAM trip',
+      'the trip adds up what was spent and what was driven', JSON.stringify(trip));
+    check((books.data?.byTrip || []).find((t) => t.id === tripId)?.cents === 32050, 'and the year\'s totals say what each trip cost in that year');
+    check((books.data?.trips || []).every((t) => t.id !== ownerTrip.data?.id), 'an owner\'s trip is not in an advisor\'s list');
+
+    // A save that does not mention the trip leaves the tag alone; an empty one takes it off.
+    await call(advisor, 'PUT', `/api/books/expenses/${tagged.data?.id}`, { spentOn: isoDay(-2), amount: '210.00', category: 'fam', vendor: `Hotel ${stamp}` });
+    const kept = ((await call(advisor, 'GET', `/api/books?year=${bookYear}`)).data?.expenses || []).find((e) => e.id === tagged.data?.id);
+    check(kept?.tripId === tripId && kept?.amountCents === 21000, 'a save that does not mention the trip leaves it on', JSON.stringify(kept));
+    await call(advisor, 'PUT', `/api/books/expenses/${tagged2.data?.id}`, { spentOn: isoDay(-1), amount: '50.50', category: 'meals', vendor: `Dinner ${stamp}`, tripId: '' });
+    const removed = ((await call(advisor, 'GET', `/api/books?year=${bookYear}`)).data?.expenses || []).find((e) => e.id === tagged2.data?.id);
+    check(removed && removed.tripId === '', 'an empty trip takes the tag off', JSON.stringify(removed));
+
+    const detail = await call(advisor, 'GET', `/api/books/trips/${tripId}`);
+    check(detail.status === 200 && detail.data?.expenses?.length === 1 && detail.data?.mileage?.length === 1
+      && detail.data?.byCategory?.some((c) => c.key === 'mileage') && detail.data?.trip?.totalCents === 28000,
+    'a trip page lists exactly what is tagged with it', JSON.stringify(detail.data?.trip));
+
+    // The fence: nobody else opens, changes or deletes it.
+    const ownerRead = await call(admin, 'GET', `/api/books/trips/${tripId}`);
+    const ownerChange = await call(admin, 'PUT', `/api/books/trips/${tripId}`, { name: 'Hijacked' });
+    const ownerDelete = await call(admin, 'DELETE', `/api/books/trips/${tripId}`);
+    const signedOut = await call(jar(), 'GET', `/api/books/trips/${tripId}`);
+    check(ownerRead.status === 404 && ownerChange.status === 404 && ownerDelete.status === 404 && signedOut.status === 401,
+      'an owner cannot open, change or delete an advisor\'s trip', JSON.stringify([ownerRead.status, ownerChange.status, ownerDelete.status, signedOut.status]));
+    const seat = await call(admin, 'POST', `/api/admin/act/${advisorId}`, {});
+    if (seat.status === 200) {
+      const inSeatRead = await call(admin, 'GET', `/api/books/trips/${tripId}`);
+      const inSeatAdd = await call(admin, 'POST', '/api/books/trips', { name: 'Planted', kind: 'fam' });
+      await call(admin, 'DELETE', '/api/admin/act');
+      check(inSeatRead.status === 403 && inSeatAdd.status === 403, 'working inside the advisor\'s account opens no trip', JSON.stringify([inSeatRead.status, inSeatAdd.status]));
+    } else {
+      fail('the owner could not be put in the advisor\'s seat to prove trips stay shut', `status ${seat.status}`);
+    }
+
+    // The spreadsheet names the trip.
+    const csv = await call(advisor, 'GET', `/api/books/export?year=${bookYear}`);
+    check(csv.raw.includes('Date,Type,Category,Trip,Description,Note,Income,Expense,Miles,Receipts') && csv.raw.includes(`${tripName},Hotel ${stamp}`),
+      'the spreadsheet has a Trip column naming each tagged entry');
+
+    // Deleting a trip keeps what was tagged, untagged.
+    const gone = await call(advisor, 'DELETE', `/api/books/trips/${tripId}`);
+    const after = await call(advisor, 'GET', `/api/books?year=${bookYear}`);
+    const hotel = (after.data?.expenses || []).find((e) => e.id === tagged.data?.id);
+    const run = (after.data?.mileage || []).find((m) => m.id === drive.data?.id);
+    check(gone.status === 200 && hotel?.tripId === '' && run?.tripId === '' && (after.data?.trips || []).every((t) => t.id !== tripId),
+      'deleting a trip keeps its expenses and drives and only takes the tag off', JSON.stringify([gone.status, hotel?.tripId, run?.tripId]));
   }
 
   // ---------------------------------------------------------------- tidy --

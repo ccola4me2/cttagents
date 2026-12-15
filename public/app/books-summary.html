@@ -85,6 +85,10 @@ function draw(d) {
     `<tr><td>${esc(c.label)}</td><td class="num">${money(c.cents)}</td></tr>`).join('')}</tbody>
       <tfoot><tr><td>Total</td><td class="num">${money(t.expenseCents)}</td></tr></tfoot></table></div>` : '<p class="meta">No expenses entered.</p>'}
 
+    ${d.byTrip.length ? `<h2>By trip</h2>
+    <div class="table-wrap"><table><tbody>${d.byTrip.map((x) => `<tr><td>${esc(x.name)}</td><td class="num">${money(x.cents)}</td></tr>`).join('')}</tbody></table></div>
+    <p class="meta">What was spent on each trip in ${d.year}. These are part of the expenses above, not in addition to them.</p>` : ''}
+
     <h2>Month by month</h2>
     <div class="table-wrap"><table>
       <thead><tr><th>Month</th><th class="num">Income</th><th class="num">Expenses</th><th class="num">Left</th></tr></thead>

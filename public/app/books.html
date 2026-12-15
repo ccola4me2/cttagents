@@ -21,6 +21,8 @@
   .receipts .x:hover { color: var(--red-600); }
   .attach { cursor: pointer; color: var(--teal-600, var(--navy-700)); text-decoration: underline; }
   .attach input { display: none; }
+  .chip { display: inline-block; font-size: .72rem; font-weight: 600; background: var(--navy-50); color: var(--navy-700); border-radius: 999px; padding: .08rem .55rem; margin-left: .4rem; vertical-align: middle; }
+  .trip-meta { color: var(--ink-500); font-size: .875rem; margin: 0 0 1rem; }
   .tools { display: flex; gap: .6rem; flex-wrap: wrap; margin-bottom: 1rem; }
   tfoot td { font-weight: 700; color: var(--navy-800); border-top: 2px solid var(--navy-100); }
   .neg { color: var(--red-600); }
@@ -44,6 +46,7 @@
         <button class="tab" role="tab" data-tab="expenses">Expenses</button>
         <button class="tab" role="tab" data-tab="mileage">Mileage</button>
         <button class="tab" role="tab" data-tab="income">Income</button>
+        <button class="tab" role="tab" data-tab="trips">Trips</button>
         <button class="tab" role="tab" data-tab="months">By month</button>
         <button class="tab" role="tab" data-tab="tax">Tax</button>
       </div>
@@ -72,9 +75,23 @@ let d = null;
 let tab = 'expenses';
 // What is being corrected, if anything: { kind: 'expense' | 'income', id }.
 let editing = null;
+// The trip whose page is open on the Trips tab, and what came back for it.
+let openTrip = null;
+let tripData = null;
 
 const plain = (cents) => (cents / 100).toFixed(2);
 const signed = (cents) => `<span class="${cents < 0 ? 'neg' : ''}">${money(cents)}</span>`;
+
+const tripNameOf = (id) => { const t = d.trips.find((x) => x.id === id); return t ? t.name : ''; };
+const tripChip = (id) => (id && tripNameOf(id) ? `<span class="chip">${esc(tripNameOf(id))}</span>` : '');
+
+/** A box to tag an entry with one of the advisor's trips. Left out when there are none, so a save never touches the tag by accident. */
+function tripPicker(selected) {
+  if (!d.trips.length) return '<p class="field-hint" style="margin:0 0 1rem;">Going on a FAM trip or to a conference? Name it on the Trips tab and you can tag its expenses and drives here.</p>';
+  return `<div class="field-row"><div class="field"><label for="tripId">Trip (optional)</label>
+    <select id="tripId" name="tripId"><option value="">Not part of a trip</option>${d.trips.map((t) =>
+    `<option value="${esc(t.id)}"${selected === t.id ? ' selected' : ''}>${esc(t.name)}</option>`).join('')}</select></div><div></div></div>`;
+}
 
 function stats() {
   const t = d.totals;
@@ -110,6 +127,7 @@ function expenseForm() {
         <div class="field"><label for="note">Note</label>
           <input id="note" name="note" maxlength="500" placeholder="Anything to remember it by" value="${esc(e ? e.note : '')}"></div>
       </div>
+      ${tripPicker(e ? e.tripId : '')}
       <button class="btn btn-primary" type="submit">${e ? 'Save changes' : 'Add expense'}</button>
       ${e ? '<button class="btn btn-ghost" type="button" id="cancel-edit">Cancel</button>' : ''}
     </form></section>`;
@@ -178,7 +196,7 @@ function expensesTab() {
       <tbody>${d.expenses.map((x) => `<tr>
         <td>${esc(dateFmt(x.spentOn))}</td>
         <td>${esc(x.categoryLabel)}</td>
-        <td><span class="name">${esc(x.vendor)}</span>${x.recurringId ? ' <span class="muted">repeating</span>' : ''}${x.note ? `<div class="muted">${esc(x.note)}</div>` : ''}
+        <td><span class="name">${esc(x.vendor)}</span>${tripChip(x.tripId)}${x.recurringId ? ' <span class="muted">repeating</span>' : ''}${x.note ? `<div class="muted">${esc(x.note)}</div>` : ''}
           <div class="receipts">${x.receipts.map((r) => `<span><a href="/api/books/receipts/${encodeURIComponent(r.id)}" target="_blank" rel="noopener">${esc(r.filename)}</a>
             <button class="x" type="button" title="Remove this receipt" aria-label="Remove this receipt" data-delete-receipt="${esc(r.id)}">&times;</button></span>`).join('')}
             ${x.receipts.length < 6 ? `<label class="attach">${x.receipts.length ? 'Add another receipt' : 'Attach a receipt'}<input type="file" accept="image/*,application/pdf" data-receipt-for="${esc(x.id)}"></label>` : ''}</div></td>
@@ -215,6 +233,7 @@ function mileageForm() {
         <div class="field"><label for="route">From and to (optional)</label>
           <input id="route" name="route" maxlength="200" placeholder="Home to Port Everglades and back" value="${esc(e ? e.route : '')}"></div>
       </div>
+      ${tripPicker(e ? e.tripId : '')}
       <button class="btn btn-primary" type="submit">${e ? 'Save changes' : 'Add drive'}</button>
       ${e ? '<button class="btn btn-ghost" type="button" id="cancel-edit">Cancel</button>' : ''}
     </form></section>`;
@@ -225,7 +244,7 @@ function mileageTab() {
   const rows = d.mileage.length ? `<div class="table-wrap"><table>
       <thead><tr><th>Date</th><th>What it was for</th><th class="num">Miles</th><th class="num">Rate</th><th class="num">Deduction</th><th></th></tr></thead>
       <tbody>${d.mileage.map((m) => `<tr><td>${esc(dateFmt(m.drivenOn))}</td>
-        <td><span class="name">${esc(m.purpose)}</span>${m.route ? `<div class="muted">${esc(m.route)}</div>` : ''}</td>
+        <td><span class="name">${esc(m.purpose)}</span>${tripChip(m.tripId)}${m.route ? `<div class="muted">${esc(m.route)}</div>` : ''}</td>
         <td class="num">${esc(String(m.miles))}</td><td class="num">${esc(String(m.rateCents))}&cent;</td><td class="num">${money(m.deductionCents)}</td>
         <td class="row-actions"><button class="btn btn-ghost btn-sm" data-edit-mileage="${esc(m.id)}">Change</button>
           <button class="btn btn-danger btn-sm" data-delete-mileage="${esc(m.id)}">Delete</button></td></tr>`).join('')}</tbody>
@@ -291,6 +310,87 @@ function monthsTab() {
         <td class="num">${money(t.expenseCents)}</td><td class="num">${signed(t.netCents)}</td></tr></tfoot></table></div></section>`;
 }
 
+const daysOf = (a, b) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86400000) + 1;
+const tripDates = (t) => (t.startOn && t.endOn ? `${dateFmt(t.startOn)} to ${dateFmt(t.endOn)}` : t.startOn ? `From ${dateFmt(t.startOn)}` : t.endOn ? `Until ${dateFmt(t.endOn)}` : 'No dates yet');
+
+function tripForm() {
+  const e = editing && editing.kind === 'trip' ? d.trips.find((x) => x.id === editing.id) : null;
+  return `<section class="card" style="margin-bottom:1.2rem;">
+    <div class="card-head"><h2>${e ? 'Change this trip' : 'Add a trip'}</h2></div>
+    <form id="trip-form" class="card-pad">
+      <div class="notice notice-error" hidden></div>
+      <div class="field-row">
+        <div class="field"><label for="tname">Name</label>
+          <input id="tname" name="name" required maxlength="120" placeholder="Jamaica FAM 2027" value="${esc(e ? e.name : '')}"></div>
+        <div class="field"><label for="tkind">What kind of trip</label>
+          <select id="tkind" name="kind">${d.tripKinds.map((k) =>
+    `<option value="${esc(k.key)}"${e && e.kind === k.key ? ' selected' : ''}>${esc(k.label)}</option>`).join('')}</select></div>
+      </div>
+      <div class="field-row-3">
+        <div class="field"><label for="tstart">First day</label><input id="tstart" name="startOn" type="date" value="${esc(e ? e.startOn : '')}"></div>
+        <div class="field"><label for="tend">Last day</label><input id="tend" name="endOn" type="date" value="${esc(e ? e.endOn : '')}"></div>
+        <div class="field"><label for="tplace">Where</label><input id="tplace" name="place" maxlength="120" placeholder="Montego Bay" value="${esc(e ? e.place : '')}"></div>
+      </div>
+      <div class="field"><label for="tnote">Note</label>
+        <input id="tnote" name="note" maxlength="500" placeholder="Hosted by the cruise line, flights paid by me" value="${esc(e ? e.note : '')}"></div>
+      <button class="btn btn-primary" type="submit">${e ? 'Save changes' : 'Add trip'}</button>
+      ${e ? '<button class="btn btn-ghost" type="button" id="cancel-edit">Cancel</button>' : ''}
+    </form></section>`;
+}
+
+function tripRows(list) {
+  return `<div class="table-wrap"><table>
+    <thead><tr><th>Trip</th><th>When</th><th class="num">Entries</th><th class="num">Receipts</th><th class="num">Cost</th><th></th></tr></thead>
+    <tbody>${list.map((t) => `<tr>
+      <td><span class="name">${esc(t.name)}</span><div class="muted">${esc(t.kindLabel)}${t.place ? `, ${esc(t.place)}` : ''}</div></td>
+      <td>${esc(tripDates(t))}</td><td class="num">${t.entries}</td><td class="num">${t.receipts}</td><td class="num">${money(t.totalCents)}</td>
+      <td class="row-actions"><button class="btn btn-ghost btn-sm" data-open-trip="${esc(t.id)}">Open</button>
+        <button class="btn btn-ghost btn-sm" data-edit-trip="${esc(t.id)}">Change</button>
+        <button class="btn btn-danger btn-sm" data-delete-trip="${esc(t.id)}">Delete</button></td></tr>`).join('')}</tbody>
+    <tfoot><tr><td colspan="4">Total</td><td class="num">${money(list.reduce((n, t) => n + t.totalCents, 0))}</td><td></td></tr></tfoot></table></div>`;
+}
+
+function tripDetail() {
+  const t = tripData.trip;
+  const days = t.startOn && t.endOn ? daysOf(t.startOn, t.endOn) : 0;
+  const top = tripData.byCategory.length ? tripData.byCategory[0].cents || 1 : 1;
+  const entry = (date, kind, id) => `<button class="btn btn-ghost btn-sm" data-trip-change="${kind}:${esc(id)}" data-date="${esc(date)}">Change</button>`;
+  return `<p style="margin:0 0 1rem;"><button class="btn btn-ghost btn-sm" id="trip-back" type="button">&larr; All trips</button></p>
+    <section class="card" style="margin-bottom:1.2rem;"><div class="card-head"><h2>${esc(t.name)}</h2></div><div class="card-pad">
+      <p class="trip-meta">${esc(t.kindLabel)}${t.place ? `, ${esc(t.place)}` : ''}. ${esc(tripDates(t))}${days ? ` (${days} day${days === 1 ? '' : 's'})` : ''}.${t.note ? ` ${esc(t.note)}` : ''}</p>
+      <div class="stat-grid">
+        <div class="stat"><p class="label">What it cost</p><p class="value">${money(t.totalCents)}</p>
+          <p class="stat-note">${days && t.totalCents ? `about ${money(Math.round(t.totalCents / days))} a day` : 'expenses and mileage together'}</p></div>
+        <div class="stat"><p class="label">Expenses</p><p class="value">${money(t.typedCents)}</p><p class="stat-note">${tripData.expenses.length} ${tripData.expenses.length === 1 ? 'entry' : 'entries'}</p></div>
+        <div class="stat"><p class="label">Mileage</p><p class="value">${money(t.mileageCents)}</p><p class="stat-note">${esc(String(t.miles))} miles</p></div>
+        <div class="stat"><p class="label">Receipts kept</p><p class="value">${t.receipts}</p><p class="stat-note">attached to its expenses</p></div>
+      </div></div></section>
+    ${tripData.byCategory.length ? `<section class="card" style="margin-bottom:1.2rem;"><div class="card-head"><h2>Where it went</h2></div><div class="card-pad">${tripData.byCategory.map((c) =>
+    `<div class="cat-row"><span>${esc(c.label)}</span><div class="cat-bar"><span style="width:${Math.max(2, Math.round(c.cents / top * 100))}%"></span></div><strong>${money(c.cents)}</strong></div>`).join('')}</div></section>` : ''}
+    <section class="card" style="margin-bottom:1.2rem;"><div class="card-head"><h2>Expenses on this trip</h2></div>
+      ${tripData.expenses.length ? `<div class="table-wrap"><table><thead><tr><th>Date</th><th>What it was for</th><th>Paid to</th><th class="num">Amount</th><th></th></tr></thead>
+      <tbody>${tripData.expenses.map((x) => `<tr><td>${esc(dateFmt(x.spentOn))}</td><td>${esc(x.categoryLabel)}</td>
+        <td><span class="name">${esc(x.vendor)}</span>${x.note ? `<div class="muted">${esc(x.note)}</div>` : ''}
+          ${x.receipts.length ? `<div class="receipts">${x.receipts.map((r) => `<a href="/api/books/receipts/${encodeURIComponent(r.id)}" target="_blank" rel="noopener">${esc(r.filename)}</a>`).join('')}</div>` : ''}</td>
+        <td class="num">${money(x.amountCents)}</td><td class="row-actions">${entry(x.spentOn, 'expense', x.id)}</td></tr>`).join('')}</tbody></table></div>`
+    : '<div class="empty">Nothing tagged yet. Choose this trip when you add an expense.</div>'}</section>
+    ${tripData.mileage.length ? `<section class="card"><div class="card-head"><h2>Drives on this trip</h2></div><div class="table-wrap"><table>
+      <thead><tr><th>Date</th><th>What it was for</th><th class="num">Miles</th><th class="num">Deduction</th><th></th></tr></thead>
+      <tbody>${tripData.mileage.map((m) => `<tr><td>${esc(dateFmt(m.drivenOn))}</td><td><span class="name">${esc(m.purpose)}</span>${m.route ? `<div class="muted">${esc(m.route)}</div>` : ''}</td>
+        <td class="num">${esc(String(m.miles))}</td><td class="num">${money(m.deductionCents)}</td><td class="row-actions">${entry(m.drivenOn, 'mileage', m.id)}</td></tr>`).join('')}</tbody></table></div></section>` : ''}`;
+}
+
+function tripsTab() {
+  if (openTrip && tripData) return tripDetail();
+  const fam = d.trips.filter((t) => t.kind === 'fam');
+  const rest = d.trips.filter((t) => t.kind !== 'fam');
+  const none = '<div class="empty">No trips yet. Name a FAM trip, a trade show or a client trip above, then choose it when you add an expense or a drive, and what it cost adds up here.</div>';
+  return `${tripForm()}
+    ${fam.length ? `<section class="card" style="margin-bottom:1.2rem;"><div class="card-head"><h2>FAM trips</h2></div>${tripRows(fam)}</section>` : ''}
+    ${rest.length ? `<section class="card" style="margin-bottom:1.2rem;"><div class="card-head"><h2>${fam.length ? 'Other trips' : 'Trips'}</h2></div>${tripRows(rest)}</section>` : ''}
+    ${d.trips.length ? '' : none}`;
+}
+
 function tools() {
   $('tools').innerHTML = `<a class="btn btn-ghost btn-sm" href="/api/books/export?year=${encodeURIComponent(d.year)}">Download ${d.year} as a spreadsheet (CSV)</a>
     <a class="btn btn-ghost btn-sm" href="/app/books-summary?year=${encodeURIComponent(d.year)}" target="_blank" rel="noopener">Year-end summary to print</a>`;
@@ -325,7 +425,7 @@ function render() {
   stats();
   tools();
   for (const b of document.querySelectorAll('#tabs .tab')) b.setAttribute('aria-selected', String(b.dataset.tab === tab));
-  $('panel').innerHTML = tab === 'income' ? incomeTab() : tab === 'months' ? monthsTab() : tab === 'mileage' ? mileageTab() : tab === 'tax' ? taxTab() : expensesTab();
+  $('panel').innerHTML = tab === 'income' ? incomeTab() : tab === 'months' ? monthsTab() : tab === 'mileage' ? mileageTab() : tab === 'tax' ? taxTab() : tab === 'trips' ? tripsTab() : expensesTab();
   wire();
 }
 
@@ -383,6 +483,49 @@ function wire() {
 
   for (const b of document.querySelectorAll('[data-edit-expense]')) {
     b.addEventListener('click', () => { editing = { kind: 'expense', id: b.dataset.editExpense }; render(); $('expense-form').scrollIntoView({ block: 'center' }); });
+  }
+  const tf = $('trip-form');
+  if (tf) onSubmit(tf, async (values) => {
+    const edit = editing && editing.kind === 'trip' ? editing : null;
+    await api(edit ? `/api/books/trips/${encodeURIComponent(edit.id)}` : '/api/books/trips', { method: edit ? 'PUT' : 'POST', body: values });
+    editing = null;
+    await load();
+  });
+  for (const b of document.querySelectorAll('[data-open-trip]')) {
+    b.addEventListener('click', async () => {
+      try { openTrip = b.dataset.openTrip; await load(); } catch (err) { showError($('err'), err); }
+    });
+  }
+  const back = $('trip-back');
+  if (back) back.addEventListener('click', () => { openTrip = null; tripData = null; render(); });
+  for (const b of document.querySelectorAll('[data-edit-trip]')) {
+    b.addEventListener('click', () => { editing = { kind: 'trip', id: b.dataset.editTrip }; render(); $('trip-form').scrollIntoView({ block: 'center' }); });
+  }
+  for (const b of document.querySelectorAll('[data-delete-trip]')) {
+    b.addEventListener('click', async () => {
+      if (!confirm('Delete this trip? The expenses and drives tagged with it are kept. They just lose the tag.')) return;
+      try { await api(`/api/books/trips/${encodeURIComponent(b.dataset.deleteTrip)}`, { method: 'DELETE' }); await load(); }
+      catch (err) { showError($('err'), err); }
+    });
+  }
+  // From a trip's page, an entry is corrected where it lives, in its own year.
+  for (const b of document.querySelectorAll('[data-trip-change]')) {
+    b.addEventListener('click', async () => {
+      const [kind, id] = b.dataset.tripChange.split(':');
+      const year = b.dataset.date.slice(0, 4);
+      if (![...yearSelect.options].some((o) => o.value === year)) {
+        const opt = document.createElement('option');
+        opt.value = year;
+        opt.textContent = year;
+        yearSelect.appendChild(opt);
+      }
+      yearSelect.value = year;
+      tab = kind === 'mileage' ? 'mileage' : 'expenses';
+      editing = { kind, id };
+      await load();
+      const form = $(kind === 'mileage' ? 'mileage-form' : 'expense-form');
+      if (form) form.scrollIntoView({ block: 'center' });
+    });
   }
   const sf = $('settings-form');
   if (sf) onSubmit(sf, async (values) => {
@@ -454,6 +597,10 @@ async function load() {
   $('err').innerHTML = '';
   try {
     d = await api(`/api/books?year=${yearSelect.value}`);
+    tripData = null;
+    if (openTrip) {
+      try { tripData = await api(`/api/books/trips/${encodeURIComponent(openTrip)}`); } catch { openTrip = null; }
+    }
     render();
   } catch (err) {
     $('stats').innerHTML = '';
@@ -467,6 +614,7 @@ $('tabs').addEventListener('click', (e) => {
   if (!b) return;
   tab = b.dataset.tab;
   editing = null;
+  if (tab === 'trips') { openTrip = null; tripData = null; }
   if (d) render();
 });
 yearSelect.addEventListener('change', () => { editing = null; load(); });
