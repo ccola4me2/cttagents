@@ -82,7 +82,8 @@ function draw(d) {
 
     <h2>Expenses by category</h2>
     ${d.byCategory.length ? `<div class="table-wrap"><table><tbody>${d.byCategory.map((c) =>
-    `<tr><td>${esc(c.label)}</td><td class="num">${money(c.cents)}</td></tr>`).join('')}</tbody>
+    `<tr><td>${esc(c.label)}</td><td class="num">${money(c.cents)}</td></tr>${(c.subs || []).map((x) =>
+    `<tr><td style="padding-left:1.6rem;color:#555;">${esc(x.label)}</td><td class="num" style="color:#555;">${money(x.cents)}</td></tr>`).join('')}`).join('')}</tbody>
       <tfoot><tr><td>Total</td><td class="num">${money(t.expenseCents)}</td></tr></tfoot></table></div>` : '<p class="meta">No expenses entered.</p>'}
 
     ${d.byTrip.length ? `<h2>By trip</h2>

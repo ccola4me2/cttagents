@@ -103,5 +103,19 @@ is('a receipt on a new expense is read and fills the form', /suggestFromReceipt\
 is('what somebody typed is not replaced', /!box\.value\.trim\(\)/.test(PAGE) && /!day\.dataset\.touched/.test(PAGE) && /!kind\.dataset\.touched/.test(PAGE), true);
 is('the channel is never guessed from a receipt', /found\.channel/.test(PAGE), false);
 
+// Sub-accounts: a second level under a category, such as the hotel or the meals on a FAM trip, or the web and the ads in marketing.
+const LEDGER = readFileSync(new URL('../src/ledger.js', import.meta.url), 'utf8');
+const listOf = (category) => { const at = LEDGER.indexOf(`  ${category}: [`); return at < 0 ? '' : LEDGER.slice(at, LEDGER.indexOf('],\n', at)); };
+is('FAM trips can be sorted into hotel and meals', /\['hotel', 'Hotel'\]/.test(listOf('fam')) && /\['meals', 'Meals'\]/.test(listOf('fam')), true);
+is('marketing can be sorted into the website and the ads', /\['web', /.test(listOf('marketing')) && /\['ads', /.test(listOf('marketing')), true);
+is('a sub-account is kept only when it is on its own category\'s list', /subKeys\.includes\(String\(body\.subcategory\)\)/.test(LEDGER), true);
+is('a save that does not mention it keeps it, unless the category changed', (LEDGER.match(/subcategory = CASE WHEN \? = 1 THEN \? WHEN category = \? THEN subcategory ELSE NULL END/g) || []).length, 2);
+is('a repeating expense carries its sub-account into each entry it makes', /recurring_id, channel, subcategory\)/.test(LEDGER) && /r\.subcategory \|\| null/.test(LEDGER), true);
+is('the spreadsheet has a Sub-account column next to the category', /'Category', 'Sub-account', 'Trip'/.test(LEDGER), true);
+is('the expense form offers the sub-account and the repeating form does too', /subPicker\('subcategory'/.test(PAGE) && /subPicker\('rsubcategory'/.test(PAGE), true);
+is('choosing another category offers its sub-accounts', /sub\.innerHTML = subOptions\(cat\.value, ''\)/.test(PAGE), true);
+is('a receipt turned into an expense can be sorted too', /data-sub-field/.test(PAGE), true);
+is('where it went shows the sub-accounts under each category', /function catRows/.test(PAGE) && /c\.subs/.test(PAGE), true);
+
 console.log(`\n${checks - failures} of ${checks} checks passed`);
 if (failures) process.exit(1);

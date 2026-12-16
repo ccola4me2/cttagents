@@ -32,6 +32,37 @@ import { pdfRead } from './pdftext.js';
 import { transcribe, toBase64 } from './transcribe.js';
 import { SPLIT_PCT_SQL, ADVISOR_SHARE_SQL, UNSPLIT_SQL, EARNED_SQL } from './split.js';
 
+// Sub-accounts: an optional second level under a category, so FAM trip money can be told apart as fare, air, hotel and meals, and
+// marketing as web, ads and print. The lists are fixed so every advisor's year adds up the same way. A category with no list here
+// simply has none, and a sub-account is always read as belonging to the category it was saved with.
+const SUB_ACCOUNTS = {
+  marketing: [
+    ['web', 'Website and hosting'], ['ads', 'Paid ads'], ['social', 'Social media tools'], ['email', 'Email and text'],
+    ['print', 'Print and mailers'], ['photo', 'Photos and video'], ['promo', 'Promotional items'], ['sponsor', 'Events and sponsorships'],
+    ['other', 'Other marketing'],
+  ],
+  fam: [
+    ['fare', 'Fare or cabin'], ['air', 'Air'], ['hotel', 'Hotel'], ['meals', 'Meals'], ['ground', 'Ground transport'],
+    ['tours', 'Tours and excursions'], ['fees', 'Fees and taxes'], ['other', 'Other'],
+  ],
+  tradeshow: [
+    ['registration', 'Registration'], ['air', 'Air'], ['hotel', 'Hotel'], ['meals', 'Meals'], ['ground', 'Ground transport'],
+    ['booth', 'Booth and materials'], ['other', 'Other'],
+  ],
+  travel: [
+    ['air', 'Air'], ['hotel', 'Hotel'], ['meals', 'Meals'], ['ground', 'Car and ground transport'], ['parking', 'Parking and tolls'],
+    ['other', 'Other'],
+  ],
+  meetings: [['venue', 'Venue or room'], ['food', 'Food and drink'], ['materials', 'Materials'], ['other', 'Other']],
+  software: [['crm', 'Booking and CRM tools'], ['website', 'Website and domain'], ['design', 'Design and content'], ['other', 'Other']],
+  training: [['dues', 'Dues'], ['licences', 'Licences and fees'], ['courses', 'Courses and certifications'], ['other', 'Other']],
+  supplies: [['office', 'Office supplies'], ['shipping', 'Shipping supplies'], ['equipment', 'Equipment'], ['other', 'Other']],
+  home: [['rent', 'Rent or mortgage share'], ['utilities', 'Utilities'], ['other', 'Other']],
+};
+const SUB_KEYS = Object.fromEntries(Object.entries(SUB_ACCOUNTS).map(([k, list]) => [k, list.map((x) => x[0])]));
+const SUB_LABEL = Object.fromEntries(Object.entries(SUB_ACCOUNTS).map(([k, list]) => [k, Object.fromEntries(list)]));
+const subLabel = (category, sub) => (sub && SUB_LABEL[category] && SUB_LABEL[category][sub]) || '';
+
 export const EXPENSE_CATEGORIES = [
   { key: 'marketing', label: 'Marketing and advertising' },
   { key: 'fuel', label: 'Fuel and vehicle' },
@@ -51,7 +82,7 @@ export const EXPENSE_CATEGORIES = [
   { key: 'gifts', label: 'Client gifts' },
   { key: 'home', label: 'Home office' },
   { key: 'other', label: 'Other' },
-];
+].map((c) => ({ ...c, subs: (SUB_ACCOUNTS[c.key] || []).map(([key, label]) => ({ key, label })) }));
 const CATEGORY_KEYS = EXPENSE_CATEGORIES.map((c) => c.key);
 const CATEGORY_LABEL = Object.fromEntries(EXPENSE_CATEGORIES.map((c) => [c.key, c.label]));
 
@@ -125,7 +156,24 @@ const expenseOut = (r) => ({
   id: r.id, spentOn: r.spent_on, amountCents: r.amount_cents, category: r.category,
   categoryLabel: CATEGORY_LABEL[r.category] || 'Other', vendor: r.vendor || '', note: r.note || '',
   recurringId: r.recurring_id || '', tripId: r.trip_id || '', channel: r.channel || '',
+  subcategory: subLabel(r.category, r.subcategory) ? r.subcategory : '', subLabel: subLabel(r.category, r.subcategory),
 });
+
+/** What each category's money went on, one level down. Only categories where something was sorted into a sub-account show it. */
+function addSpend(subTotals, category, sub, cents) {
+  const m = subTotals.get(category) || new Map();
+  const k = subLabel(category, sub) ? sub : '';
+  m.set(k, (m.get(k) || 0) + cents);
+  subTotals.set(category, m);
+}
+function subBreakdown(subTotals, category) {
+  const m = subTotals.get(category);
+  const sorted = m ? [...m.entries()].filter(([k]) => k) : [];
+  if (!sorted.length) return [];
+  const rows = sorted.map(([key, cents]) => ({ key, label: subLabel(category, key), cents })).sort((a, b) => b.cents - a.cents);
+  if (m.get('')) rows.push({ key: '', label: 'Not sorted into a sub-account', cents: m.get('') });
+  return rows;
+}
 const incomeOut = (r) => ({
   id: r.id, receivedOn: r.received_on, amountCents: r.amount_cents, source: r.source, note: r.note || '',
 });
@@ -154,7 +202,7 @@ function nextDate(r, today) {
  */
 async function catchUp(env, userId, today) {
   const { results: rules } = await env.DB.prepare(
-    `SELECT id, category, vendor, note, channel, amount_cents, frequency, start_on, end_on, last_made_on
+    `SELECT id, category, subcategory, vendor, note, channel, amount_cents, frequency, start_on, end_on, last_made_on
        FROM advisor_recurring_expenses WHERE user_id = ?`
   ).bind(userId).all();
   const ts = now();
@@ -169,9 +217,9 @@ async function catchUp(env, userId, today) {
       if (r.last_made_on && day <= r.last_made_on) continue;
       adds.push(env.DB.prepare(
         `INSERT OR IGNORE INTO advisor_expenses
-           (id, user_id, spent_on, amount_cents, category, vendor, note, created_at, updated_at, recurring_id, channel)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      ).bind(uid(), userId, day, r.amount_cents, r.category, r.vendor, r.note, ts, ts, r.id, r.channel || null));
+           (id, user_id, spent_on, amount_cents, category, vendor, note, created_at, updated_at, recurring_id, channel, subcategory)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).bind(uid(), userId, day, r.amount_cents, r.category, r.vendor, r.note, ts, ts, r.id, r.channel || null, r.subcategory || null));
       lastMade = day;
       budget -= 1;
     }
@@ -261,7 +309,7 @@ export async function handleGetBooks(request, env) {
       ORDER BY received_on DESC, created_at DESC`
   ).bind(user.id, from, to).all();
   const { results: spent } = await env.DB.prepare(
-    `SELECT id, spent_on, amount_cents, category, vendor, note, recurring_id, trip_id, channel FROM advisor_expenses
+    `SELECT id, spent_on, amount_cents, category, subcategory, vendor, note, recurring_id, trip_id, channel FROM advisor_expenses
       WHERE user_id = ? AND spent_on >= ? AND spent_on <= ?
       ORDER BY spent_on DESC, created_at DESC`
   ).bind(user.id, from, to).all();
@@ -274,7 +322,7 @@ export async function handleGetBooks(request, env) {
     'SELECT rate_tenths FROM advisor_mileage WHERE user_id = ? ORDER BY created_at DESC LIMIT 1'
   ).bind(user.id).first();
   const { results: rules } = await env.DB.prepare(
-    `SELECT r.id, r.category, r.vendor, r.note, r.channel, r.amount_cents, r.frequency, r.start_on, r.end_on,
+    `SELECT r.id, r.category, r.subcategory, r.vendor, r.note, r.channel, r.amount_cents, r.frequency, r.start_on, r.end_on,
             (SELECT COUNT(*) FROM advisor_expenses e WHERE e.recurring_id = r.id AND e.user_id = r.user_id) AS made
        FROM advisor_recurring_expenses r WHERE r.user_id = ? ORDER BY r.created_at`
   ).bind(user.id).all();
@@ -312,12 +360,14 @@ export async function handleGetBooks(request, env) {
   let driveCents = 0;
   let milesTenths = 0;
   const byCategory = new Map();
+  const subTotals = new Map();
   for (const p of payouts) { commissionCents += p.amount_cents; at(p.paid_on).commissionCents += p.amount_cents; }
   for (const o of others) { otherCents += o.amount_cents; at(o.received_on).otherCents += o.amount_cents; }
   for (const e of spent) {
     typedCents += e.amount_cents;
     at(e.spent_on).expenseCents += e.amount_cents;
     byCategory.set(e.category, (byCategory.get(e.category) || 0) + e.amount_cents);
+    addSpend(subTotals, e.category, e.subcategory, e.amount_cents);
     if (e.trip_id) byTrip.set(e.trip_id, (byTrip.get(e.trip_id) || 0) + e.amount_cents);
   }
   for (const m of drives) {
@@ -363,7 +413,7 @@ export async function handleGetBooks(request, env) {
     },
     months,
     byCategory: [...byCategory.entries()]
-      .map(([key, cents]) => ({ key, label: key === 'mileage' ? 'Mileage' : (CATEGORY_LABEL[key] || 'Other'), cents }))
+      .map(([key, cents]) => ({ key, label: key === 'mileage' ? 'Mileage' : (CATEGORY_LABEL[key] || 'Other'), cents, subs: subBreakdown(subTotals, key) }))
       .sort((a, b) => b.cents - a.cents),
     payouts: payouts.map((p) => ({
       id: p.id, paidOn: p.paid_on, amountCents: p.amount_cents, method: p.method || '',
@@ -375,7 +425,7 @@ export async function handleGetBooks(request, env) {
     lastRateCents: lastRate ? lastRate.rate_tenths / 10 : null,
     recurring: rules.map((r) => ({
       id: r.id, category: r.category, categoryLabel: CATEGORY_LABEL[r.category] || 'Other', vendor: r.vendor || '',
-      note: r.note || '', channel: r.channel || '', amountCents: r.amount_cents, frequency: r.frequency,
+      subcategory: subLabel(r.category, r.subcategory) ? r.subcategory : '', subLabel: subLabel(r.category, r.subcategory), note: r.note || '', channel: r.channel || '', amountCents: r.amount_cents, frequency: r.frequency,
       frequencyLabel: FREQUENCY_LABEL[r.frequency] || '', startOn: r.start_on, endOn: r.end_on || '',
       nextOn: nextDate(r, today) || '', ended: Boolean(r.end_on && r.end_on < today), made: r.made || 0,
     })),
@@ -393,8 +443,14 @@ function readExpense(body) {
   const named = body.channel === undefined ? undefined : (CHANNEL_IDS.includes(String(body.channel)) ? String(body.channel) : null);
   const channelSet = category !== 'marketing' || named !== undefined;
   const channel = category === 'marketing' ? (named || null) : null;
+  // A sub-account belongs to its category. One that is not on that category's list is left blank, a category with no list clears it,
+  // and a save that does not mention it keeps what was there as long as the category has not changed (the UPDATE statements check).
+  const subKeys = SUB_KEYS[category] || [];
+  const namedSub = body.subcategory === undefined ? undefined : (subKeys.includes(String(body.subcategory)) ? String(body.subcategory) : null);
+  const subcategory = namedSub || null;
+  const subSet = namedSub !== undefined || !subKeys.length;
   return {
-    value: { spentOn, amount, category, vendor: clean(body.vendor, 120) || null, note: clean(body.note, 500) || null, channel, channelSet },
+    value: { spentOn, amount, category, vendor: clean(body.vendor, 120) || null, note: clean(body.note, 500) || null, channel, channelSet, subcategory, subSet },
   };
 }
 
@@ -420,9 +476,9 @@ export async function handleAddExpense(request, env) {
   const id = uid();
   const ts = now();
   await env.DB.prepare(
-    `INSERT INTO advisor_expenses (id, user_id, spent_on, amount_cents, category, vendor, note, trip_id, channel, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).bind(id, user.id, value.spentOn, value.amount, value.category, value.vendor, value.note, trip.id || null, value.channel, ts, ts).run();
+    `INSERT INTO advisor_expenses (id, user_id, spent_on, amount_cents, category, subcategory, vendor, note, trip_id, channel, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).bind(id, user.id, value.spentOn, value.amount, value.category, value.subcategory, value.vendor, value.note, trip.id || null, value.channel, ts, ts).run();
   return json({ ok: true, id }, 201);
 }
 
@@ -438,10 +494,12 @@ export async function handleUpdateExpense(request, env, id) {
   const done = await env.DB.prepare(
     `UPDATE advisor_expenses SET spent_on = ?, amount_cents = ?, category = ?, vendor = ?, note = ?,
             trip_id = CASE WHEN ? = 1 THEN ? ELSE trip_id END,
-            channel = CASE WHEN ? = 1 THEN ? ELSE channel END, updated_at = ?
+            channel = CASE WHEN ? = 1 THEN ? ELSE channel END,
+            subcategory = CASE WHEN ? = 1 THEN ? WHEN category = ? THEN subcategory ELSE NULL END, updated_at = ?
       WHERE id = ? AND user_id = ?`
   ).bind(value.spentOn, value.amount, value.category, value.vendor, value.note,
-    trip.id === undefined ? 0 : 1, trip.id || null, value.channelSet ? 1 : 0, value.channel, now(), id, user.id).run();
+    trip.id === undefined ? 0 : 1, trip.id || null, value.channelSet ? 1 : 0, value.channel,
+    value.subSet ? 1 : 0, value.subcategory, value.category, now(), id, user.id).run();
   if (!done.meta || !done.meta.changes) return notFound('That expense was not found.');
   return json({ ok: true });
 }
@@ -559,7 +617,7 @@ function readRecurring(body, { creating }) {
   if (error) return { error: error.replace('the day it was spent', 'the day it starts') };
   const endOn = body.endOn ? cleanDate(body.endOn) : null;
   if (body.endOn && !endOn) return { error: 'The end date is not a date.' };
-  const out = { amount: value.amount, category: value.category, vendor: value.vendor, note: value.note, endOn, channel: value.channel, channelSet: value.channelSet };
+  const out = { amount: value.amount, category: value.category, vendor: value.vendor, note: value.note, endOn, channel: value.channel, channelSet: value.channelSet, subcategory: value.subcategory, subSet: value.subSet };
   if (creating) {
     const startOn = cleanDate(body.startOn);
     if (!startOn) return { error: 'Choose the day it starts.' };
@@ -582,9 +640,9 @@ export async function handleAddRecurring(request, env) {
   const ts = now();
   await env.DB.prepare(
     `INSERT INTO advisor_recurring_expenses
-       (id, user_id, category, vendor, note, channel, amount_cents, frequency, start_on, end_on, last_made_on, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`
-  ).bind(id, user.id, value.category, value.vendor, value.note, value.channel, value.amount, value.frequency, value.startOn, value.endOn, ts, ts).run();
+       (id, user_id, category, subcategory, vendor, note, channel, amount_cents, frequency, start_on, end_on, last_made_on, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`
+  ).bind(id, user.id, value.category, value.subcategory, value.vendor, value.note, value.channel, value.amount, value.frequency, value.startOn, value.endOn, ts, ts).run();
   return json({ ok: true, id }, 201);
 }
 
@@ -599,9 +657,11 @@ export async function handleUpdateRecurring(request, env, id) {
   if (value.endOn && value.endOn < row.start_on) return badRequest('It cannot end before it starts.');
   await env.DB.prepare(
     `UPDATE advisor_recurring_expenses SET category = ?, vendor = ?, note = ?, amount_cents = ?, end_on = ?,
-            channel = CASE WHEN ? = 1 THEN ? ELSE channel END, updated_at = ?
+            channel = CASE WHEN ? = 1 THEN ? ELSE channel END,
+            subcategory = CASE WHEN ? = 1 THEN ? WHEN category = ? THEN subcategory ELSE NULL END, updated_at = ?
       WHERE id = ? AND user_id = ?`
-  ).bind(value.category, value.vendor, value.note, value.amount, value.endOn, value.channelSet ? 1 : 0, value.channel, now(), id, user.id).run();
+  ).bind(value.category, value.vendor, value.note, value.amount, value.endOn, value.channelSet ? 1 : 0, value.channel,
+    value.subSet ? 1 : 0, value.subcategory, value.category, now(), id, user.id).run();
   return json({ ok: true });
 }
 
@@ -810,7 +870,7 @@ export async function handleExportBooks(request, env) {
   const { results: tripRows } = await env.DB.prepare('SELECT id, name FROM advisor_trips WHERE user_id = ?').bind(user.id).all();
   const tripName = Object.fromEntries(tripRows.map((t) => [t.id, t.name]));
   const { results: spent } = await env.DB.prepare(
-    `SELECT e.spent_on, e.amount_cents, e.category, e.vendor, e.note, e.trip_id,
+    `SELECT e.spent_on, e.amount_cents, e.category, e.subcategory, e.vendor, e.note, e.trip_id,
             (SELECT COUNT(*) FROM advisor_receipts r WHERE r.expense_id = e.id AND r.user_id = e.user_id) AS receipts
        FROM advisor_expenses e WHERE e.user_id = ? AND e.spent_on >= ? AND e.spent_on <= ?`
   ).bind(user.id, from, to).all();
@@ -821,18 +881,18 @@ export async function handleExportBooks(request, env) {
 
   const rows = [];
   for (const p of payouts) {
-    rows.push([p.paid_on, 'Commission paid', 'Commission', '', [methodLabel[p.method], p.reference].filter(Boolean).join(' '), '', dollars(p.amount_cents), '', '', '']);
+    rows.push([p.paid_on, 'Commission paid', 'Commission', '', '', [methodLabel[p.method], p.reference].filter(Boolean).join(' '), '', dollars(p.amount_cents), '', '', '']);
   }
-  for (const o of others) rows.push([o.received_on, 'Other income', 'Other income', '', o.source, o.note || '', dollars(o.amount_cents), '', '', '']);
+  for (const o of others) rows.push([o.received_on, 'Other income', 'Other income', '', '', o.source, o.note || '', dollars(o.amount_cents), '', '', '']);
   for (const e of spent) {
-    rows.push([e.spent_on, 'Expense', CATEGORY_LABEL[e.category] || 'Other', tripName[e.trip_id] || '', e.vendor || '', e.note || '', '', dollars(e.amount_cents), '', e.receipts || '']);
+    rows.push([e.spent_on, 'Expense', CATEGORY_LABEL[e.category] || 'Other', subLabel(e.category, e.subcategory), tripName[e.trip_id] || '', e.vendor || '', e.note || '', '', dollars(e.amount_cents), '', e.receipts || '']);
   }
   for (const m of drives) {
-    rows.push([m.driven_on, 'Mileage', 'Mileage', tripName[m.trip_id] || '', m.purpose, [m.route, `${m.rate_tenths / 10} cents per mile`].filter(Boolean).join(', '),
+    rows.push([m.driven_on, 'Mileage', 'Mileage', '', tripName[m.trip_id] || '', m.purpose, [m.route, `${m.rate_tenths / 10} cents per mile`].filter(Boolean).join(', '),
       '', dollars(mileageCents(m.miles_x10, m.rate_tenths)), m.miles_x10 / 10, '']);
   }
   rows.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : String(a[1]).localeCompare(String(b[1]))));
-  const csv = [['Date', 'Type', 'Category', 'Trip', 'Description', 'Note', 'Income', 'Expense', 'Miles', 'Receipts'], ...rows]
+  const csv = [['Date', 'Type', 'Category', 'Sub-account', 'Trip', 'Description', 'Note', 'Income', 'Expense', 'Miles', 'Receipts'], ...rows]
     .map((r) => r.map(cell).join(',')).join('\r\n');
   return new Response(`﻿${csv}\r\n`, {
     headers: {
@@ -909,7 +969,7 @@ export async function handleGetBookTrip(request, env, id) {
   ).bind(id, user.id).first();
   if (!row) return notFound('That trip was not found.');
   const { results: spent } = await env.DB.prepare(
-    `SELECT id, spent_on, amount_cents, category, vendor, note, recurring_id, trip_id, channel FROM advisor_expenses
+    `SELECT id, spent_on, amount_cents, category, subcategory, vendor, note, recurring_id, trip_id, channel FROM advisor_expenses
       WHERE user_id = ? AND trip_id = ? ORDER BY spent_on, created_at`
   ).bind(user.id, id).all();
   const { results: drives } = await env.DB.prepare(
@@ -931,7 +991,12 @@ export async function handleGetBookTrip(request, env, id) {
   let typedCents = 0;
   let driveCents = 0;
   let miles = 0;
-  for (const e of spent) { typedCents += e.amount_cents; byCategory.set(e.category, (byCategory.get(e.category) || 0) + e.amount_cents); }
+  const subTotals = new Map();
+  for (const e of spent) {
+    typedCents += e.amount_cents;
+    byCategory.set(e.category, (byCategory.get(e.category) || 0) + e.amount_cents);
+    addSpend(subTotals, e.category, e.subcategory, e.amount_cents);
+  }
   for (const m of drives) { driveCents += mileageCents(m.miles_x10, m.rate_tenths); miles += m.miles_x10 / 10; }
   if (driveCents) byCategory.set('mileage', driveCents);
   return json({
@@ -939,7 +1004,7 @@ export async function handleGetBookTrip(request, env, id) {
     expenses: spent.map((e) => ({ ...expenseOut(e), receipts: receiptsOf.get(e.id) || [] })),
     mileage: drives.map(mileageOut),
     byCategory: [...byCategory.entries()]
-      .map(([key, cents]) => ({ key, label: key === 'mileage' ? 'Mileage' : (CATEGORY_LABEL[key] || 'Other'), cents }))
+      .map(([key, cents]) => ({ key, label: key === 'mileage' ? 'Mileage' : (CATEGORY_LABEL[key] || 'Other'), cents, subs: subBreakdown(subTotals, key) }))
       .sort((a, b) => b.cents - a.cents),
   });
 }
@@ -1246,9 +1311,9 @@ export async function handleInboxToExpense(request, env, id) {
   const expenseId = uid();
   const ts = now();
   const statements = [env.DB.prepare(
-    `INSERT INTO advisor_expenses (id, user_id, spent_on, amount_cents, category, vendor, note, trip_id, channel, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).bind(expenseId, user.id, value.spentOn, value.amount, value.category, value.vendor, value.note, trip.id || null, value.channel, ts, ts)];
+    `INSERT INTO advisor_expenses (id, user_id, spent_on, amount_cents, category, subcategory, vendor, note, trip_id, channel, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).bind(expenseId, user.id, value.spentOn, value.amount, value.category, value.subcategory, value.vendor, value.note, trip.id || null, value.channel, ts, ts)];
   const addReceipt = (key, filename, type, bytes) => statements.push(env.DB.prepare(
     `INSERT INTO advisor_receipts (id, user_id, expense_id, r2_key, filename, content_type, bytes, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`

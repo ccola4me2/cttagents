@@ -14375,7 +14375,7 @@ async function main() {
     // The year-end files.
     const csv = await call(advisor, 'GET', `/api/books/export?year=${bookYear}`);
     const csvHead = await fetch(`${BASE}/api/books/export?year=${bookYear}`, { headers: { cookie: advisor.header() } });
-    check(csv.status === 200 && csv.raw.includes('Date,Type,Category,Trip,Description,Note,Income,Expense,Miles,Receipts') && csv.raw.includes(shop)
+    check(csv.status === 200 && csv.raw.includes('Date,Type,Category,Sub-account,Trip,Description,Note,Income,Expense,Miles,Receipts') && csv.raw.includes(shop)
       && /text\/csv/.test(csvHead.headers.get('content-type') || '') && /attachment/.test(csvHead.headers.get('content-disposition') || ''),
     'the year can be downloaded as a spreadsheet of every entry', `status ${csv.status}`);
     check(csv.raw.includes(`'=2+2 ${stamp}`) && !csv.raw.includes(`,=2+2 ${stamp}`),
@@ -14462,7 +14462,7 @@ async function main() {
 
     // The spreadsheet names the trip.
     const csv = await call(advisor, 'GET', `/api/books/export?year=${bookYear}`);
-    check(csv.raw.includes('Date,Type,Category,Trip,Description,Note,Income,Expense,Miles,Receipts') && csv.raw.includes(`${tripName},Hotel ${stamp}`),
+    check(csv.raw.includes('Date,Type,Category,Sub-account,Trip,Description,Note,Income,Expense,Miles,Receipts') && csv.raw.includes(`${tripName},Hotel ${stamp}`),
       'the spreadsheet has a Trip column naming each tagged entry');
 
     // Deleting a trip keeps what was tagged, untagged.
@@ -14633,6 +14633,47 @@ async function main() {
       await call(admin, 'DELETE', '/api/admin/act');
       check(inSeat.status === 403, 'working inside the advisor\'s account cannot have a receipt read there', `status ${inSeat.status}`);
     }
+  }
+
+  // ------------------------------------------------- sub-accounts --
+  step('Sub-accounts under an expense category');
+  {
+    const bookYear = Number(isoDay(0).slice(0, 4));
+    const mark = `Sub Vendor ${stamp}`;
+    const cats = (await call(advisor, 'GET', `/api/books?year=${bookYear}`)).data?.categories || [];
+    const fam = cats.find((c) => c.key === 'fam');
+    check((fam?.subs || []).some((x) => x.key === 'hotel') && (cats.find((c) => c.key === 'marketing')?.subs || []).some((x) => x.key === 'web'),
+      'FAM trips and marketing list their sub-accounts', JSON.stringify(fam?.subs));
+    check(!(cats.find((c) => c.key === 'other')?.subs || []).length, 'a category with none lists none');
+
+    const hotel = await call(advisor, 'POST', '/api/books/expenses', { spentOn: isoDay(-1), amount: '120.00', category: 'fam', subcategory: 'hotel', vendor: mark });
+    cleanup('the hotel expense', () => call(advisor, 'DELETE', `/api/books/expenses/${hotel.data?.id}`));
+    const meals = await call(advisor, 'POST', '/api/books/expenses', { spentOn: isoDay(-1), amount: '30.00', category: 'fam', subcategory: 'meals', vendor: mark });
+    cleanup('the meals expense', () => call(advisor, 'DELETE', `/api/books/expenses/${meals.data?.id}`));
+    const wrong = await call(advisor, 'POST', '/api/books/expenses', { spentOn: isoDay(-1), amount: '5.00', category: 'fuel', subcategory: 'hotel', vendor: mark });
+    cleanup('the fuel expense', () => call(advisor, 'DELETE', `/api/books/expenses/${wrong.data?.id}`));
+    let read = (await call(advisor, 'GET', `/api/books?year=${bookYear}`)).data;
+    const got = (id) => (read?.expenses || []).find((e) => e.id === id);
+    check(got(hotel.data?.id)?.subcategory === 'hotel' && got(hotel.data?.id)?.subLabel === 'Hotel', 'a sub-account is kept and named', JSON.stringify(got(hotel.data?.id)));
+    check(got(wrong.data?.id)?.subcategory === '', 'a sub-account that is not on the category\'s list is left blank', JSON.stringify(got(wrong.data?.id)));
+    const famRow = (read?.byCategory || []).find((c) => c.key === 'fam');
+    check((famRow?.subs || []).some((x) => x.key === 'hotel' && x.cents === 12000) && (famRow?.subs || []).some((x) => x.key === 'meals' && x.cents === 3000),
+      'where it went breaks the category down by sub-account', JSON.stringify(famRow?.subs));
+
+    // A save that does not mention it keeps it; moving to another category drops it.
+    await call(advisor, 'PUT', `/api/books/expenses/${hotel.data?.id}`, { spentOn: isoDay(-1), amount: '125.00', category: 'fam', vendor: mark });
+    read = (await call(advisor, 'GET', `/api/books?year=${bookYear}`)).data;
+    check(got(hotel.data?.id)?.subcategory === 'hotel' && got(hotel.data?.id)?.amountCents === 12500, 'a save that does not mention the sub-account keeps it', JSON.stringify(got(hotel.data?.id)));
+    await call(advisor, 'PUT', `/api/books/expenses/${hotel.data?.id}`, { spentOn: isoDay(-1), amount: '125.00', category: 'fuel', vendor: mark });
+    read = (await call(advisor, 'GET', `/api/books?year=${bookYear}`)).data;
+    check(got(hotel.data?.id)?.category === 'fuel' && got(hotel.data?.id)?.subcategory === '', 'moving it to another category drops the sub-account', JSON.stringify(got(hotel.data?.id)));
+    await call(advisor, 'PUT', `/api/books/expenses/${hotel.data?.id}`, { spentOn: isoDay(-1), amount: '125.00', category: 'marketing', subcategory: 'ads', vendor: mark });
+    await call(advisor, 'PUT', `/api/books/expenses/${hotel.data?.id}`, { spentOn: isoDay(-1), amount: '125.00', category: 'marketing', subcategory: '', vendor: mark });
+    read = (await call(advisor, 'GET', `/api/books?year=${bookYear}`)).data;
+    check(got(hotel.data?.id)?.subcategory === '', 'and a blank one clears it', JSON.stringify(got(hotel.data?.id)));
+
+    const csv = await call(advisor, 'GET', `/api/books/export?year=${bookYear}`);
+    check(csv.status === 200 && csv.raw.includes('FAM trips,Meals,'), 'the spreadsheet names the sub-account');
   }
 
   // ---------------------------------------------------------------- tidy --

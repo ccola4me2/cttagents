@@ -103,6 +103,20 @@ function tripPicker(selected) {
     `<option value="${esc(t.id)}"${selected === t.id ? ' selected' : ''}>${esc(t.name)}</option>`).join('')}</select></div><div></div></div>`;
 }
 
+const subsOf = (category) => { const c = d.categories.find((x) => x.key === category); return c ? c.subs || [] : []; };
+const subOptions = (category, selected) => `<option value="">No sub-account</option>${subsOf(category).map((s) =>
+  `<option value="${esc(s.key)}"${selected === s.key ? ' selected' : ''}>${esc(s.label)}</option>`).join('')}`;
+
+/** The sub-account of an expense (hotel, meals, web, ads), shown only for a category that has some. */
+function subPicker(id, selected, category) {
+  return `<div class="field" id="${id}-field"${subsOf(category).length ? '' : ' hidden'}><label for="${id}">Sub-account (optional)</label>
+    <select id="${id}" name="subcategory">${subOptions(category, selected)}</select>
+    <p class="field-hint">Sorts it one level down, such as the hotel or the meals on a FAM trip, or the website or the ads in marketing.</p></div>`;
+}
+
+/** What it was for, with its sub-account under it. */
+const kindOf = (x) => `${esc(x.categoryLabel)}${x.subLabel ? `<div class="muted">${esc(x.subLabel)}</div>` : ''}`;
+
 const channelName = (key) => { const c = d.channels.find((x) => x.key === key); return c ? c.label : ''; };
 
 /** The channel a marketing expense was spent on, shown only while the expense is a marketing one. */
@@ -147,6 +161,7 @@ function expenseForm() {
         <div class="field"><label for="note">Note</label>
           <input id="note" name="note" maxlength="500" placeholder="Anything to remember it by" value="${esc(e ? e.note : '')}"></div>
       </div>
+      ${subPicker('subcategory', e ? e.subcategory : '', e ? e.category : d.categories[0].key)}
       ${channelPicker('channel', e ? e.channel : '', e ? e.category : d.categories[0].key)}
       ${tripPicker(e ? e.tripId : '')}
       <div class="field"><label for="receipt-files">${e ? 'Add receipts' : 'Receipts'} (optional)</label>
@@ -161,14 +176,19 @@ function expenseForm() {
     </form></section>`;
 }
 
+/** Each category with its bar, and under it the sub-accounts it was sorted into, when there are any. */
+function catRows(list) {
+  const top = list.length ? list[0].cents || 1 : 1;
+  const bar = (cents, of) => `<div class="cat-bar"><span style="width:${Math.max(2, Math.round(cents / of * 100))}%"></span></div>`;
+  return list.map((c) => `<div class="cat-row"><span>${esc(c.label)}</span>${bar(c.cents, top)}<strong>${money(c.cents)}</strong></div>${(c.subs || []).map((s) =>
+    `<div class="cat-row" style="margin-left:1.4rem;font-size:.9em;"><span>${esc(s.label)}</span>${bar(s.cents, c.cents || 1)}<strong>${money(s.cents)}</strong></div>`).join('')}`).join('');
+}
+
 function categories() {
   if (!d.byCategory.length) return '';
-  const top = d.byCategory[0].cents || 1;
   return `<section class="card" style="margin-bottom:1.2rem;">
     <div class="card-head"><h2>Where it went</h2></div>
-    <div class="card-pad">${d.byCategory.map((c) => `<div class="cat-row"><span>${esc(c.label)}</span>
-      <div class="cat-bar"><span style="width:${Math.max(2, Math.round(c.cents / top * 100))}%"></span></div>
-      <strong>${money(c.cents)}</strong></div>`).join('')}</div></section>`;
+    <div class="card-pad">${catRows(d.byCategory)}</div></section>`;
 }
 
 function recurringForm() {
@@ -193,6 +213,7 @@ function recurringForm() {
         <div class="field"><label for="rend">Stops on (optional)</label>
           <input id="rend" name="endOn" type="date" value="${esc(e ? e.endOn : '')}"></div>
       </div>
+      ${subPicker('rsubcategory', e ? e.subcategory : '', e ? e.category : 'software')}
       ${channelPicker('rchannel', e ? e.channel : '', e ? e.category : 'software')}
       <div class="field"><label for="rnote">Note</label>
         <input id="rnote" name="note" maxlength="500" value="${esc(e ? e.note : '')}"></div>
@@ -205,7 +226,7 @@ function recurringCard() {
   const rows = d.recurring.length ? `<div class="table-wrap"><table>
       <thead><tr><th>What</th><th>How often</th><th>Next</th><th class="num">Each time</th><th></th></tr></thead>
       <tbody>${d.recurring.map((r) => `<tr>
-        <td><span class="name">${esc(r.vendor || r.categoryLabel)}</span><div class="muted">${esc(r.categoryLabel)}${r.note ? `, ${esc(r.note)}` : ''}</div></td>
+        <td><span class="name">${esc(r.vendor || r.categoryLabel)}</span><div class="muted">${esc(r.categoryLabel)}${r.subLabel ? `: ${esc(r.subLabel)}` : ''}${r.note ? `, ${esc(r.note)}` : ''}</div></td>
         <td>${esc(r.frequencyLabel)}<div class="muted">from ${esc(dateFmt(r.startOn))}${r.endOn ? `, to ${esc(dateFmt(r.endOn))}` : ''}</div></td>
         <td>${r.nextOn ? esc(dateFmt(r.nextOn)) : '<span class="muted">Ended</span>'}<div class="muted">${r.made} added so far</div></td>
         <td class="num">${money(r.amountCents)}</td>
@@ -224,7 +245,7 @@ function expensesTab() {
       <thead><tr><th>Date</th><th>What it was for</th><th>Paid to</th><th class="num">Amount</th><th></th></tr></thead>
       <tbody>${d.expenses.map((x) => `<tr>
         <td>${esc(dateFmt(x.spentOn))}</td>
-        <td>${esc(x.categoryLabel)}</td>
+        <td>${kindOf(x)}</td>
         <td><span class="name">${esc(x.vendor)}</span>${tripChip(x.tripId)}${x.channel ? `<span class="chip">${esc(channelName(x.channel))}</span>` : ''}${x.recurringId ? ' <span class="muted">repeating</span>' : ''}${x.note ? `<div class="muted">${esc(x.note)}</div>` : ''}
           <div class="receipts">${x.receipts.map((r) => `<span><a href="/api/books/receipts/${encodeURIComponent(r.id)}" target="_blank" rel="noopener">${esc(r.filename)}</a>
             <button class="x" type="button" title="Remove this receipt" aria-label="Remove this receipt" data-delete-receipt="${esc(r.id)}">&times;</button></span>`).join('')}
@@ -383,7 +404,6 @@ function tripRows(list) {
 function tripDetail() {
   const t = tripData.trip;
   const days = t.startOn && t.endOn ? daysOf(t.startOn, t.endOn) : 0;
-  const top = tripData.byCategory.length ? tripData.byCategory[0].cents || 1 : 1;
   const entry = (date, kind, id) => `<button class="btn btn-ghost btn-sm" data-trip-change="${kind}:${esc(id)}" data-date="${esc(date)}">Change</button>`;
   return `<p style="margin:0 0 1rem;"><button class="btn btn-ghost btn-sm" id="trip-back" type="button">&larr; All trips</button></p>
     <section class="card" style="margin-bottom:1.2rem;"><div class="card-head"><h2>${esc(t.name)}</h2></div><div class="card-pad">
@@ -395,11 +415,10 @@ function tripDetail() {
         <div class="stat"><p class="label">Mileage</p><p class="value">${money(t.mileageCents)}</p><p class="stat-note">${esc(String(t.miles))} miles</p></div>
         <div class="stat"><p class="label">Receipts kept</p><p class="value">${t.receipts}</p><p class="stat-note">attached to its expenses</p></div>
       </div></div></section>
-    ${tripData.byCategory.length ? `<section class="card" style="margin-bottom:1.2rem;"><div class="card-head"><h2>Where it went</h2></div><div class="card-pad">${tripData.byCategory.map((c) =>
-    `<div class="cat-row"><span>${esc(c.label)}</span><div class="cat-bar"><span style="width:${Math.max(2, Math.round(c.cents / top * 100))}%"></span></div><strong>${money(c.cents)}</strong></div>`).join('')}</div></section>` : ''}
+    ${tripData.byCategory.length ? `<section class="card" style="margin-bottom:1.2rem;"><div class="card-head"><h2>Where it went</h2></div><div class="card-pad">${catRows(tripData.byCategory)}</div></section>` : ''}
     <section class="card" style="margin-bottom:1.2rem;"><div class="card-head"><h2>Expenses on this trip</h2></div>
       ${tripData.expenses.length ? `<div class="table-wrap"><table><thead><tr><th>Date</th><th>What it was for</th><th>Paid to</th><th class="num">Amount</th><th></th></tr></thead>
-      <tbody>${tripData.expenses.map((x) => `<tr><td>${esc(dateFmt(x.spentOn))}</td><td>${esc(x.categoryLabel)}</td>
+      <tbody>${tripData.expenses.map((x) => `<tr><td>${esc(dateFmt(x.spentOn))}</td><td>${kindOf(x)}</td>
         <td><span class="name">${esc(x.vendor)}</span>${x.note ? `<div class="muted">${esc(x.note)}</div>` : ''}
           ${x.receipts.length ? `<div class="receipts">${x.receipts.map((r) => `<a href="/api/books/receipts/${encodeURIComponent(r.id)}" target="_blank" rel="noopener">${esc(r.filename)}</a>`).join('')}</div>` : ''}</td>
         <td class="num">${money(x.amountCents)}</td><td class="row-actions">${entry(x.spentOn, 'expense', x.id)}</td></tr>`).join('')}</tbody></table></div>`
@@ -477,6 +496,7 @@ function inboxTab() {
           <div class="field"><label>Amount (USD)</label><input name="amount" inputmode="decimal" required placeholder="42.50" autocomplete="off" value="${it.guess.amountCents ? plain(it.guess.amountCents) : ''}"></div>
           <div class="field"><label>What it was for</label><select name="category">${d.categories.map((c) => `<option value="${esc(c.key)}"${c.key === 'other' ? ' selected' : ''}>${esc(c.label)}</option>`).join('')}</select></div>
         </div>
+        <div class="field" data-sub-field hidden><label>Sub-account (optional)</label><select name="subcategory">${subOptions('other', '')}</select></div>
         <div class="field-row">
           <div class="field"><label>Paid to</label><input name="vendor" maxlength="120" value="${esc(it.guess.vendor)}"></div>
           <div class="field"><label>Note</label><input name="note" maxlength="500"></div>
@@ -665,10 +685,19 @@ function wire() {
   for (const b of document.querySelectorAll('[data-edit-expense]')) {
     b.addEventListener('click', () => { editing = { kind: 'expense', id: b.dataset.editExpense }; photos = []; render(); $('expense-form').scrollIntoView({ block: 'center' }); });
   }
-  for (const [selectId, fieldId] of [['category', 'channel-field'], ['rcategory', 'rchannel-field']]) {
+  for (const [selectId, fieldId, subId] of [['category', 'channel-field', 'subcategory'], ['rcategory', 'rchannel-field', 'rsubcategory']]) {
     const cat = $(selectId);
     const field = $(fieldId);
+    const sub = $(subId);
     if (cat && field) cat.addEventListener('change', () => { field.hidden = cat.value !== 'marketing'; });
+    // Choosing another category offers that category's sub-accounts, and drops the one that belonged to the old one.
+    if (cat && sub) cat.addEventListener('change', () => { sub.innerHTML = subOptions(cat.value, ''); $(`${subId}-field`).hidden = !subsOf(cat.value).length; });
+  }
+  for (const f of document.querySelectorAll('[data-inbox-form]')) {
+    const cat = f.querySelector('select[name=category]');
+    const sub = f.querySelector('select[name=subcategory]');
+    const holder = f.querySelector('[data-sub-field]');
+    if (cat && sub && holder) cat.addEventListener('change', () => { sub.innerHTML = subOptions(cat.value, ''); holder.hidden = !subsOf(cat.value).length; });
   }
   const copy = $('copy-address');
   if (copy) copy.addEventListener('click', async () => {
