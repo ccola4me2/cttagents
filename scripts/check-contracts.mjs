@@ -307,6 +307,10 @@ const NOT_REALLY_CALLS = new Set([
   'LOWER', 'COUNT', 'SUM', 'MAX', 'MIN', 'COALESCE', 'NULLIF', 'LENGTH',
   'substr', 'strftime', 'json_extract',   // SQL in template literals
   'run', 'scheduled', 'fetch',            // object methods in shorthand
+  // Words of a form's visible text that sit in front of a bracket, such as "Amount each time (USD)" and "Stops on (optional)". A template
+  // literal nested inside another leaves some of a form's text outside what is stripped, and whether it does depends on how many
+  // backticks come before it, so adding any template to the page can bring these out.
+  'time', 'on',
 ]);
 
 // Words that can sit in front of a bracket without being a function call.

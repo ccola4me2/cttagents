@@ -104,8 +104,9 @@ function tripPicker(selected) {
 }
 
 const subsOf = (category) => { const c = d.categories.find((x) => x.key === category); return c ? c.subs || [] : []; };
-const subOptions = (category, selected) => `<option value="">No sub-account</option>${subsOf(category).map((s) =>
-  `<option value="${esc(s.key)}"${selected === s.key ? ' selected' : ''}>${esc(s.label)}</option>`).join('')}`;
+const optionTag = (value, label, chosen) => '<option value="' + esc(value) + '"' + (chosen ? ' selected' : '') + '>' + esc(label) + '</option>';
+const subOptions = (category, selected) => '<option value="">No sub-account</option>'
+  + subsOf(category).map((s) => optionTag(s.key, s.label, selected === s.key)).join('');
 
 /** The sub-account of an expense (hotel, meals, web, ads), shown only for a category that has some. */
 function subPicker(id, selected, category) {
@@ -115,7 +116,7 @@ function subPicker(id, selected, category) {
 }
 
 /** What it was for, with its sub-account under it. */
-const kindOf = (x) => `${esc(x.categoryLabel)}${x.subLabel ? `<div class="muted">${esc(x.subLabel)}</div>` : ''}`;
+const kindOf = (x) => esc(x.categoryLabel) + (x.subLabel ? '<div class="muted">' + esc(x.subLabel) + '</div>' : '');
 
 const channelName = (key) => { const c = d.channels.find((x) => x.key === key); return c ? c.label : ''; };
 
@@ -177,11 +178,11 @@ function expenseForm() {
 }
 
 /** Each category with its bar, and under it the sub-accounts it was sorted into, when there are any. */
+const catLine = (label, cents, of, indent) => `<div class="cat-row"${indent ? ' style="margin-left:1.4rem;font-size:.9em;"' : ''}><span>${esc(label)}</span><div class="cat-bar"><span style="width:${Math.max(2, Math.round(cents / of * 100))}%"></span></div><strong>${money(cents)}</strong></div>`;
 function catRows(list) {
   const top = list.length ? list[0].cents || 1 : 1;
-  const bar = (cents, of) => `<div class="cat-bar"><span style="width:${Math.max(2, Math.round(cents / of * 100))}%"></span></div>`;
-  return list.map((c) => `<div class="cat-row"><span>${esc(c.label)}</span>${bar(c.cents, top)}<strong>${money(c.cents)}</strong></div>${(c.subs || []).map((s) =>
-    `<div class="cat-row" style="margin-left:1.4rem;font-size:.9em;"><span>${esc(s.label)}</span>${bar(s.cents, c.cents || 1)}<strong>${money(s.cents)}</strong></div>`).join('')}`).join('');
+  return list.map((c) => catLine(c.label, c.cents, top, false)
+    + (c.subs || []).map((x) => catLine(x.label, x.cents, c.cents || 1, true)).join('')).join('');
 }
 
 function categories() {
