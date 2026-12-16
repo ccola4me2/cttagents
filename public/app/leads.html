@@ -248,10 +248,13 @@ function renderDates() {
   }
   const note = document.getElementById('date-note');
   const open = range === 'custom' && !customFrom && !customTo;
+  // Which columns the matches are in, because a column off the edge of the screen shows nothing and the board looks empty.
+  const holding = (data.stages || []).filter((s) => shown(s).length).map((s) => s.name);
+  const where = nShown && holding.length ? ` In ${holding.length > 1 ? `${holding.slice(0, -1).join(', ')} and ${holding[holding.length - 1]}` : holding[0]}.` : '';
   note.hidden = !(dated() || basis !== 'since');
   note.textContent = open ? 'Pick a start date, an end date, or both.'
     : dated() ? `${nShown} of ${all.length} shown: ${label.toLowerCase()}, ${range === 'custom' ? customWords() : what.toLowerCase()}.${
-      basis === 'since' ? '' : ' Leads with no date there are left out.'}`
+      basis === 'since' ? '' : ' Leads with no date there are left out.'}${where}`
       : `Ordered by ${label.toLowerCase()}, soonest first. Leads with no date are last.`;
 }
 function customWords() {
@@ -259,11 +262,19 @@ function customWords() {
   if (customFrom && customTo) return `from ${f(customFrom <= customTo ? customFrom : customTo)} to ${f(customFrom <= customTo ? customTo : customFrom)}`;
   return customFrom ? `from ${f(customFrom)} on` : `up to ${f(customTo)}`;
 }
+// After a date is chosen, bring the first column that has a match into view. The columns run off the edge of a narrow screen, and the
+// board looked empty when the people who came in today were in the last one.
+function showMatches() {
+  if (!dated()) return;
+  const first = document.querySelector('.board-col.has-match');
+  if (first) first.scrollIntoView({ block: 'nearest', inline: 'start', behavior: 'smooth' });
+}
 document.getElementById('dates').addEventListener('click', (e) => {
   const b = e.target.closest('[data-range]');
   if (!b) return;
   range = b.dataset.range;
   render();
+  showMatches();
 });
 document.getElementById('dates').addEventListener('input', (e) => {
   if (e.target.id !== 'date-from' && e.target.id !== 'date-to') return;
@@ -274,6 +285,7 @@ document.getElementById('dates').addEventListener('change', (e) => {
   if (e.target.id !== 'date-basis') return;
   basis = e.target.value;
   render();
+  showMatches();
 });
 const err = document.getElementById('err');
 const dlg = document.getElementById('dlg');
@@ -538,7 +550,7 @@ function offList() {
 
 function board() {
   return `<div class="board">${data.stages.map((s) => `
-    <div class="board-col${s.id === 'lost' ? ' cold' : s.id === 'booked' ? ' won' : ''}" data-stage="${esc(s.id)}">
+    <div class="board-col${s.id === 'lost' ? ' cold' : s.id === 'booked' ? ' won' : ''}${narrowed() && shown(s).length ? ' has-match' : ''}" data-stage="${esc(s.id)}">
       <h3>${esc(s.name)}</h3>
       <p class="col-meta">${narrowed() ? `${shown(s).length} of ${s.count}` : s.count}</p>
       ${s.quoteCents ? `<p class="col-total">Quotes ${usd(s.quoteCents)}</p>` : ''}
