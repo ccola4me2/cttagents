@@ -14642,8 +14642,10 @@ async function main() {
     const mark = `Sub Vendor ${stamp}`;
     const cats = (await call(advisor, 'GET', `/api/books?year=${bookYear}`)).data?.categories || [];
     const fam = cats.find((c) => c.key === 'fam');
-    check((fam?.subs || []).some((x) => x.key === 'hotel') && (cats.find((c) => c.key === 'marketing')?.subs || []).some((x) => x.key === 'web'),
-      'FAM trips and marketing list their sub-accounts', JSON.stringify(fam?.subs));
+    check((fam?.subs || []).some((x) => x.key === 'hotel') && (cats.find((c) => c.key === 'marketing')?.subs || []).some((x) => x.key === 'ads')
+      && (cats.find((c) => c.key === 'software')?.subs || []).some((x) => x.key === 'website')
+      && !(cats.find((c) => c.key === 'marketing')?.subs || []).some((x) => x.key === 'web'),
+      'FAM trips, marketing and software list their sub-accounts, with the website under software', JSON.stringify(fam?.subs));
     check(!(cats.find((c) => c.key === 'other')?.subs || []).length, 'a category with none lists none');
 
     const hotel = await call(advisor, 'POST', '/api/books/expenses', { spentOn: isoDay(-1), amount: '120.00', category: 'fam', subcategory: 'hotel', vendor: mark });

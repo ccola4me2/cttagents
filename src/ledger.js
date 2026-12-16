@@ -34,10 +34,11 @@ import { SPLIT_PCT_SQL, ADVISOR_SHARE_SQL, UNSPLIT_SQL, EARNED_SQL } from './spl
 
 // Sub-accounts: an optional second level under a category, so FAM trip money can be told apart as fare, air, hotel and meals, and
 // marketing as web, ads and print. The lists are fixed so every advisor's year adds up the same way. A category with no list here
-// simply has none, and a sub-account is always read as belonging to the category it was saved with.
+// simply has none, and a sub-account is always read as belonging to the category it was saved with. The website and its hosting are
+// software, so they sit under Software and subscriptions and not under marketing.
 const SUB_ACCOUNTS = {
   marketing: [
-    ['web', 'Website and hosting'], ['ads', 'Paid ads'], ['social', 'Social media tools'], ['email', 'Email and text'],
+    ['ads', 'Paid ads'], ['social', 'Social media tools'], ['email', 'Email and text'],
     ['print', 'Print and mailers'], ['photo', 'Photos and video'], ['promo', 'Promotional items'], ['sponsor', 'Events and sponsorships'],
     ['other', 'Other marketing'],
   ],

@@ -112,7 +112,7 @@ const subOptions = (category, selected) => '<option value="">No sub-account</opt
 function subPicker(id, selected, category) {
   return `<div class="field" id="${id}-field"${subsOf(category).length ? '' : ' hidden'}><label for="${id}">Sub-account (optional)</label>
     <select id="${id}" name="subcategory">${subOptions(category, selected)}</select>
-    <p class="field-hint">Sorts it one level down, such as the hotel or the meals on a FAM trip, or the website or the ads in marketing.</p></div>`;
+    <p class="field-hint">Sorts it one level down, such as the hotel or the meals on a FAM trip, or the ads in marketing, or the website under software.</p></div>`;
 }
 
 /** What it was for, with its sub-account under it. */

@@ -107,7 +107,7 @@ is('the channel is never guessed from a receipt', /found\.channel/.test(PAGE), f
 const LEDGER = readFileSync(new URL('../src/ledger.js', import.meta.url), 'utf8');
 const listOf = (category) => { const at = LEDGER.indexOf(`  ${category}: [`); return at < 0 ? '' : LEDGER.slice(at, LEDGER.indexOf('],\n', at)); };
 is('FAM trips can be sorted into hotel and meals', /\['hotel', 'Hotel'\]/.test(listOf('fam')) && /\['meals', 'Meals'\]/.test(listOf('fam')), true);
-is('marketing can be sorted into the website and the ads', /\['web', /.test(listOf('marketing')) && /\['ads', /.test(listOf('marketing')), true);
+is('marketing can be sorted into the ads, and the website is software, not marketing', /\['ads', /.test(listOf('marketing')) && !/\['web', /.test(listOf('marketing')) && /\['website', /.test(listOf('software')), true);
 is('a sub-account is kept only when it is on its own category\'s list', /subKeys\.includes\(String\(body\.subcategory\)\)/.test(LEDGER), true);
 is('a save that does not mention it keeps it, unless the category changed', (LEDGER.match(/subcategory = CASE WHEN \? = 1 THEN \? WHEN category = \? THEN subcategory ELSE NULL END/g) || []).length, 2);
 is('a repeating expense carries its sub-account into each entry it makes', /recurring_id, channel, subcategory\)/.test(LEDGER) && /r\.subcategory \|\| null/.test(LEDGER), true);
