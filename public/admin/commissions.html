@@ -1244,16 +1244,16 @@ function periodStatement(who, st = stmt) {
   const when = st.from === st.to ? dateFmt(st.from) : `${dateFmt(st.from)} to ${dateFmt(st.to)}`;
   const body = lines.length ? lines.map((l) => `<tr>
       <td>${esc(l.client_name)}${stillNote(l) ? `<span class="pst-sub" style="display:block;">${esc(stillNote(l))}</span>` : ''}</td><td>${esc(l.supplier || '')}</td><td>${esc(l.confirmation_number || '')}</td>
-      <td>${l.received_on ? esc(dateFmt(l.received_on)) : ''}</td><td>${l.payout_on ? esc(dateFmt(l.payout_on)) : ''}</td>
+      <td>${l.payout_on ? esc(dateFmt(l.payout_on)) : ''}</td>
       <td class="r">${money(l.received_cents)}</td>
       <td class="r pst-agency">${money(l.agency_cents)}</td>
       <td class="r">${money(l.advisor_cents)}${varies ? `<span class="pst-sub">${esc(String(l.split_pct))}%</span>` : ''}</td></tr>`).join('')
-    : '<tr><td colspan="8" class="muted">Nothing for this advisor in these dates.</td></tr>';
+    : '<tr><td colspan="7" class="muted">Nothing for this advisor in these dates.</td></tr>';
   const note = (st.note || '').trim();
   return `<p>${st.basis === 'payout' ? 'Pay date' : 'Commission received'}: <b>${esc(when)}</b> &middot; ${lines.length} item${lines.length === 1 ? '' : 's'}</p>
-    <table class="pst"><thead><tr><th>Client</th><th>Vendor</th><th>Confirmation</th><th>Received</th><th>Pay date</th>
+    <table class="pst"><thead><tr><th>Client</th><th>Vendor</th><th>Confirmation</th><th>Pay date</th>
       <th class="r">Total commission earned</th><th class="r">Agency share</th><th class="r">${esc(head)}</th></tr></thead><tbody>${body}
-      <tr class="tot"><td colspan="5">TOTALS: ${lines.length} item${lines.length === 1 ? '' : 's'}</td><td class="r">${money(sum('received_cents'))}</td>
+      <tr class="tot"><td colspan="4">TOTALS: ${lines.length} item${lines.length === 1 ? '' : 's'}</td><td class="r">${money(sum('received_cents'))}</td>
         <td class="r pst-agency">${money(sum('agency_cents'))}</td><td class="r">${money(sum('advisor_cents'))}</td></tr></tbody></table>
     <div class="pst-box"><div><span>Total commission earned</span><span>${money(sum('received_cents'))}</span></div>
       <div><span>Agency share</span><span class="pst-agency">${money(sum('agency_cents'))}</span></div>
@@ -1399,11 +1399,11 @@ function statementSpec(who, st = stmt) {
       { h: 'Agent: ' + who },
       { p: (st.basis === 'payout' ? 'Pay date: ' : 'Commission received: ') + when + '   |   ' + lines.length + ' item' + (lines.length === 1 ? '' : 's') },
       { table: {
-        headers: ['Client', 'Vendor', 'Confirmation', 'Received', 'Pay date', 'Total earned', 'Agency share', shareHead],
-        widths: [120, 105, 80, 64, 64, 84, 84, 111], aligns: ['l', 'l', 'l', 'l', 'l', 'r', 'r', 'r'], red: [6],
-        rows: lines.map((l) => [l.client_name, l.supplier || '', l.confirmation_number || '', day(l.received_on), day(l.payout_on),
+        headers: ['Client', 'Vendor', 'Confirmation', 'Pay date', 'Total earned', 'Agency share', shareHead],
+        widths: [140, 115, 96, 64, 84, 84, 129], aligns: ['l', 'l', 'l', 'l', 'r', 'r', 'r'], red: [5],
+        rows: lines.map((l) => [l.client_name, l.supplier || '', l.confirmation_number || '', day(l.payout_on),
           money(l.received_cents), money(l.agency_cents), pcts.length > 1 ? money(l.advisor_cents) + ' (' + l.split_pct + '%)' : money(l.advisor_cents)]),
-        totals: ['TOTALS: ' + lines.length + ' item' + (lines.length === 1 ? '' : 's'), '', '', '', '', money(sum('received_cents')), money(sum('agency_cents')), money(sum('advisor_cents'))],
+        totals: ['TOTALS: ' + lines.length + ' item' + (lines.length === 1 ? '' : 's'), '', '', '', money(sum('received_cents')), money(sum('agency_cents')), money(sum('advisor_cents'))],
       } },
       { box: [['Total commission earned', money(sum('received_cents'))], ['Agency share', money(sum('agency_cents')), true], [first + '\'s share', money(sum('advisor_cents'))]] },
       ...(lines.some((l) => l.still_cents > 0)
