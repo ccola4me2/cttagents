@@ -32,6 +32,10 @@
           <label style="display:flex;gap:.5rem;align-items:flex-start;font-weight:400;margin:1rem 0 0;">
             <input type="checkbox" id="review" style="margin-top:.25rem;">
             <span>Let me read each email before it goes. Each one waits here until you press Send. A good way to start: switch it on for the first week, then off once you trust the wording.</span></label>
+          <div style="margin:1rem 0 0;">
+            <label for="early" style="font-weight:400;">Ask clients to pay the final payment
+              <select id="early" style="width:auto;display:inline-block;"></select> before the supplier's date.</label>
+            <p class="muted" id="early-note" style="margin:.35rem 0 0;font-size:.92rem;"></p></div>
           <label style="display:flex;gap:.5rem;align-items:flex-start;font-weight:400;margin:1rem 0 0;">
             <input type="checkbox" id="cc" style="margin-top:.25rem;">
             <span>Send each advisor a copy of every email their clients are sent. They see exactly what went, in their own inbox. Worth keeping on for the first few weeks.</span></label>
@@ -75,7 +79,17 @@ const err = document.getElementById('err');
 const said = document.getElementById('said');
 let data = null;
 
+function drawEarly() {
+  const box = document.getElementById('early');
+  const n = Number(data.finalEarlyDays) || 0;
+  box.innerHTML = Array.from({ length: 15 }, (_, i) => `<option value="${i}"${i === n ? ' selected' : ''}>${i === 0 ? '0 days, the supplier\'s own date' : i === 1 ? '1 day' : `${i} days`}</option>`).join('');
+  document.getElementById('early-note').textContent = n
+    ? `The final payment emails then count from the earlier day. The first goes ${n + 7} days before the supplier's date and says it is due in 7 days, and the second goes ${n + 2} days before it and says it is due in 2.`
+    : 'The final payment emails count from the supplier\'s own date: the first goes 7 days before it and the second 2 days before.';
+}
+
 function drawSwitch() {
+  drawEarly();
   document.getElementById('cc').checked = data.cc !== false;
   document.getElementById('review').checked = Boolean(data.review);
   document.getElementById('status').innerHTML = data.on
@@ -203,6 +217,16 @@ document.getElementById('review').addEventListener('change', async (e) => {
     drawHeld();
     said.textContent = data.review ? 'You will read each one first.' : 'Emails go out on their own again.';
   } catch (ex) { said.textContent = ''; showError(err, ex); e.target.checked = !e.target.checked; }
+});
+
+document.getElementById('early').addEventListener('change', async (e) => {
+  said.textContent = 'Saving...';
+  const before = Number(data.finalEarlyDays) || 0;
+  try {
+    data = await api('/api/trip-emails/settings', { method: 'PUT', body: { finalEarlyDays: Number(e.target.value) } });
+    drawEarly();
+    said.textContent = 'Saved. Emails already planned are moved to the new days within a few minutes.';
+  } catch (ex) { said.textContent = ''; showError(err, ex); e.target.value = String(before); }
 });
 
 document.getElementById('cc').addEventListener('change', async (e) => {

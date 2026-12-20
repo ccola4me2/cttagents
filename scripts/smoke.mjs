@@ -9471,6 +9471,17 @@ async function main() {
     check(ccOff.status === 200 && ccOff.data?.cc === false, 'an owner can switch the copies off', `status ${ccOff.status}`);
     const ccOn = await call(admin, 'PUT', '/api/trip-emails/settings', { cc: true });
     check(ccOn.data?.cc === true, 'and back on');
+    check(start.data?.finalEarlyDays === 0, 'the final payment is asked for on the supplier\'s own date unless an owner says otherwise', JSON.stringify(start.data?.finalEarlyDays));
+    const earlySet = await call(admin, 'PUT', '/api/trip-emails/settings', { finalEarlyDays: 3 });
+    check(earlySet.status === 200 && earlySet.data?.finalEarlyDays === 3, 'an owner can ask clients to pay the final payment 3 days early', `status ${earlySet.status}`);
+    cleanup('the early final payment setting', () => call(admin, 'PUT', '/api/trip-emails/settings', { finalEarlyDays: 0 }));
+    check((await call(admin, 'PUT', '/api/trip-emails/settings', { finalEarlyDays: 20 })).status === 400
+      && (await call(admin, 'PUT', '/api/trip-emails/settings', { finalEarlyDays: -1 })).status === 400
+      && (await call(admin, 'PUT', '/api/trip-emails/settings', { finalEarlyDays: 'soon' })).status === 400,
+    'but not a number that is not 0 to 14 days');
+    check((await call(advisor, 'PUT', '/api/trip-emails/settings', { finalEarlyDays: 5 })).status === 403, 'and an advisor cannot');
+    const earlyOff = await call(admin, 'PUT', '/api/trip-emails/settings', { finalEarlyDays: 0 });
+    check(earlyOff.data?.finalEarlyDays === 0, 'and 0 puts it back on the supplier\'s date');
     check(start.data?.review === false && Array.isArray(start.data?.held), 'an owner reads nothing first unless they ask to', JSON.stringify(start.data?.review));
     const revOn = await call(admin, 'PUT', '/api/trip-emails/settings', { review: true });
     check(revOn.status === 200 && revOn.data?.review === true, 'an owner can ask to read each email before it goes', `status ${revOn.status}`);

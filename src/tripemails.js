@@ -51,7 +51,8 @@ export const VARIABLES = [
   ['checkin_good', 'the one thing worth knowing about check-in with their cruise line, for the check-in email'],
   ['checkin_why', 'why it pays to check in as soon as it opens, for the check-in email'],
   ['amount', 'the amount due, for the payment emails'],
-  ['due_date', 'the day it is due, for the payment emails'],
+  ['due_date', 'the day it is due, for the payment emails. When the agency asks for the final payment early, this is that earlier day'],
+  ['due_in', 'how far off that day is, like in 7 days, for the payment emails'],
   ['last_trip', 'their last trip with you, like your Harmony of the Seas trip last March, for the notes to past clients'],
   ['thanks', 'a line thanking them for the form they filled in, for the first note to a lead'],
   ['advisor', 'the advisor\'s name'],
@@ -86,14 +87,14 @@ export const KINDS = [
   { kind: 'final_7', label: 'Final payment due in a week', when: '7 days before the final payment is due',
     heading: 'Final payment due soon',
     subject: 'Your final payment for {trip} is due {due_date}',
-    body: 'Hello {first_name},\n\nA friendly reminder that the final payment of {amount} for {trip} is due on {due_date}.\n\n'
-      + 'The supplier sets this date, and the booking can be cancelled if it passes unpaid. If you have already '
+    body: 'Hello {first_name},\n\nA friendly reminder that the final payment of {amount} for {trip} is due {due_in}, on {due_date}.\n\n'
+      + 'The booking can be cancelled if the supplier\'s final date passes unpaid. If you have already '
       + 'sent it, thank you. If not, reply here and I will take care of it with you.\n\n' + SIGN },
   { kind: 'final_2', label: 'Final payment due in two days', when: '2 days before the final payment is due',
     heading: 'Final payment due in two days',
     subject: 'Two days left: your final payment for {trip}',
     body: 'Hello {first_name},\n\nYour final payment of {amount} for {trip} is due in two days, on {due_date}.\n\n'
-      + 'The supplier sets this date, and the booking can be cancelled if it passes unpaid. If you have already '
+      + 'The booking can be cancelled if the supplier\'s final date passes unpaid. If you have already '
       + 'sent it, thank you. If not, reply here and I will help you finish it today.\n\n' + SIGN },
   { kind: 'docs_60', label: 'Check your travel documents', when: '60 days before the trip',
     heading: 'Check your travel documents',
@@ -267,7 +268,7 @@ function htmlOf(paragraphs) {
  * `pays` are booking_payments rows. A payment email is planned only against a hard, unpaid payment with a date,
  * the earliest of its kind.
  */
-export function planFor(b, pays, today) {
+export function planFor(b, pays, today, early = 0) {
   // The booked note goes the day the reservation is first planned as booked, not the day it was made, so a quote
   // that is accepted a week later still gets its note. A trip that has already started gets none.
   const out = [];
@@ -283,8 +284,12 @@ export function planFor(b, pays, today) {
   }
   const fin = earliest('final');
   if (fin) {
-    out.push({ kind: 'final_7', dueOn: addDays(fin.due_date, -7) });
-    out.push({ kind: 'final_2', dueOn: addDays(fin.due_date, -2) });
+    // An agency can ask its clients to pay the final payment a few days before the supplier's date, so there is no waiting for the
+    // last minute. The reminders then count from that earlier day: with 3, the first goes 10 days before the supplier's date and
+    // says it is due in 7, and the second goes 5 days before it.
+    const payBy = addDays(fin.due_date, -early);
+    out.push({ kind: 'final_7', dueOn: addDays(payBy, -7) });
+    out.push({ kind: 'final_2', dueOn: addDays(payBy, -2) });
   }
   if (b.depart_date) {
     out.push({ kind: 'docs_60', dueOn: addDays(b.depart_date, -60) });
@@ -332,7 +337,8 @@ export async function planTripEmails(env, { at = now(), bookingId = null } = {})
   const out = { planned: 0, moved: 0, retired: 0, considered: 0 };
 
   const { results: books } = await env.DB.prepare(
-    `SELECT b.id, b.user_id, b.depart_date, b.return_date, b.created_at, u.auto_remind_clients
+    `SELECT b.id, b.user_id, b.depart_date, b.return_date, b.created_at, u.auto_remind_clients,
+            a.final_pay_early_days AS early
        FROM bookings b
        JOIN users u ON u.id = b.user_id
        JOIN agencies a ON a.id = u.agency_id
@@ -375,7 +381,7 @@ export async function planTripEmails(env, { at = now(), bookingId = null } = {})
   const ts = now();
   const writes = [];
   for (const b of books) {
-    const plan = planFor(b, paysOf.get(b.id) || [], today);
+    const plan = planFor(b, paysOf.get(b.id) || [], today, Math.max(0, Math.min(14, Number(b.early) || 0)));
     const have = haveOf.get(b.id) || new Map();
     const wanted = new Set(plan.map((e) => e.kind));
 
@@ -419,6 +425,13 @@ function tripName(b) {
   return b.product_name || [b.supplier, b.destination].filter(Boolean).join(' ') || 'your trip';
 }
 
+/** How far off a day is, in the words a client reads. Never empty, so the line that carries it is never dropped. */
+function dueIn(days) {
+  if (days > 1) return `in ${days} days`;
+  if (days === 1) return 'tomorrow';
+  return days === 0 ? 'today' : 'now';
+}
+
 function varsFor(b, client, today, pay) {
   const full = [b.first_name, b.last_name].filter(Boolean).join(' ') || b.advisor_email || '';
   const who = (client && client.name) || b.client_name || '';
@@ -434,7 +447,8 @@ function varsFor(b, client, today, pay) {
       return { checkin_opens: w.opens, checkin_closes: w.closes, checkin_good: w.good, checkin_why: w.opens ? CHECKIN_WHY : '' };
     })(),
     amount: pay ? money(pay.amount_cents) : '',
-    due_date: pay ? usDate(pay.due_date) : '',
+    due_date: pay ? usDate(pay.show_date || pay.due_date) : '',
+    due_in: pay ? dueIn(daysBetween(today, pay.show_date || pay.due_date)) : '',
     advisor: full,
     phone: b.advisor_phone || '',
     agency: b.agency_name || '',
@@ -478,7 +492,16 @@ async function openPayment(env, row) {
         AND paid_date IS NULL AND due_date IS NOT NULL
       ORDER BY due_date ASC LIMIT 1`
   ).bind(row.booking_id, row.user_id, wanted).all();
-  return (results || [])[0] || null;
+  const pay = (results || [])[0] || null;
+  if (pay && wanted === 'final') {
+    // The day the client is asked to pay by, when the agency asks for the final payment ahead of the supplier's date.
+    const a = await env.DB.prepare(
+      'SELECT a.final_pay_early_days AS early FROM users u JOIN agencies a ON a.id = u.agency_id WHERE u.id = ?'
+    ).bind(row.user_id).first().catch(() => null);
+    const early = Math.max(0, Math.min(14, Number(a && a.early) || 0));
+    if (early) pay.show_date = addDays(pay.due_date, -early);
+  }
+  return pay;
 }
 
 /** Send whatever is due. One client's bounced address never stops the others. */
@@ -718,7 +741,7 @@ const SAMPLE = {
   checkin_opens: 'Online check-in with Royal Caribbean opens 45 days before sailing, on 01/27/2027.',
   checkin_closes: 'Check in by 3 days before sailing to be safe. The website cuts off about 48 hours before, and the app is often usable until the morning of sailing.',
   checkin_why: 'Checking in as soon as the window opens gives you the best chance at an early arrival time at the terminal.',
-  checkin_good: 'Good to know: Check-in opens at midnight in the departure port\'s time zone for U.S. sailings.', amount: '$1,000.00', due_date: '12/13/2026',
+  checkin_good: 'Good to know: Check-in opens at midnight in the departure port\'s time zone for U.S. sailings.', amount: '$1,000.00', due_date: '12/13/2026', due_in: 'in 7 days',
   advisor: 'Your Advisor', phone: '(555) 123-4567', agency: 'Your Agency',
 };
 
@@ -726,8 +749,9 @@ async function settingsFor(env, user) {
   const since = await agencySwitch(env, user.agency_id);
   const ccRow = await env.DB.prepare('SELECT trip_emails_cc FROM agencies WHERE id = ?').bind(user.agency_id).first().catch(() => null);
   const cc = ccRow ? Number(ccRow.trip_emails_cc) : 1;
-  const reviewRow = await env.DB.prepare('SELECT trip_emails_review FROM agencies WHERE id = ?').bind(user.agency_id).first().catch(() => null);
+  const reviewRow = await env.DB.prepare('SELECT trip_emails_review, final_pay_early_days FROM agencies WHERE id = ?').bind(user.agency_id).first().catch(() => null);
   const review = reviewRow ? Number(reviewRow.trip_emails_review) : 0;
+  const finalEarlyDays = reviewRow ? Math.max(0, Math.min(14, Number(reviewRow.final_pay_early_days) || 0)) : 0;
   const heldRows = await env.DB.prepare(
     `SELECT te.id AS id, te.kind AS kind, te.due_on AS due_on, te.booking_id AS booking_id, b.client_name AS client_name,
             COALESCE(NULLIF(TRIM(COALESCE(u.first_name, '') || ' ' || COALESCE(u.last_name, '')), ''), u.email) AS advisor
@@ -767,7 +791,7 @@ async function settingsFor(env, user) {
       label: BY_KIND.get(r.kind).label, status: r.status, at: r.sent_at || r.at, note: r.note || '',
       bookingId: r.booking_id, client: r.client_name || '', advisor: r.advisor || '',
     })),
-    on: Boolean(since), since, cc: cc !== 0, review: review !== 0, held,
+    on: Boolean(since), since, cc: cc !== 0, review: review !== 0, finalEarlyDays, held,
     variables: VARIABLES.map(([name, what]) => ({ name, what })),
     kinds: ALL_KINDS.map((k) => {
       const w = wording.get(k.kind);
@@ -834,6 +858,15 @@ export async function handleSaveTripEmailSettings(request, env) {
       .bind(body.review ? 1 : 0, ts, user.agency_id).run();
     await db.logActivity(env, user.id, 'tripemails.review',
       body.review ? 'Switched on reading each client email before it goes' : 'Switched off reading each client email before it goes');
+  }
+
+  if (body.finalEarlyDays !== undefined) {
+    const days = Number(body.finalEarlyDays);
+    if (!Number.isInteger(days) || days < 0 || days > 14) return badRequest('Choose from 0 to 14 days.');
+    await env.DB.prepare('UPDATE agencies SET final_pay_early_days = ?, updated_at = ? WHERE id = ?')
+      .bind(days, ts, user.agency_id).run();
+    await db.logActivity(env, user.id, 'tripemails.finalearly',
+      days ? `Asked clients to pay the final payment ${days} day${days === 1 ? '' : 's'} before the supplier's date` : 'Went back to asking for the final payment on the supplier\'s date');
   }
 
   if (typeof body.cc === 'boolean') {
