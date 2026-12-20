@@ -179,6 +179,10 @@ export async function fireTrigger(env, agencyId, triggerType, context = {}, { ke
       // trigger_config narrows which events match, e.g. one specific form.
       if (a.triggerConfig.formId && a.triggerConfig.formId !== context.formId) continue;
 
+      // And, for a form that asks it, which answer the guest gave to "where are you with the cruise".
+      // Only a guide signup that said so carries one, so this never matches anything else.
+      if (a.triggerConfig.guideStatus && a.triggerConfig.guideStatus !== context.guide_status) continue;
+
       // A trip is "departing" for an automation once it is inside that automation's own
       // distance, and for a week after: the week is a catch-up so a trip entered, or an
       // automation switched on, just after the line does not send to every trip already
@@ -668,6 +672,7 @@ export async function handleSaveAutomation(request, env, id = null) {
   const agencyId = tenantFor(env, user);
   const cfg = {};
   if (clean(body.formId, 64)) cfg.formId = clean(body.formId, 64);
+  if (['planning', 'soon', 'booked'].includes(clean(body.guideStatus, 20))) cfg.guideStatus = clean(body.guideStatus, 20);
   if (triggerType === 'booking.departing') {
     const days = Math.round(Number(body.daysBefore));
     if (!(days >= 1 && days <= 365)) return badRequest('How many days before departure? Between 1 and 365.');

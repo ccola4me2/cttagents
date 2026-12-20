@@ -760,6 +760,8 @@ export async function handlePublicSubmit(request, env, slug) {
   const invite = await loadInvite(env, form.id, body.invite);
   let clientId = invite && invite.client_id ? invite.client_id : null;
   let clientIsNew = false;
+  // What a guide signup said about where it is with the cruise, for an automation that is only for some of them.
+  let guideAnswer = '';
   const owner = invite ? invite.user_id : row.created_by;
 
   if (invite) {
@@ -803,6 +805,7 @@ export async function handlePublicSubmit(request, env, slug) {
         // The guide builder asks where the guest is with the cruise. It places a new card and gives it a tag: somebody ready to
         // book soon is a call today, somebody still planning is kept warm, somebody who has booked is a friendly note.
         const gs = reader ? guideStatusOf(body.booking_status) : '';
+        guideAnswer = gs;
         const zone = zoneOfUser(env, await db.getUserById(env, owner).catch(() => null));
         const plan = clientIsNew ? guidePlan(gs, zone) : { stage: 'new', step: null, on: null };
         const helloOn = clientIsNew && !reader ? dayInZone(zone, 1) : plan.on;
@@ -926,7 +929,7 @@ export async function handlePublicSubmit(request, env, slug) {
   // submission.
   const context = {
     formId: form.id, formName: form.name, formSlug: form.slug,
-    contactId: clientId || null, name, email, phone, ...data,
+    contactId: clientId || null, name, email, phone, guide_status: guideAnswer, ...data,
   };
   await fireTrigger(env, row.agency_id, 'form.submitted', context);
 

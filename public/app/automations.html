@@ -60,6 +60,16 @@
         <label for="formId">Which form</label>
         <select id="formId" name="formId"><option value="">Any form</option></select>
       </div>
+      <div class="field" id="guide-status-field" hidden>
+        <label for="guideStatus">Only when the guest said</label>
+        <select id="guideStatus" name="guideStatus">
+          <option value="">Anything</option>
+          <option value="booked">They have already booked</option>
+          <option value="soon">They are ready to book soon</option>
+          <option value="planning">They are still planning</option>
+        </select>
+        <p class="field-hint">Only the free guide asks this. Leave it on Anything for every other form.</p>
+      </div>
 
       <p style="font-size:.8rem;font-weight:600;color:var(--navy-800);margin:1.4rem 0 .5rem;">Then do this, in order</p>
       <div id="steps"></div>
@@ -235,6 +245,7 @@ async function openBuilder(a, preset = null) {
     form.elements.description.value = a.description || '';
     form.elements.triggerType.value = a.triggerType;
     if (a.triggerConfig && a.triggerConfig.formId) form.elements.formId.value = a.triggerConfig.formId;
+    form.elements.guideStatus.value = (a.triggerConfig && a.triggerConfig.guideStatus) || '';
     if (a.triggerConfig && a.triggerConfig.daysBefore) form.elements.daysBefore.value = a.triggerConfig.daysBefore;
     form.elements.active.checked = Boolean(a.active);
     a.steps.forEach((s) => stepsEl.appendChild(stepRow(s)));
@@ -254,6 +265,8 @@ async function openBuilder(a, preset = null) {
 
 function syncTriggerFields() {
   document.getElementById('form-filter-field').hidden =
+    form.elements.triggerType.value !== 'form.submitted';
+  document.getElementById('guide-status-field').hidden =
     form.elements.triggerType.value !== 'form.submitted';
   const days = form.elements.triggerType.value === 'booking.departing';
   document.getElementById('days-field').hidden = !days;
