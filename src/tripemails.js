@@ -487,7 +487,7 @@ async function settle(env, row, status, note, sentAt = null) {
 async function openPayment(env, row) {
   const wanted = row.kind.startsWith('deposit') ? 'deposit' : 'final';
   const { results } = await env.DB.prepare(
-    `SELECT amount_cents, due_date FROM booking_payments
+    `SELECT amount_cents, due_date, due_date AS show_date FROM booking_payments
       WHERE booking_id = ? AND user_id = ? AND kind = ? AND payment_class = 'hard'
         AND paid_date IS NULL AND due_date IS NOT NULL
       ORDER BY due_date ASC LIMIT 1`
