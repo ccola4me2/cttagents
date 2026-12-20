@@ -12462,6 +12462,20 @@ async function main() {
     await rule('where somebody lives',
       [{ key: 'in_state', text: 'Nowhereshire' }], 'Where', 'Quote');
 
+    // The two rules that find a guide lead who said the cruise is booked. One lead is waiting on the
+    // congratulations step, a second is a plain request, and the rule must pick out only the first.
+    const wait = await call(advisor, 'POST', '/api/leads', {
+      name: `Congrats ${stamp}`, email: `congrats-${stamp}@example.com`,
+      stage: 'new', nextStep: `Say congratulations ${stamp}`,
+    });
+    check(wait.status === 200 || wait.status === 201, 'a lead waiting on a congratulations step',
+      `status ${wait.status}`);
+    await rule('a lead is found by the step it is waiting on',
+      [{ key: 'next_step_is', text: `Say congratulations ${stamp}` }], 'Congrats', 'Quote');
+    const noGuide = await namesFor([{ key: 'guide_booked' }]);
+    check(!noGuide.includes(`Congrats ${stamp}`) && !noGuide.includes(`Quote ${stamp}`),
+      'the guide-booked rule does not find somebody who never answered the guide', `found ${noGuide.length}`);
+
     // Rules combine with AND, which is what "and" means when somebody says
     // "everyone with a passport running out who came from a referral".
     const both = await namesFor([{ key: 'passport_expiring', n: 180 },

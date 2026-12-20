@@ -120,6 +120,19 @@ export const RULES = [
     sql: (n, text) => `c.source LIKE '%${text}%'`,
   },
   {
+    key: 'guide_booked',
+    label: 'Said in the guide they have booked',
+    hint: 'Used the free guide and answered that the cruise is already booked. The list for a congratulations note.',
+    sql: () => `c.lead_guide_status = 'booked'`,
+  },
+  {
+    key: 'next_step_is',
+    label: 'Lead whose next step is',
+    hint: 'Whoever is waiting on the same step on the Leads board, such as "Say congratulations". It clears when the step is done.',
+    text: { label: 'next step', value: '' },
+    sql: (n, text) => `c.lead_next_step LIKE '%${text}%'`,
+  },
+  {
     key: 'in_state',
     label: 'Lives in',
     hint: 'For anything local: a ship in their port, an evening at the office.',
