@@ -46,6 +46,11 @@ const SUB_ACCOUNTS = {
     ['fare', 'Fare or cabin'], ['air', 'Air'], ['hotel', 'Hotel'], ['meals', 'Meals'], ['ground', 'Ground transport'],
     ['tours', 'Tours and excursions'], ['fees', 'Fees and taxes'], ['other', 'Other'],
   ],
+  groups: [
+    ['fare', 'Fare or cabin'], ['air', 'Air'], ['hotel', 'Hotel'], ['meals', 'Meals'], ['ground', 'Ground transport'],
+    ['tours', 'Tours and excursions'], ['events', 'Group parties and events'], ['gifts', 'Gifts and amenities'],
+    ['fees', 'Fees and taxes'], ['other', 'Other'],
+  ],
   tradeshow: [
     ['registration', 'Registration'], ['air', 'Air'], ['hotel', 'Hotel'], ['meals', 'Meals'], ['ground', 'Ground transport'],
     ['booth', 'Booth and materials'], ['other', 'Other'],
@@ -71,6 +76,7 @@ export const EXPENSE_CATEGORIES = [
   { key: 'software', label: 'Software and subscriptions' },
   { key: 'phone', label: 'Phone and internet' },
   { key: 'fam', label: 'FAM trips' },
+  { key: 'groups', label: 'Group cruises' },
   { key: 'tradeshow', label: 'Trade shows and conferences' },
   { key: 'meetings', label: 'Meetings' },
   { key: 'meals', label: 'Meals' },
@@ -112,9 +118,10 @@ const CHANNEL_IDS = MARKETING_CHANNELS.map((k) => k.id);
 
 export const TRIP_KINDS = [
   { key: 'fam', label: 'FAM trip' },
+  { key: 'group', label: 'Group cruise' },
   { key: 'conference', label: 'Trade show or conference' },
   { key: 'training', label: 'Training' },
-  { key: 'client', label: 'Client or group trip' },
+  { key: 'client', label: 'Client trip' },
   { key: 'other', label: 'Other' },
 ];
 const TRIP_KIND_KEYS = TRIP_KINDS.map((k) => k.key);

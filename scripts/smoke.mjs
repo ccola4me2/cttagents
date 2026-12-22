@@ -14672,6 +14672,9 @@ async function main() {
       && !(cats.find((c) => c.key === 'marketing')?.subs || []).some((x) => x.key === 'web'),
       'FAM trips, marketing and software list their sub-accounts, with the website under software', JSON.stringify(fam?.subs));
     check(!(cats.find((c) => c.key === 'other')?.subs || []).length, 'a category with none lists none');
+    const groupCat = cats.find((c) => c.key === 'groups');
+    check(groupCat?.label === 'Group cruises' && ['meals', 'events'].every((k) => (groupCat.subs || []).some((x) => x.key === k)),
+      'group cruises are a category of their own, with meals and group parties under it', JSON.stringify(groupCat));
 
     const hotel = await call(advisor, 'POST', '/api/books/expenses', { spentOn: isoDay(-1), amount: '120.00', category: 'fam', subcategory: 'hotel', vendor: mark });
     cleanup('the hotel expense', () => call(advisor, 'DELETE', `/api/books/expenses/${hotel.data?.id}`));

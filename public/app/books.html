@@ -433,11 +433,13 @@ function tripDetail() {
 function tripsTab() {
   if (openTrip && tripData) return tripDetail();
   const fam = d.trips.filter((t) => t.kind === 'fam');
-  const rest = d.trips.filter((t) => t.kind !== 'fam');
-  const none = '<div class="empty">No trips yet. Name a FAM trip, a trade show or a client trip above, then choose it when you add an expense or a drive, and what it cost adds up here.</div>';
+  const groups = d.trips.filter((t) => t.kind === 'group');
+  const rest = d.trips.filter((t) => t.kind !== 'fam' && t.kind !== 'group');
+  const none = '<div class="empty">No trips yet. Name a FAM trip, a group cruise, a trade show or a client trip above, then choose it when you add an expense or a drive, and what it cost adds up here.</div>';
   return `${tripForm()}
     ${fam.length ? `<section class="card" style="margin-bottom:1.2rem;"><div class="card-head"><h2>FAM trips</h2></div>${tripRows(fam)}</section>` : ''}
-    ${rest.length ? `<section class="card" style="margin-bottom:1.2rem;"><div class="card-head"><h2>${fam.length ? 'Other trips' : 'Trips'}</h2></div>${tripRows(rest)}</section>` : ''}
+    ${groups.length ? `<section class="card" style="margin-bottom:1.2rem;"><div class="card-head"><h2>Group cruises</h2></div>${tripRows(groups)}</section>` : ''}
+    ${rest.length ? `<section class="card" style="margin-bottom:1.2rem;"><div class="card-head"><h2>${fam.length || groups.length ? 'Other trips' : 'Trips'}</h2></div>${tripRows(rest)}</section>` : ''}
     ${d.trips.length ? '' : none}`;
 }
 

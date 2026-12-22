@@ -107,6 +107,8 @@ is('the channel is never guessed from a receipt', /found\.channel/.test(PAGE), f
 const LEDGER = readFileSync(new URL('../src/ledger.js', import.meta.url), 'utf8');
 const listOf = (category) => { const at = LEDGER.indexOf(`  ${category}: [`); return at < 0 ? '' : LEDGER.slice(at, LEDGER.indexOf('],\n', at)); };
 is('FAM trips can be sorted into hotel and meals', /\['hotel', 'Hotel'\]/.test(listOf('fam')) && /\['meals', 'Meals'\]/.test(listOf('fam')), true);
+is('group cruises can be sorted into meals and events', /\['meals', 'Meals'\]/.test(listOf('groups')) && /\['events', /.test(listOf('groups')), true);
+is('group cruises are a category and a kind of trip', /key: 'groups', label: 'Group cruises'/.test(LEDGER) && /key: 'group', label: 'Group cruise'/.test(LEDGER), true);
 is('marketing can be sorted into the ads, and the website is software, not marketing', /\['ads', /.test(listOf('marketing')) && !/\['web', /.test(listOf('marketing')) && /\['website', /.test(listOf('software')), true);
 is('a sub-account is kept only when it is on its own category\'s list', /subKeys\.includes\(String\(body\.subcategory\)\)/.test(LEDGER), true);
 is('a save that does not mention it keeps it, unless the category changed', (LEDGER.match(/subcategory = CASE WHEN \? = 1 THEN \? WHEN category = \? THEN subcategory ELSE NULL END/g) || []).length, 2);
