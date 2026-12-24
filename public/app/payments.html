@@ -99,7 +99,7 @@
 
 <script type="module">
 import { api, mountShell, esc, money, dateFmt, daysUntil, showError, onSubmit,
-         mountScopePicker, advisorParam, askCancelReason } from '/js/app.js';
+         mountScopePicker, advisorParam, askCancelReason, columnSort, filedAs } from '/js/app.js';
 const ME = (await mountShell()).id;
 
 const panel = document.getElementById('panel');
@@ -122,6 +122,9 @@ let payClass = CLASSES.includes(opened.get('class')) ? opened.get('class') : '';
 let editingId = null;
 let data = null;
 let bookings = [];
+// The two tables on this page, each sorted by whichever of its headings was pressed.
+const paySort = columnSort('payments.sort', () => render(data));
+const balanceSort = columnSort('balances.sort', () => render(data));
 
 const KIND_LABEL = { deposit: 'Deposit', installment: 'Part payment', final: 'Final balance', refund: 'Refund' };
 const PAY_TYPE = {
@@ -238,9 +241,18 @@ function render(d) {
     ${d.truncated ? `<div class="notice notice-warn">Showing the first ${d.cap} only.
       Search to narrow it down; filtering what is on screen will not reach the rest.</div>` : ''}
     <div class="table-wrap"><table>
-      <thead><tr><th>Client</th>${showAdvisor ? '<th>Advisor</th>' : ''}<th>Trip</th><th>Type</th>
-        <th>Status</th><th class="num">Amount</th><th></th></tr></thead>
-      <tbody>${rowsFor(d).map((p) => {
+      <thead><tr>${paySort.th('client', 'Client')}${showAdvisor ? paySort.th('advisor', 'Advisor') : ''}${
+        paySort.th('trip', 'Trip')}${paySort.th('type', 'Type')}${paySort.th('status', 'Status')}${
+        paySort.th('amount', 'Amount', { num: true, first: 'desc' })}<th></th></tr></thead>
+      <tbody>${paySort.rows(rowsFor(d), {
+        client: (p) => filedAs(p.client_name),
+        advisor: (p) => p.advisor_name,
+        trip: (p) => p.product_name || p.supplier,
+        type: (p) => `${p.payment_class} ${KIND_LABEL[p.kind] || p.kind}`,
+        // The date under the badge: posted for one that is, due for one that is not.
+        status: (p) => p.paid_date || p.due_date,
+        amount: (p) => Number(p.amount_cents || 0),
+      }).map((p) => {
         const st = statusOf(p, d.today);
         // Mine, or anybody's in my agency if I own it. This read "mine" alone
         // until owners were given the whole agency to work on, which left the
@@ -283,6 +295,7 @@ function render(d) {
         </tr>`;
       }).join('')}</tbody></table></div>`;
 
+    paySort.wire(panel);
     panel.querySelectorAll('[data-paid]').forEach((b) => b.addEventListener('click', async () => {
       b.disabled = true;
       try {
@@ -332,9 +345,16 @@ function render(d) {
   // typing each row by hand.
   balancesEl.innerHTML = d.balances.length
     ? `<div class="table-wrap"><table>
-        <thead><tr><th>Reservation</th><th class="num">Trip cost</th><th class="num">Posted</th>
-          <th class="num">Scheduled</th><th class="num">Not scheduled</th><th></th></tr></thead>
-        <tbody>${d.balances.map((b) => `<tr>
+        <thead><tr>${balanceSort.th('client', 'Reservation')}${
+          [['cost', 'Trip cost'], ['posted', 'Posted'], ['scheduled', 'Scheduled'], ['unscheduled', 'Not scheduled']]
+            .map(([col, label]) => balanceSort.th(col, label, { num: true, first: 'desc' })).join('')}<th></th></tr></thead>
+        <tbody>${balanceSort.rows(d.balances, {
+          client: (b) => filedAs(b.client_name),
+          cost: (b) => Number(b.gross_cents || 0),
+          posted: (b) => Number(b.paid_cents || 0),
+          scheduled: (b) => Number(b.scheduled_cents || 0),
+          unscheduled: (b) => Number(b.unscheduled_cents || 0),
+        }).map((b) => `<tr>
           <td><a class="row-link name" href="/app/reservation?id=${esc(encodeURIComponent(b.id))}"
               >${esc(b.client_name)}</a>
             <div class="muted">${esc([b.product_name || b.supplier, b.depart_date ? dateFmt(b.depart_date) : ''].filter(Boolean).join('  ·  '))}</div></td>
@@ -348,6 +368,7 @@ function render(d) {
         </tr>`).join('')}</tbody></table></div>`
     : '<div class="empty"><p>No active reservations yet.</p></div>';
 
+  balanceSort.wire(balancesEl);
   balancesEl.querySelectorAll('[data-gen]').forEach((b) => b.addEventListener('click', async () => {
     b.disabled = true;
     try {

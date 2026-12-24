@@ -102,7 +102,7 @@
 </div>
 
 <script type="module">
-import { api, mountShell, esc, money, dateFmt, showError, mountScopePicker, advisorParam } from '/js/app.js';
+import { api, mountShell, esc, money, dateFmt, showError, mountScopePicker, advisorParam, columnSort, filedAs } from '/js/app.js';
 const ME = (await mountShell()).id;
 
 const err = document.getElementById('err');
@@ -133,6 +133,7 @@ const payOptions = (r) => ((d && d.payDates) || []).map((x) => `<option value="$
 const mayTouch = (r) => Boolean(d && d.mayPay) && (r.user_id === ME || Boolean(d.scope && d.scope.canPick));
 let payouts = [];
 const chosen = new Set();
+const order = columnSort('commissions.sort', () => render());
 // Which row has its "record what arrived" line open. One at a time: this is
 // entering a figure off a remittance, not filling in a table.
 let recording = null;
@@ -262,12 +263,30 @@ function render() {
   const agencyCol = rows.length > 0 && rows[0].agency_received_cents !== undefined;
   document.getElementById('rows').innerHTML = rows.length
     ? `<div class="table-wrap"><table>
-        <thead><tr><th style="width:2rem;"></th><th>Client</th><th>Vendor</th><th>Home</th>
-          <th>Settlement</th><th class="num">Expected</th><th class="num">Received</th>
-          <th class="num">Still out</th><th class="num">Difference</th>
-          ${agencyCol ? '<th class="num">Taken</th>' : ''}<th class="num">Paid out</th>
-          <th class="num">To be paid</th><th></th></tr></thead>
-        <tbody>${rows.map((r) => `<tr>
+        <thead><tr><th style="width:2rem;"></th>${order.th('client', 'Client')}${order.th('vendor', 'Vendor')}${
+          order.th('home', 'Home')}${order.th('settlement', 'Settlement')}${
+          order.th('expected', 'Expected', { num: true, first: 'desc' })}${
+          order.th('received', 'Received', { num: true, first: 'desc' })}${
+          order.th('out', 'Still out', { num: true, first: 'desc' })}${
+          // Smallest first, so the trips paid furthest short are at the top.
+          order.th('difference', 'Difference', { num: true })}${
+          agencyCol ? order.th('taken', 'Taken', { num: true, first: 'desc' }) : ''}${
+          order.th('paid', 'Paid out', { num: true, first: 'desc' })}${
+          order.th('due', 'To be paid', { num: true, first: 'desc' })}<th></th></tr></thead>
+        <tbody>${order.rows(rows, {
+          client: (r) => filedAs(r.client_name),
+          vendor: (r) => r.supplier,
+          home: (r) => r.back,
+          settlement: (r) => settleOf(r).label,
+          expected: (r) => Number(r.commission_cents || 0),
+          // A cell that reads "-" is a blank, so it goes to the bottom.
+          received: (r) => r.received_cents || null,
+          out: (r) => r.outstanding_cents || null,
+          difference: (r) => r.variance_cents || null,
+          taken: (r) => Number(r.agency_received_cents || 0),
+          paid: (r) => Number(r.paid_out_cents || 0),
+          due: (r) => ((r.due_cents || 0) > 0 ? r.due_cents : null),
+        }).map((r) => `<tr>
           <td>${mayTouch(r)
             ? `<input type="checkbox" data-pick="${esc(r.id)}"${chosen.has(r.id) ? ' checked' : ''}
                  aria-label="Select ${esc(r.client_name)}">`
@@ -330,6 +349,8 @@ function render() {
               rest showing as owed, which is the point.</p>
           </td></tr>` : ''}`).join('')}</tbody></table></div>`
     : '<div class="empty"><h3>Nothing here</h3><p>No commission in this state.</p></div>';
+
+  order.wire(document.getElementById('rows'));
 
   document.querySelectorAll('[data-pick]').forEach((box) => {
     box.addEventListener('change', () => {

@@ -1903,3 +1903,60 @@ export async function pictureForReading(file) {
     }
   });
 }
+
+/** A name as it is filed: the last word first, then the whole of it. */
+export const filedAs = (name) => {
+  const whole = String(name || '').trim();
+  return whole ? `${whole.split(/\s+/).pop()} ${whole}` : '';
+};
+
+/**
+ * Column sorting for a table the page already holds.
+ *
+ * A heading is pressed once to sort that column the way it is most often wanted, again for the other way
+ * round, and a third time to put the list back as it came. Blanks stay at the bottom both ways. The choice
+ * is remembered in this browser under `key`.
+ */
+export function columnSort(key, redraw) {
+  let sort = {};
+  try { sort = JSON.parse(localStorage.getItem(key) || 'null') || {}; } catch { /* as it came is fine */ }
+  const blank = (v) => v === null || v === undefined || v === '';
+  return {
+    /** A heading cell. `first` is the way the first press sorts: 'desc' where the biggest matters most. */
+    th(col, label, { num = false, first = 'asc' } = {}) {
+      const on = sort.col === col;
+      return `<th${num ? ' class="num"' : ''} aria-sort="${on ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}">
+        <button type="button" class="th-sort" data-sort="${col}" data-first="${first}">${label}<span class="caret"
+          aria-hidden="true">${on ? (sort.dir === 'asc' ? '&#9650;' : '&#9660;') : ''}</span></button></th>`;
+    },
+    /** The rows in the chosen order. `values` says, for each column, what a row is sorted on. */
+    rows(list, values) {
+      if (!sort.col || !Object.hasOwn(values, sort.col)) return list;
+      const value = values[sort.col];
+      const way = sort.dir === 'desc' ? -1 : 1;
+      return [...list].sort((a, b) => {
+        const x = value(a);
+        const y = value(b);
+        if (blank(x) || blank(y)) return blank(x) - blank(y);
+        return way * (typeof x === 'number' && typeof y === 'number' ? x - y
+          : String(x).localeCompare(String(y), undefined, { numeric: true, sensitivity: 'base' }));
+      });
+    },
+    /** Listens to the headings just drawn inside `root`. */
+    wire(root) {
+      root.querySelectorAll('[data-sort]').forEach((btn) => btn.addEventListener('click', () => {
+        const { sort: col, first } = btn.dataset;
+        if (sort.col !== col) sort = { col, dir: first };
+        else if (sort.dir === first) sort = { col, dir: first === 'asc' ? 'desc' : 'asc' };
+        else sort = {};
+        try { localStorage.setItem(key, JSON.stringify(sort)); } catch { /* private window */ }
+        // The table is drawn afresh, so put it back where it was: scrolled across, with the heading in hand.
+        const across = btn.closest('.table-wrap')?.scrollLeft || 0;
+        redraw();
+        const wrap = root.querySelector('.table-wrap');
+        if (wrap) wrap.scrollLeft = across;
+        root.querySelector(`[data-sort="${col}"]`)?.focus({ preventScroll: true });
+      }));
+    },
+  };
+}
