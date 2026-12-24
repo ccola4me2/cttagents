@@ -2452,6 +2452,8 @@ function render() {
   // The deposit posted and no balance ever scheduled leaves no unpaid row, which is not the same as nothing owed.
   const balanceOpen = !unscheduled && !owing.length && Number(d.money.unscheduledCents || 0) > 0;
   const settled = !unscheduled && !owing.length && !balanceOpen;
+  // A cancelled trip has no deadline left: nothing on it counts down or turns red.
+  const cancelled = b.status === 'cancelled';
 
   // Why a cancelled reservation was cancelled, above the money, where the status is read.
   let cancelNote = document.getElementById('cancel-note');
@@ -2460,7 +2462,7 @@ function render() {
     cancelNote.id = 'cancel-note';
     document.getElementById('money').parentNode.insertBefore(cancelNote, document.getElementById('money'));
   }
-  cancelNote.innerHTML = b.status === 'cancelled'
+  cancelNote.innerHTML = cancelled
     ? `<div class="notice notice-warn" style="margin-bottom:1rem;"><strong>Cancelled${d.cancellation && d.cancellation.at ? ` on ${esc(dateFmt(new Date(d.cancellation.at * 1000).toISOString().slice(0, 10)))}` : ''}.</strong>
         ${d.cancellation && d.cancellation.reason ? `Reason: ${esc(d.cancellation.reason)}` : 'No reason was recorded.'}
         ${d.editable === false ? '' : ` <button class="btn btn-sm" type="button" id="cancel-why">${d.cancellation && d.cancellation.reason ? 'Change the reason' : 'Add the reason'}</button>`}</div>`
@@ -2487,10 +2489,12 @@ function render() {
       <p class="meta">Nothing will chase what is not on the schedule</p></div>
     <div class="stat"><p class="label">Final payment</p>
       <p class="value" style="font-size:1.1rem;${
-        !settled && !unscheduled && left !== null && left < 14 ? 'color:var(--red-600);' : ''}">${
+        !cancelled && !settled && !unscheduled && left !== null && left < 14 ? 'color:var(--red-600);' : ''}">${
         settled ? 'Paid in full'
           : b.final_payment_due ? esc(short(b.final_payment_due)) : 'none set'}</p>
-      <p class="meta">${settled
+      <p class="meta">${cancelled
+        ? 'cancelled, nothing to chase'
+        : settled
         ? (b.final_payment_due
           ? `nothing owing, due ${esc(short(b.final_payment_due))}`
           : 'nothing owing')
@@ -2568,10 +2572,12 @@ function render() {
           const days = daysUntil(p.due_date);
           const hard = p.payment_class === 'hard';
           const tone = p.paid_date ? 'badge-green'
+            : cancelled ? 'badge-navy'
             : days === null ? 'badge-navy'
             : days < 0 ? 'badge-red' : hard && days <= 14 ? 'badge-red'
             : days <= 14 ? 'badge-amber' : 'badge-navy';
           const label = p.paid_date ? `posted ${short(p.paid_date)}`
+            : cancelled ? 'cancelled'
             : days === null ? 'no date'
             : days < 0 ? (hard ? 'passed' : 'reminder passed')
             : hard ? `cancels in ${days}d` : `chase in ${days}d`;
@@ -2583,7 +2589,7 @@ function render() {
               ${(() => {
                 // The chase date, on the line it belongs to rather than on a
                 // line of its own pretending to be more money.
-                if (!hard || p.paid_date) return '';
+                if (!hard || p.paid_date || cancelled) return '';
                 const r = reminderFor(p.kind);
                 if (!r || !r.due_date) return '';
                 const rd = daysUntil(r.due_date);

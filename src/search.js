@@ -74,7 +74,7 @@ export async function handleSearch(request, env) {
       `SELECT p.id, p.kind, p.payment_class, p.amount_cents, p.due_date, p.paid_date,
               b.client_name, b.supplier
          FROM booking_payments p JOIN bookings b ON b.id = p.booking_id
-        WHERE ${paymentScope.sql} AND p.paid_date IS NULL
+        WHERE ${paymentScope.sql} AND p.paid_date IS NULL AND b.status != 'cancelled'
           AND (b.client_name LIKE ? ESCAPE '\\' OR b.supplier LIKE ? ESCAPE '\\'
                OR b.confirmation_number LIKE ? ESCAPE '\\')
         ORDER BY p.due_date ASC LIMIT ?`

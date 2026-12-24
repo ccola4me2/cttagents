@@ -2794,6 +2794,17 @@ async function main() {
       'and the reason it was cancelled is kept with it', JSON.stringify(delRecord.data?.cancellation));
     check(delAfter.data?.booking?.gross_cents === 200000,
       'with the money still on the record', delAfter.data?.booking?.gross_cents);
+
+    // The list as it opens leaves cancelled trips out, and asking for them still finds them.
+    const openOnly = await call(advisor, 'GET', `/api/bookings?status=open&q=${encodeURIComponent(`Doomed Trip ${stamp}`)}`);
+    check(openOnly.status === 200 && !(openOnly.data?.bookings || []).some((b) => b.id === doomedId),
+      'a cancelled trip is not in the open reservations', `status ${openOnly.status}`);
+    const offList = await call(advisor, 'GET', `/api/bookings?status=cancelled&q=${encodeURIComponent(`Doomed Trip ${stamp}`)}`);
+    check((offList.data?.bookings || []).some((b) => b.id === doomedId),
+      'and is there when cancelled ones are asked for', `status ${offList.status}`);
+    const owedAfter = await call(advisor, 'GET', `/api/payments?state=outstanding&q=${encodeURIComponent(`Doomed Trip ${stamp}`)}`);
+    check(owedAfter.status === 200 && !(owedAfter.data?.payments || []).some((x) => x.booking_id === doomedId),
+      'and nothing on it is still waiting to be paid', `status ${owedAfter.status}`);
     const whyLater = await call(advisor, 'POST', `/api/bookings/${doomedId}/cancel-reason`,
       { cancelReason: 'Cancelled and rebooked at a better price' });
     check(whyLater.status === 200, 'the reason can be changed afterwards', `status ${whyLater.status} ${whyLater.raw}`);

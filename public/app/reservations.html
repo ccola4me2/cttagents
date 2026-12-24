@@ -27,7 +27,8 @@
       <div class="toolbar">
         <input id="search" type="search" placeholder="Client, vendor, conf #" style="min-width:250px;">
         <select id="status-filter" aria-label="Status">
-          <option value="">All statuses</option>
+          <option value="">All except cancelled</option>
+          <option value="all">All statuses</option>
           <option value="quoted">Quoted</option>
           <option value="booked">Booked</option>
           <option value="travelled">Travelled</option>
@@ -233,7 +234,7 @@ function render(bookings, stats, scope, d = {}) {
   cache = bookings;
   // The counts beside the choices, so the filter says what is behind each one. The
   // totals are the whole book, not what is on screen, so they do not move as it is filtered.
-  const counts = { '': stats.total, quoted: stats.quoted, booked: stats.booked,
+  const counts = { '': stats.total - (stats.cancelled || 0), all: stats.total, quoted: stats.quoted, booked: stats.booked,
     travelled: stats.travelled || 0, cancelled: stats.cancelled || 0 };
   for (const o of statusFilter.options) {
     const name = o.dataset.name || (o.dataset.name = o.textContent);
@@ -253,7 +254,9 @@ function render(bookings, stats, scope, d = {}) {
   if (!bookings.length) {
     panel.innerHTML = filtersOn()
       ? '<div class="empty"><h3>No reservation matches that</h3><p>Loosen a filter, or clear them to see everything.</p></div>'
-      : '<div class="empty"><h3>No reservations yet</h3><p>Add one to start tracking payment dates and commission.</p></div>';
+      : stats.total
+        ? '<div class="empty"><h3>Nothing open</h3><p>Every reservation here is cancelled. Choose Cancelled in the status box to see them.</p></div>'
+        : '<div class="empty"><h3>No reservations yet</h3><p>Add one to start tracking payment dates and commission.</p></div>';
     return;
   }
 
@@ -304,7 +307,10 @@ function render(bookings, stats, scope, d = {}) {
           <div class="muted">${esc(b.destination || '')}</div></td>
         <td>${b.depart_date ? esc(dateFmt(b.depart_date)) : '<span class="muted">-</span>'}
           <div class="muted">${b.return_date ? 'back ' + esc(dateFmt(b.return_date)) : ''}</div></td>
-        <td>${b.final_payment_due || settled || balanceOpen
+        <td>${b.status === 'cancelled'
+            // Nothing counts down on a trip that is already cancelled.
+            ? (b.final_payment_due ? `<span class="muted">${esc(dateFmt(b.final_payment_due))}</span>` : '<span class="muted">-</span>')
+            : b.final_payment_due || settled || balanceOpen
             ? `${b.final_payment_due ? esc(dateFmt(b.final_payment_due)) : ''}<div><span class="badge ${balanceOpen ? 'badge-amber' : tone}">${
                 settled ? 'paid in full'
                   : balanceOpen ? 'balance not scheduled'
@@ -340,7 +346,10 @@ function render(bookings, stats, scope, d = {}) {
 function filterParams() {
   const params = new URLSearchParams();
   if (search.value.trim()) params.set('q', search.value.trim());
-  if (statusFilter.value) params.set('status', statusFilter.value);
+  // Left alone, the list leaves cancelled trips out. A search looks through them too, because somebody
+  // typing a name or a confirmation number is after that record whatever became of it.
+  if (statusFilter.value === '') { if (!search.value.trim()) params.set('status', 'open'); }
+  else if (statusFilter.value !== 'all') params.set('status', statusFilter.value);
   if (payFilter.value) params.set('pay', payFilter.value);
   if (supplierFilter.value) params.set('supplier', supplierFilter.value);
   if (fromFilter.value) params.set('from', fromFilter.value);

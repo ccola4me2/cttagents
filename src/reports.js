@@ -507,7 +507,9 @@ async function noticesFor(env, user, scope) {
       `SELECT COUNT(*) AS n FROM booking_payments p
         WHERE ${db.scopeWhere(scope, 'p.user_id').sql}
           AND p.paid_date IS NULL AND p.payment_class = 'hard'
-          AND p.due_date IS NOT NULL AND p.due_date < ?`
+          AND p.due_date IS NOT NULL AND p.due_date < ?
+          AND NOT EXISTS (SELECT 1 FROM bookings x
+                WHERE x.id = p.booking_id AND x.user_id = p.user_id AND x.status = 'cancelled')`
     ).bind(...db.scopeWhere(scope, 'p.user_id').binds, isoDay(0)).first().catch(() => null),
   ]);
 
