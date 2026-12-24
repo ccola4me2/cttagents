@@ -787,7 +787,10 @@ export async function renderTripPage(request, env, code) {
   // $9,480 with a schedule attached to it, asserting an answer to the question
   // being asked.
   const booked = b.status === 'booked' || b.status === 'travelled';
-  const choosing = Boolean(b.options_open) && trip.options.length > 0;
+  // A cancelled trip asks the client for nothing: no price to accept, no deposit, no balance.
+  const cancelled = b.status === 'cancelled';
+  const posted = cancelled ? trip.payments.filter((p) => p.paid_date) : [];
+  const choosing = !cancelled && Boolean(b.options_open) && trip.options.length > 0;
   const today = new Date().toISOString().slice(0, 10);
 
   // Once they are back, and not a day before. Asking somebody how their holiday
@@ -847,6 +850,17 @@ export async function renderTripPage(request, env, code) {
 
     ${advisorStrip(b, advisor)}
 
+    ${cancelled ? `<section class="card pad">
+      <h2>This trip was cancelled</h2>
+      <p>No payment is due. If you have a question about it, ${esc(advisor)} can help.</p>
+      ${posted.length ? `<table class="sched">
+        <thead><tr><th>Already recorded</th><th>Date</th><th class="r">Amount</th></tr></thead>
+        <tbody>${posted.map((p) => `<tr>
+          <td>${esc(PAYMENT_WORD[p.kind] || 'Payment')}</td>
+          <td>${esc(shortDate(p.paid_date))}</td>
+          <td class="r">${esc(money(p.amount_cents))}</td></tr>`).join('')}</tbody></table>` : ''}
+    </section>` : ''}
+
     ${facts.length ? `<section class="card">
       <dl class="facts">${facts.map(([k, v]) => `<div>
         <dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
@@ -873,7 +887,7 @@ export async function renderTripPage(request, env, code) {
       </li>`).join('')}</ul>
     </section>` : ''}
 
-    ${choosing ? '' : optionsBlock(trip, advisor)}
+    ${choosing || cancelled ? '' : optionsBlock(trip, advisor)}
 
     ${booked && (total || trip.payments.length) ? `<section class="card pad">
       <h2>What it costs</h2>
@@ -906,7 +920,7 @@ export async function renderTripPage(request, env, code) {
         so this is where to look for what has been paid and what is still outstanding.</p>
     </section>` : ''}
 
-    ${!booked && !choosing && total ? `<section class="card pad">
+    ${!booked && !cancelled && !choosing && total ? `<section class="card pad">
       <h2>What it costs</h2>
       ${quoteLines.length ? `<table class="sched"><tbody>${quoteLines.map((l) => `<tr>
           <td>${esc(l.label)}</td>
@@ -1086,7 +1100,8 @@ const dayGap = (from, to) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.pa
 /** The few facts a client wants at a glance, under the trip's name: how long, how many, and how long until. */
 function heroChips(b, nn, guests, today) {
   const chips = [];
-  if (b.depart_date) {
+  if (b.status === 'cancelled') chips.push('<span class="chip go">Cancelled</span>');
+  else if (b.depart_date) {
     const gap = dayGap(today, b.depart_date);
     if (gap > 0) chips.push(`<span class="chip go">${gap} ${gap === 1 ? 'day' : 'days'} to go</span>`);
     else if (b.return_date && today <= b.return_date) chips.push('<span class="chip go">You are on your trip</span>');

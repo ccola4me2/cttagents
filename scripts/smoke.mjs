@@ -2805,6 +2805,12 @@ async function main() {
     const owedAfter = await call(advisor, 'GET', `/api/payments?state=outstanding&q=${encodeURIComponent(`Doomed Trip ${stamp}`)}`);
     check(owedAfter.status === 200 && !(owedAfter.data?.payments || []).some((x) => x.booking_id === doomedId),
       'and nothing on it is still waiting to be paid', `status ${owedAfter.status}`);
+    const offCode = (await call(advisor, 'POST', `/api/bookings/${doomedId}/share`, { on: true })).data?.code;
+    check(offCode, 'a cancelled trip can still be shared');
+    const offPage = await call(null, 'GET', `/t/${offCode}`);
+    check(String(offPage.raw || '').includes('No payment is due') && !String(offPage.raw || '').includes('Still to pay'),
+      "and the client's page says nothing is due", `status ${offPage.status}`);
+    await call(advisor, 'POST', `/api/bookings/${doomedId}/share`, { on: false });
     const whyLater = await call(advisor, 'POST', `/api/bookings/${doomedId}/cancel-reason`,
       { cancelReason: 'Cancelled and rebooked at a better price' });
     check(whyLater.status === 200, 'the reason can be changed afterwards', `status ${whyLater.status} ${whyLater.raw}`);

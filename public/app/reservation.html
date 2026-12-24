@@ -2483,17 +2483,18 @@ function render() {
     <div class="stat"><p class="label">Trip cost</p><p class="value">${money(b.gross_cents)}</p>
       <p class="meta"><span class="badge ${STATUS_TONE[b.status] || 'badge-navy'}">${esc(b.status)}</span></p></div>
     <div class="stat"><p class="label">Posted to vendor</p><p class="value">${money(d.money.paidCents)}</p>
-      <p class="meta">${money(d.money.scheduledCents)} still scheduled</p></div>
+      <p class="meta">${cancelled ? 'nothing more is due' : `${money(d.money.scheduledCents)} still scheduled`}</p></div>
     <div class="stat"><p class="label">Not yet scheduled</p>
-      <p class="value" style="${d.money.unscheduledCents ? 'color:var(--amber-600);' : ''}">${money(d.money.unscheduledCents)}</p>
-      <p class="meta">Nothing will chase what is not on the schedule</p></div>
+      <p class="value" style="${!cancelled && d.money.unscheduledCents ? 'color:var(--amber-600);' : ''}">${money(cancelled ? 0 : d.money.unscheduledCents)}</p>
+      <p class="meta">${cancelled ? 'cancelled, no payment due' : 'Nothing will chase what is not on the schedule'}</p></div>
     <div class="stat"><p class="label">Final payment</p>
       <p class="value" style="font-size:1.1rem;${
         !cancelled && !settled && !unscheduled && left !== null && left < 14 ? 'color:var(--red-600);' : ''}">${
-        settled ? 'Paid in full'
+        cancelled ? 'No payment due'
+          : settled ? 'Paid in full'
           : b.final_payment_due ? esc(short(b.final_payment_due)) : 'none set'}</p>
       <p class="meta">${cancelled
-        ? 'cancelled, nothing to chase'
+        ? 'this reservation is cancelled'
         : settled
         ? (b.final_payment_due
           ? `nothing owing, due ${esc(short(b.final_payment_due))}`
@@ -2606,8 +2607,9 @@ function render() {
                 p.credit_amount_cents < p.amount_cents
                   ? ' · ' + money(p.amount_cents - p.credit_amount_cents) + ' of this paid another way' : ''
               }</div>` : ''}</td>
-            <td class="num">${money(p.amount_cents)}</td>
-            <td class="num" style="white-space:nowrap;">${!p.paid_date && d.editable ? `
+            <td class="num">${cancelled && !p.paid_date
+              ? `<s class="muted">${money(p.amount_cents)}</s>` : money(p.amount_cents)}</td>
+            <td class="num" style="white-space:nowrap;">${!p.paid_date && !cancelled && d.editable ? `
               <button class="btn btn-ghost btn-sm" data-remind="${esc(p.id)}">Chase</button>
               <button class="btn btn-ghost btn-sm" data-paid="${esc(p.id)}">Mark posted</button>` : ''}
               ${d.editable ? `

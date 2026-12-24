@@ -643,6 +643,10 @@ async function shapeForBooking(env, owner, booking) {
     base.reason = 'Only trips get these emails: a cruise, hotel, resort, package, tour or rail. This one is part of a trip, or a policy, so it sends none.';
     return base;
   }
+  if (booking.status === 'cancelled') {
+    base.reason = 'This reservation is cancelled, so no more emails go out for it.';
+    return base;
+  }
   if (booking.status === 'quoted') {
     base.reason = 'The emails are planned once this is a booked reservation.';
     return base;

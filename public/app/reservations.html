@@ -308,8 +308,8 @@ function render(bookings, stats, scope, d = {}) {
         <td>${b.depart_date ? esc(dateFmt(b.depart_date)) : '<span class="muted">-</span>'}
           <div class="muted">${b.return_date ? 'back ' + esc(dateFmt(b.return_date)) : ''}</div></td>
         <td>${b.status === 'cancelled'
-            // Nothing counts down on a trip that is already cancelled.
-            ? (b.final_payment_due ? `<span class="muted">${esc(dateFmt(b.final_payment_due))}</span>` : '<span class="muted">-</span>')
+            // Nothing is due on a trip that is already cancelled, so no date and no countdown.
+            ? '<span class="muted">No payment due</span>'
             : b.final_payment_due || settled || balanceOpen
             ? `${b.final_payment_due ? esc(dateFmt(b.final_payment_due)) : ''}<div><span class="badge ${balanceOpen ? 'badge-amber' : tone}">${
                 settled ? 'paid in full'
