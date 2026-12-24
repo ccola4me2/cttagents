@@ -65,8 +65,8 @@ export async function handleExportReservations(request, env) {
   if (response) return response;
   const scoped = db.scopeWhere(db.scopeFor(env, user, request), 'b.user_id');
   // The same narrowing the list was showing, so the file is that list.
-  const more = db.bookingFilterSql(
-    db.parseBookingFilters(new URL(request.url).searchParams, STATUSES));
+  const asked = db.parseBookingFilters(new URL(request.url).searchParams, STATUSES);
+  const more = db.bookingFilterSql(asked);
   const { results } = await env.DB.prepare(
     `SELECT b.id, b.user_id, b.client_name, b.status, b.supplier, b.product_name, b.destination, b.cabin, b.cabin_category,
             b.confirmation_number, b.depart_date, b.return_date, b.deposit_due, b.final_payment_due, b.travellers,
@@ -74,7 +74,7 @@ export async function handleExportReservations(request, env) {
             COALESCE(NULLIF(TRIM(COALESCE(u.first_name,'') || ' ' || COALESCE(u.last_name,'')), ''), u.email) AS advisor_name
        FROM bookings b LEFT JOIN users u ON u.id = b.user_id
       WHERE ${[scoped.sql, ...more.where].join(' AND ')}
-      ORDER BY COALESCE(b.depart_date, '9999-12-31') ASC, b.created_at DESC
+      ORDER BY ${db.bookingOrderSql(asked)}
       LIMIT ?`
   ).bind(...scoped.binds, ...more.binds, EXPORT_CAP).all();
   // An advisor is not told commission has arrived until its pay date is near, in a download any more than on a screen.

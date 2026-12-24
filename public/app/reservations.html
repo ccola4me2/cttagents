@@ -217,6 +217,10 @@ const toFilter = document.getElementById('to-filter');
 const clearFilters = document.getElementById('clear-filters');
 const filterNote = document.getElementById('filter-note');
 let cache = [];
+// Which heading the list is sorted by. None means the last one made is first.
+let sort = (() => {
+  try { return JSON.parse(localStorage.getItem('reservations.sort') || 'null') || {}; } catch { return {}; }
+})();
 // Reservations ticked to become one trip, and the trips that already exist.
 const picked = new Set();
 let tripNames = new Map();
@@ -260,12 +264,18 @@ function render(bookings, stats, scope, d = {}) {
     return;
   }
 
+  const th = (key, label, cls = '') => `<th${cls ? ` class="${cls}"` : ''} aria-sort="${
+    sort.key === key ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}">
+    <button type="button" class="th-sort" data-sort="${key}"${
+      key === 'client' ? ' title="Sort by last name"' : ''}>${label}<span class="caret" aria-hidden="true">${
+      sort.key === key ? (sort.dir === 'asc' ? '&#9650;' : '&#9660;') : ''}</span></button></th>`;
+
   panel.innerHTML = `
     ${d.truncated ? `<div class="notice notice-warn">Showing the first ${d.cap} only.
       Search to narrow it down; filtering what is on screen will not reach the rest.</div>` : ''}<div class="table-wrap"><table>
-    <thead><tr><th style="width:1.5rem;"><input type="checkbox" id="pick-all" aria-label="Tick every reservation shown"></th><th>Client</th>${showAdvisor ? '<th>Advisor</th>' : ''}<th>Vendor</th><th>Conf #</th>
-      <th>Trip</th><th>Departing</th><th>Final payment</th>
-      <th class="num">Gross</th><th class="num">Commission</th><th></th></tr></thead>
+    <thead><tr><th style="width:1.5rem;"><input type="checkbox" id="pick-all" aria-label="Tick every reservation shown"></th>${th('client', 'Client')}${showAdvisor ? th('advisor', 'Advisor') : ''}${th('vendor', 'Vendor')}${th('conf', 'Conf #')}
+      ${th('trip', 'Trip')}${th('departing', 'Departing')}${th('final', 'Final payment')}
+      ${th('gross', 'Gross', 'num')}${th('commission', 'Commission', 'num')}<th></th></tr></thead>
     <tbody>${bookings.map((b) => {
       // The final payment is a cancellation deadline, not an invoice date.
       //
@@ -334,6 +344,20 @@ function render(bookings, stats, scope, d = {}) {
       </tr>`;
     }).join('')}</tbody></table></div>`;
 
+  panel.querySelectorAll('[data-sort]').forEach((btn) => btn.addEventListener('click', async () => {
+    const key = btn.dataset.sort;
+    // Biggest first for money, soonest or A to Z for the rest, then the other way round, then back to newest first.
+    const natural = key === 'gross' || key === 'commission' ? 'desc' : 'asc';
+    if (sort.key !== key) sort = { key, dir: natural };
+    else if (sort.dir === natural) sort = { key, dir: natural === 'asc' ? 'desc' : 'asc' };
+    else sort = {};
+    try { localStorage.setItem('reservations.sort', JSON.stringify(sort)); } catch { /* private window */ }
+    // Kept where it was on a narrow screen, so the heading just pressed is still under the finger.
+    const across = panel.querySelector('.table-wrap').scrollLeft;
+    await load({ quiet: true });
+    const wrap = panel.querySelector('.table-wrap');
+    if (wrap) wrap.scrollLeft = across;
+  }));
 }
 
 /**
@@ -354,6 +378,7 @@ function filterParams() {
   if (supplierFilter.value) params.set('supplier', supplierFilter.value);
   if (fromFilter.value) params.set('from', fromFilter.value);
   if (toFilter.value) params.set('to', toFilter.value);
+  if (sort.key) { params.set('sort', sort.key); params.set('dir', sort.dir); }
   if (params.has('pay')) {
     const t = new Date();
     params.set('today', `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`);
@@ -386,8 +411,9 @@ function drawFilters(shown, stats, d) {
   }
 }
 
-async function load() {
-  panel.innerHTML = '<p class="spinner">Loading reservations...</p>';
+async function load(how) {
+  // A change of order keeps the list on screen until the new one arrives.
+  if (!how?.quiet) panel.innerHTML = '<p class="spinner">Loading reservations...</p>';
   try {
     const params = filterParams();
     if (advisorParam()) params.set('advisor', new URLSearchParams(advisorParam()).get('advisor'));

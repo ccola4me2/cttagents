@@ -2805,6 +2805,19 @@ async function main() {
     const owedAfter = await call(advisor, 'GET', `/api/payments?state=outstanding&q=${encodeURIComponent(`Doomed Trip ${stamp}`)}`);
     check(owedAfter.status === 200 && !(owedAfter.data?.payments || []).some((x) => x.booking_id === doomedId),
       'and nothing on it is still waiting to be paid', `status ${owedAfter.status}`);
+    // The headings sort on the server, so the order covers the whole book and not only what is on screen.
+    const dearest = await call(advisor, 'GET', '/api/bookings?sort=gross&dir=desc');
+    const prices = (dearest.data?.bookings || []).map((b) => b.gross_cents).filter(Boolean);
+    check(dearest.status === 200 && prices.length > 1 && prices.every((v, i) => !i || prices[i - 1] >= v),
+      'reservations sort by what they cost', `status ${dearest.status} ${prices.slice(0, 5)}`);
+    for (const by of ['client', 'advisor', 'vendor', 'conf', 'trip', 'departing', 'final', 'commission']) {
+      const res = await call(advisor, 'GET', `/api/bookings?sort=${by}&dir=asc`);
+      check(res.status === 200 && (res.data?.bookings || []).length > 0, `and by the ${by} column`,
+        `status ${res.status} ${res.raw?.slice(0, 200)}`);
+    }
+    const nonsense = await call(advisor, 'GET', '/api/bookings?sort=password_hash');
+    check(nonsense.status === 200, 'a column that is not offered is ignored', `status ${nonsense.status}`);
+
     const offCode = (await call(advisor, 'POST', `/api/bookings/${doomedId}/share`, { on: true })).data?.code;
     check(offCode, 'a cancelled trip can still be shared');
     const offPage = await call(null, 'GET', `/t/${offCode}`);

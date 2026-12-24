@@ -698,6 +698,35 @@ export const PAY_FILTERS = ['owing', 'due30', 'past', 'unscheduled', 'paid'];
 
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 
+// The last word of the client's name, so a list sorted by client reads the way a filing cabinet does.
+const LAST_NAME = `SUBSTR(TRIM(b.client_name),
+  LENGTH(RTRIM(TRIM(b.client_name), REPLACE(TRIM(b.client_name), ' ', ''))) + 1)`;
+
+// The headings the reservations list can be sorted by. Fixed fragments chosen by name, so a request cannot
+// write its own SQL. Each sorts what the column shows: a cell reading "-" or "No payment due" counts as blank.
+const BOOKING_SORTS = {
+  client: [`${LAST_NAME} COLLATE NOCASE`, 'b.client_name COLLATE NOCASE'],
+  advisor: ['advisor_name COLLATE NOCASE'],
+  vendor: ['b.supplier COLLATE NOCASE'],
+  conf: ['b.confirmation_number COLLATE NOCASE'],
+  trip: ["COALESCE(NULLIF(b.product_name, ''), b.destination) COLLATE NOCASE"],
+  departing: ['b.depart_date'],
+  final: ["CASE WHEN b.status != 'cancelled' THEN b.final_payment_due END"],
+  gross: ['NULLIF(b.gross_cents, 0)'],
+  commission: ["CASE WHEN COALESCE(b.commission_status, '') != 'none' THEN NULLIF(b.commission_cents, 0) END"],
+};
+
+/** The ORDER BY for the list and its download. Blanks go last whichever way round a column is sorted. */
+export function bookingOrderSql({ sort, dir, newestFirst } = {}) {
+  if (!sort || !Object.hasOwn(BOOKING_SORTS, sort)) {
+    return newestFirst ? 'b.created_at DESC, b.id DESC'
+      : "COALESCE(b.depart_date, '9999-12-31') ASC, b.created_at DESC";
+  }
+  const way = dir === 'desc' ? 'DESC' : 'ASC';
+  const by = BOOKING_SORTS[sort];
+  return [`(COALESCE(${by[0]}, '') = '') ASC`, ...by.map((c) => `${c} ${way}`), 'b.created_at DESC', 'b.id DESC'].join(', ');
+}
+
 /**
  * What the reservations list was asked to narrow to, cleaned.
  *
@@ -719,6 +748,8 @@ export function parseBookingFilters(params, statuses) {
     from: day('from'),
     to: day('to'),
     pay: PAY_FILTERS.includes(pay) ? pay : undefined,
+    sort: Object.hasOwn(BOOKING_SORTS, get('sort')) ? get('sort') : undefined,
+    dir: get('dir') === 'desc' ? 'desc' : 'asc',
     // The reader's own date, so "due in 30 days" means 30 days from their today
     // and not from the server's, which is already tomorrow in the evening.
     today: day('today'),
@@ -779,7 +810,7 @@ export async function supplierOptions(env, scope) {
  * want; `newestFirst` puts the last one made at the top, which is what the Reservations list wants, so a reservation made
  * today is the first row rather than somewhere in the middle of the sailings.
  */
-export async function listBookings(env, scope, { limit, newestFirst, ...filters } = {}) {
+export async function listBookings(env, scope, { limit, newestFirst, sort, dir, ...filters } = {}) {
   const scoped = scopeWhere(scope, 'b.user_id');
   const more = bookingFilterSql(filters);
   const where = [scoped.sql, ...more.where];
@@ -789,8 +820,7 @@ export async function listBookings(env, scope, { limit, newestFirst, ...filters 
     `SELECT ${BOOKING_COLUMNS_B}, ${ADVISOR_NAME}, ${OWING_SQL}
        FROM bookings b LEFT JOIN users u ON u.id = b.user_id
       WHERE ${where.join(' AND ')}
-      ORDER BY ${newestFirst ? 'b.created_at DESC, b.id DESC'
-        : "COALESCE(b.depart_date, '9999-12-31') ASC, b.created_at DESC"}
+      ORDER BY ${bookingOrderSql({ sort, dir, newestFirst })}
       LIMIT ?`
   ).bind(...binds).all();
   return results || [];
