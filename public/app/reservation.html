@@ -1313,12 +1313,17 @@ const VIEW_ROOTS = ['detail-fields', 'travellers', 'pricing', 'commission'];
 function applyViewMode() {
   if (typeof d === 'undefined' || !d) return;
   const lock = Boolean(d.editable) && !viewEditing;
+  // A reservation nobody has priced has nothing to type over, so its price boxes are ready from the start.
+  // Entering the price is the next thing done to a new one, and finding them shut read as broken.
+  const priceOpen = lock && canEdit() && !(d.pricing || []).some((l) => l.amount_cents || l.commission_cents);
   document.body.classList.toggle('view-mode', lock);
+  document.body.classList.toggle('price-open', priceOpen);
   for (const rid of VIEW_ROOTS) {
+    const shut = lock && !(priceOpen && rid === 'pricing');
     const root = document.getElementById(rid);
     if (!root) continue;
     root.querySelectorAll('input, select, textarea').forEach((el) => {
-      if (lock) {
+      if (shut) {
         if (!el.disabled) { el.disabled = true; el.dataset.viewLocked = '1'; }
       } else if (el.dataset.viewLocked) {
         el.disabled = false;
@@ -1338,6 +1343,21 @@ function applyViewMode() {
   }
   btn.hidden = !d.editable;
   btn.textContent = viewEditing ? 'Done editing' : 'Edit this reservation';
+  // The same switch again in the section bar, which stays on screen however far down the page you are.
+  const bar = document.getElementById('section-nav');
+  let near = document.getElementById('edit-near');
+  if (!near && bar && bar.children.length) {
+    near = document.createElement('button');
+    near.type = 'button';
+    near.id = 'edit-near';
+    near.className = 'btn btn-secondary btn-sm';
+    near.addEventListener('click', () => btn.click());
+    bar.appendChild(near);
+  }
+  if (near) {
+    near.hidden = !d.editable;
+    near.textContent = viewEditing ? 'Done editing' : 'Edit';
+  }
 }
 {
   // The sections draw themselves again after every save, so the boxes in them are locked again each time they appear.
@@ -2788,6 +2808,7 @@ function render() {
 
   document.getElementById('section-nav').innerHTML = sections
     .map(([anchorId, label]) => `<a href="#${anchorId}">${esc(label)}</a>`).join('');
+  applyViewMode();
 
   // The tab for the part of the page being read is marked, so on a page this long you can always tell where you are.
   const nav = document.getElementById('section-nav');

@@ -1228,6 +1228,8 @@ table.grid input:focus { border-color: var(--navy-400); background: #fff; }
   white-space: nowrap;
 }
 .section-nav a:hover { background: var(--navy-50); color: var(--navy-700); }
+.section-nav #edit-near { position: sticky; right: 0; margin-left: auto; flex: 0 0 auto; }
+.section-nav #edit-near[hidden] { display: none; }
 
 /* Anchors sit under the sticky nav without it covering the heading. */
 .card-head[id] { scroll-margin-top: 3.5rem; }
@@ -1880,9 +1882,11 @@ code { overflow-wrap: anywhere; }
 /* A reservation opens to be read. Its boxes show as plain text until "Edit this reservation" is pressed. */
 body.view-mode #detail-foot button[type="submit"],
 body.view-mode #traveller-actions,
-body.view-mode #pricing-actions,
+body.view-mode:not(.price-open) #pricing-actions,
+body.view-mode:not(.price-open) #save-pricing,
 body.view-mode [data-traveller] { display: none !important; }
-body.view-mode :is(#detail-fields, #travellers, #pricing, #commission) :is(input, select, textarea):disabled {
+/* Tick boxes are left as they are: flattened into text they vanish, and every row read "earns" ticked or not. */
+body.view-mode :is(#detail-fields, #travellers, #pricing, #commission) :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea):disabled {
   color: inherit; -webkit-text-fill-color: currentColor; opacity: 1; background: transparent; border-color: transparent;
   box-shadow: none; appearance: none; -webkit-appearance: none; resize: none; cursor: default;
 }
