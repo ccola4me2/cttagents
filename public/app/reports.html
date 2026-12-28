@@ -377,24 +377,32 @@ function drawVendors(data) {
   const sum = (y, k) => v.rows.reduce((a, r) => a + get(r, y, k), 0);
   const rowAll = (r, k) => years.reduce((a, y) => a + get(r, y, k), 0);
   const allCents = (k) => v.rows.reduce((a, r) => a + rowAll(r, k), 0);
+  // The commissionable fare inside each trip total, over the same sailing years, matched on the vendor's name.
+  const fareOf = new Map(((data.fare && data.fare.rows) || []).map((r) => [
+    String(r.vendor).toLowerCase(), years.reduce((a, y) => a + (r.years[y] ? r.years[y].all.fareCents : 0), 0)]));
+  const rowFare = (r) => fareOf.get(String(r.vendor).toLowerCase()) || 0;
+  const allFare = v.rows.reduce((a, r) => a + rowFare(r), 0);
+  const whole = (cents, fareCents, count) => `<td class="num"><strong>${money(cents)}</strong>
+    <div style="font-size:.8rem;white-space:nowrap;">cruise fare ${money(fareCents)}</div>${n(count)}</td>`;
 
   const departure = `<h3 style="margin:0 0 .3rem;font-size:1rem;">Sales by departure</h3>
     <p class="field-hint" style="margin:0 0 .8rem;">Trip totals by the year the trips sail, whenever they were booked.
       <strong>Booked this month</strong> and <strong>booked in ${esc(String(thisYear))}</strong> are the part of that year's sailings reserved
-      since the first of this month and since January 1. <strong>${esc(departWord(thisYear))}</strong> is everything sailing that year.</p>
+      since the first of this month and since January 1. <strong>${esc(departWord(thisYear))}</strong> is everything sailing that year.
+      A trip total includes taxes, gratuities and packages: the cruise fare on its own is shown under each vendor's total.</p>
     <div class="table-wrap"><table class="grid">
       <thead>
         <tr><th rowspan="2">Vendor</th>
-          ${years.map((y) => `<th class="num" colspan="3" style="text-align:center;">${esc(String(y))} sailings</th>`).join('')}
-          <th class="num" rowspan="2">Total, all years</th></tr>
+          <th class="num" rowspan="2">Total, all years</th>
+          ${years.map((y) => `<th class="num" colspan="3" style="text-align:center;">${esc(String(y))} sailings</th>`).join('')}</tr>
         <tr>${years.map((y) => `<th class="num">Booked this month</th><th class="num">Booked in ${esc(String(thisYear))}</th><th class="num">${esc(departWord(y))}</th>`).join('')}</tr>
       </thead>
       <tbody>${v.rows.map((r) => `<tr><td>${esc(r.vendor)}</td>
-        ${years.map((y) => `${cell(get(r, y, 'mtdCents'), get(r, y, 'mtdN'))}${cell(get(r, y, 'ytdCents'), get(r, y, 'ytdN'))}${cell(get(r, y, 'allCents'), get(r, y, 'allN'))}`).join('')}
-        ${tot(rowAll(r, 'allCents'), rowAll(r, 'allN'))}</tr>`).join('')}</tbody>
+        ${whole(rowAll(r, 'allCents'), rowFare(r), rowAll(r, 'allN'))}
+        ${years.map((y) => `${cell(get(r, y, 'mtdCents'), get(r, y, 'mtdN'))}${cell(get(r, y, 'ytdCents'), get(r, y, 'ytdN'))}${cell(get(r, y, 'allCents'), get(r, y, 'allN'))}`).join('')}</tr>`).join('')}</tbody>
       <tfoot><tr><td><strong>All vendors</strong></td>
-        ${years.map((y) => `${tot(sum(y, 'mtdCents'), sum(y, 'mtdN'))}${tot(sum(y, 'ytdCents'), sum(y, 'ytdN'))}${tot(sum(y, 'allCents'), sum(y, 'allN'))}`).join('')}
-        ${tot(allCents('allCents'), allCents('allN'))}</tr></tfoot>
+        ${whole(allCents('allCents'), allFare, allCents('allN'))}
+        ${years.map((y) => `${tot(sum(y, 'mtdCents'), sum(y, 'mtdN'))}${tot(sum(y, 'ytdCents'), sum(y, 'ytdN'))}${tot(sum(y, 'allCents'), sum(y, 'allN'))}`).join('')}</tr></tfoot>
     </table></div>`;
 
   let purchase = '';
@@ -425,10 +433,10 @@ function drawVendors(data) {
     `${y} sailings booked in ${thisYear}`, `${y} sailings booked in ${thisYear} bookings`,
     `${y} sailings ${departWord(y).toLowerCase()}`, `${y} sailings ${departWord(y).toLowerCase()} bookings`]);
   vendorReport = {
-    columns: ['Sales by departure', ...hd, 'Total, all years', 'Total bookings, all years'],
-    rows: v.rows.map((r) => [r.vendor, ...body(r), cents(rowAll(r, 'allCents')), rowAll(r, 'allN')]),
-    total: ['All vendors', ...years.flatMap((y) => [cents(sum(y, 'mtdCents')), sum(y, 'mtdN'), cents(sum(y, 'ytdCents')), sum(y, 'ytdN'),
-      cents(sum(y, 'allCents')), sum(y, 'allN')]), cents(allCents('allCents')), allCents('allN')],
+    columns: ['Sales by departure', 'Total, all years', 'Cruise fare, all years', 'Total bookings, all years', ...hd],
+    rows: v.rows.map((r) => [r.vendor, cents(rowAll(r, 'allCents')), cents(rowFare(r)), rowAll(r, 'allN'), ...body(r)]),
+    total: ['All vendors', cents(allCents('allCents')), cents(allFare), allCents('allN'), ...years.flatMap((y) => [cents(sum(y, 'mtdCents')), sum(y, 'mtdN'), cents(sum(y, 'ytdCents')), sum(y, 'ytdN'),
+      cents(sum(y, 'allCents')), sum(y, 'allN')])],
     more: prow.length ? {
       columns: ['Sales by purchase', 'Booked this month', 'Booked this month bookings', ...py.flatMap((y) => [`Booked in ${y}`, `Booked in ${y} bookings`])],
       rows: prow.map((r) => [r.vendor, cents(r.mtd.cents), r.mtd.n, ...py.flatMap((y) => [cents(r.years[y].cents), r.years[y].n])]),
