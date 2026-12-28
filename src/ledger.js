@@ -30,7 +30,7 @@ import { inviteDomain } from './appointments.js';
 import { tokenOf } from './inbound.js';
 import { pdfRead } from './pdftext.js';
 import { transcribe, toBase64 } from './transcribe.js';
-import { SPLIT_PCT_SQL, ADVISOR_SHARE_SQL, UNSPLIT_SQL, EARNED_SQL } from './split.js';
+import { SPLIT_PCT_SQL, ADVISOR_SHARE_SQL, UNSPLIT_SQL, OFF_TOP_SQL, EARNED_SQL } from './split.js';
 
 // Sub-accounts: an optional second level under a category, so FAM trip money can be told apart as fare, air, hotel and meals, and
 // marketing as web, ads and print. The lists are fixed so every advisor's year adds up the same way. A category with no list here
@@ -1042,7 +1042,7 @@ export async function handleGetMarketing(request, env) {
   ).bind(user.id, from, to).all();
 
   const earned = EARNED_SQL('b.commission_cents', 'b.commission_status');
-  const share = ADVISOR_SHARE_SQL(earned, SPLIT_PCT_SQL(), UNSPLIT_SQL('b.id'));
+  const share = ADVISOR_SHARE_SQL(earned, SPLIT_PCT_SQL(), UNSPLIT_SQL('b.id'), OFF_TOP_SQL('b'));
   const isFirst = `NOT EXISTS (SELECT 1 FROM bookings e
     WHERE e.client_id = b.client_id AND e.status IN ('booked','travelled')
       AND (e.created_at < b.created_at OR (e.created_at = b.created_at AND e.id < b.id)))`;

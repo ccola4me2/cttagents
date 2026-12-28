@@ -8,7 +8,7 @@
 import { validZone } from './eventzone.js';
 import { uid, now } from './util.js';
 import {
-  SPLIT_PCT_SQL, ADVISOR_SHARE_SQL, UNSPLIT_SQL, EARNED_SQL, COMMISSION_RECEIVED,
+  SPLIT_PCT_SQL, ADVISOR_SHARE_SQL, UNSPLIT_SQL, OFF_TOP_SQL, CRUISE_COMPETE, EARNED_SQL, COMMISSION_RECEIVED,
 } from './split.js';
 import { hideAfterFor, statusShown } from './paydates.js';
 
@@ -1072,6 +1072,12 @@ export async function setBookingSplit(env, id, { advisorSplitPct, leadSource }) 
   return getBookingUnscoped(env, id);
 }
 
+/** Marks a reservation as come through Cruise Compete, or takes the mark off. The caller has checked who may. */
+export async function setCruiseCompete(env, id, userId, on) {
+  await env.DB.prepare('UPDATE bookings SET lead_source = ?, updated_at = ? WHERE id = ? AND user_id = ?')
+    .bind(on ? CRUISE_COMPETE : 'personal', now(), id, userId).run();
+}
+
 /**
  * Which of a reservation's records move with it when it changes hands.
  *
@@ -1374,7 +1380,7 @@ export async function bookingStats(env, scope) {
   const earned = EARNED_SQL('b.commission_cents', 'b.commission_status');
   const share = ADVISOR_SHARE_SQL(earned,
     SPLIT_PCT_SQL(),
-    UNSPLIT_SQL('b.id'));
+    UNSPLIT_SQL('b.id'), OFF_TOP_SQL('b'));
   const row = await env.DB.prepare(
     `SELECT
        COUNT(*) AS total,
@@ -1591,7 +1597,7 @@ export async function productionByAdvisor(env, scope, sinceDate,
             -- they billed. An owner reading a combined report needs both: the
             -- agency is owed the whole commission and pays out only part of it.
             COALESCE(SUM(${ADVISOR_SHARE_SQL(EARNED_SQL('b.commission_cents', 'b.commission_status'),
-              SPLIT_PCT_SQL(), UNSPLIT_SQL('b.id'))}), 0)
+              SPLIT_PCT_SQL(), UNSPLIT_SQL('b.id'), OFF_TOP_SQL('b'))}), 0)
               AS advisor_share_cents,
             u.default_split_pct, u.lead_split_pct
        FROM users u

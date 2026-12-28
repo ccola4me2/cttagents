@@ -150,6 +150,12 @@ document.getElementById('fields').innerHTML = [
      <p class="field-hint" id="type-hint">Whose trip this is. Your own travel stays off the lists
        of clients to ring, and the commission on it still counts.</p></div>`,
 
+  o.cruiseCompete ? `<div class="field">
+     <label style="display:flex;gap:.5rem;align-items:center;">
+       <input type="checkbox" id="f-cruiseCompete" name="cruiseCompete" style="width:auto;"> Cruise Compete</label>
+     <p class="field-hint">Tick it if this client came through Cruise Compete. The agency keeps 3% of the cruise fare, then you
+       keep 90% of the rest of the commission.</p></div>` : '',
+
   row(select('productType', 'Type', o.productTypes, 'cruise'),
       select('bookingMethod', 'Booked through', o.bookingMethods, 'direct')),
 
@@ -524,6 +530,7 @@ onSubmit(form, async (values) => {
   // A checkbox reads as "on" or nothing through a form, and the API wants a
   // boolean either way round.
   values.personal = document.getElementById('f-reservation-type').value === 'personal';
+  values.cruiseCompete = Boolean(document.getElementById('f-cruiseCompete')?.checked);
   const names = [...document.querySelectorAll('.traveller-name')]
     .map((el) => el.value.trim()).filter(Boolean);
   // Nobody named means the client is the one travelling, which is true of most

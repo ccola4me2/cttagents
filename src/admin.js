@@ -9,7 +9,7 @@ import { requireAdmin, requireUser, publicUser, realUserOf, SESSION_COOKIE } fro
 import { tenantFor } from './tenant.js';
 import * as db from './db.js';
 import { getAgency } from './brand.js';
-import { COMPANY_LEAD } from './split.js';
+import { COMPANY_LEAD, CRUISE_COMPETE } from './split.js';
 import { sendAdvisorApprovedEmail, sendAdvisorInviteEmail, checkResend, sendTestEmail } from './email.js';
 import { remindTasks } from './taskmail.js';
 import { remindDuePayments } from './payremind.js';
@@ -460,16 +460,15 @@ export async function handleSetBookingSplit(request, env, bookingId) {
       ? null : Number(booking.advisor_split_pct);
   }
 
-  const leadSource = Object.prototype.hasOwnProperty.call(body, 'leadSource')
-    ? (body.leadSource === COMPANY_LEAD ? COMPANY_LEAD : 'personal')
-    : (booking.lead_source === COMPANY_LEAD ? COMPANY_LEAD : 'personal');
+  const source = (v) => (v === COMPANY_LEAD || v === CRUISE_COMPETE ? v : 'personal');
+  const leadSource = source(Object.prototype.hasOwnProperty.call(body, 'leadSource') ? body.leadSource : booking.lead_source);
 
   const updated = await db.setBookingSplit(env, bookingId, {
     advisorSplitPct: pct, leadSource,
   });
   await db.logActivity(env, admin.id, 'admin.booking.split',
     `${booking.client_name}: ${pct === null ? 'follows the agreement' : `${pct}%`}`
-    + `, ${leadSource === COMPANY_LEAD ? 'company lead' : 'own booking'}`,
+    + `, ${leadSource === COMPANY_LEAD ? 'company lead' : leadSource === CRUISE_COMPETE ? 'Cruise Compete' : 'own booking'}`,
     { bookingId, pct, leadSource });
   return json({ ok: true, booking: updated });
 }

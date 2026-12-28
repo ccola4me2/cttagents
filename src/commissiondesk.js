@@ -20,7 +20,7 @@
 import { json, badRequest, notFound, clean, cleanDate, toCents, oneOf, oneOfOrNull, uid, now, readJson } from './util.js';
 import { requireAdmin } from './auth.js';
 import { COMMISSION_KIND_KEYS } from './pricing.js';
-import { splitPct, SPLIT_PCT_SQL, shareOf, UNSPLIT_COMMISSION_KINDS } from './split.js';
+import { splitPct, SPLIT_PCT_SQL, OFF_TOP_SQL, CRUISE_COMPETE, offTopLeft, shareOf, UNSPLIT_COMMISSION_KINDS } from './split.js';
 import { syncCommissionStatus } from './reconcile.js';
 import { bucketFor, BUCKETS } from './commissions.js';
 import { pdfRead } from './pdftext.js';
@@ -95,7 +95,7 @@ async function findReservations(env, admin, { locator, last, text, limit = 12 })
             b.return_date, b.confirmation_number, b.commission_cents, b.commission_status,
             b.user_id,
             u.default_split_pct, u.lead_split_pct, b.personal, b.lead_source, b.advisor_split_pct,
-            b.agreed_split_pct, b.agreed_lead_split_pct,
+            b.agreed_split_pct, b.agreed_lead_split_pct, ${OFF_TOP_SQL('b')} AS off_top_cents,
             COALESCE(NULLIF(TRIM(COALESCE(u.first_name,'') || ' ' || COALESCE(u.last_name,'')), ''), u.email)
               AS advisor_name,
             (SELECT GROUP_CONCAT(t.name, ' | ') FROM travellers t
@@ -125,6 +125,7 @@ async function findReservations(env, admin, { locator, last, text, limit = 12 })
     advisorName: b.advisor_name,
     // The share the advisor keeps, so a line can say what it pays them before it is saved.
     splitPct: splitPct(b, b.default_split_pct, b.lead_split_pct),
+    offTopCents: b.off_top_cents || 0,
     // The pay date this one would normally go out with: the first on or after 30 days before sailing.
     suggestedPayOn: suggestPayDate({ receivedOn: today, returnDate: b.return_date, departDate: b.depart_date }, today),
   }));
@@ -294,10 +295,27 @@ function tidyLine(raw) {
  */
 async function recordAlreadyPaid(env, admin, entries, label) {
   const groups = new Map();
+  // Cruise Compete's three per cent comes off once. What is left to take on each reservation, after money recorded before these lines.
+  const offLeft = new Map();
+  const splittable = (e) => (UNSPLIT_COMMISSION_KINDS.includes(e.kind) ? 0 : e.amountCents);
   for (const e of entries) {
     if (!e.paidOutOn || !e.owner || !e.booking) continue;
     const pct = splitPct(e.booking, e.owner.default_split_pct, e.owner.lead_split_pct);
-    const share = shareOf(e.amountCents, pct, UNSPLIT_COMMISSION_KINDS.includes(e.kind) ? e.amountCents : 0).advisorCents;
+    if (e.booking.lead_source === CRUISE_COMPETE && !offLeft.has(e.bookingId)) {
+      const row = await env.DB.prepare(
+        `SELECT ${OFF_TOP_SQL('b')} AS off_top,
+                COALESCE((SELECT SUM(r.amount_cents) FROM commission_receipts r
+                           WHERE r.booking_id = b.id AND r.user_id = b.user_id
+                             AND COALESCE(r.kind, '') NOT IN (${UNSPLIT_COMMISSION_KINDS.map((k) => `'${k}'`).join(', ')})), 0) AS had
+           FROM bookings b WHERE b.id = ? AND b.user_id = ?`
+      ).bind(e.bookingId, e.ownerId).first();
+      // These lines are already saved by now, so they are taken back out to leave what came before them.
+      const these = entries.filter((x) => x.bookingId === e.bookingId).reduce((n, x) => n + splittable(x), 0);
+      offLeft.set(e.bookingId, offTopLeft(row && row.off_top, ((row && row.had) || 0) - these));
+    }
+    const off = offLeft.get(e.bookingId) || 0;
+    const share = shareOf(e.amountCents, pct, e.amountCents - splittable(e), off).advisorCents;
+    if (off) offLeft.set(e.bookingId, offTopLeft(off, splittable(e)));
     if (share <= 0) continue;
     const key = `${e.ownerId}|${e.paidOutOn}`;
     if (!groups.has(key)) groups.set(key, { ownerId: e.ownerId, date: e.paidOutOn, lines: [] });
@@ -789,7 +807,7 @@ export async function handleCommissionRecall(request, env) {
   const unsplitKinds = UNSPLIT_COMMISSION_KINDS.map((k) => `'${k}'`).join(', ');
   const { results } = await env.DB.prepare(
     `SELECT b.id, b.client_name, b.supplier, b.product_name, b.confirmation_number, b.status, b.depart_date,
-            b.return_date, b.commission_cents, b.user_id, ${SPLIT_PCT_SQL()} AS split_pct,
+            b.return_date, b.commission_cents, b.user_id, ${SPLIT_PCT_SQL()} AS split_pct, ${OFF_TOP_SQL('b')} AS off_top_cents,
             COALESCE(NULLIF(TRIM(COALESCE(u.first_name,'') || ' ' || COALESCE(u.last_name,'')), ''), u.email) AS advisor_name,
             COALESCE((SELECT SUM(r.amount_cents) FROM commission_receipts r
                        WHERE r.booking_id = b.id AND r.user_id = b.user_id), 0) AS received_cents,
@@ -811,7 +829,7 @@ export async function handleCommissionRecall(request, env) {
     const holds = /royal caribbean/i.test(b.supplier || '');
     const safeOn = b.depart_date && holds ? minusDays(b.depart_date, SAFE_DAYS) : null;
     const usDay = (iso) => `${iso.slice(5, 7)}/${iso.slice(8, 10)}/${iso.slice(0, 4)}`;
-    const share = shareOf(b.received_cents, b.split_pct, b.unsplit_cents).advisorCents;
+    const share = shareOf(b.received_cents, b.split_pct, b.unsplit_cents, b.off_top_cents).advisorCents;
     const due = Math.max(share - b.paid_out_cents, 0);
     const before = Boolean(safeOn && today < safeOn);
     let state = 'safe';
@@ -1016,7 +1034,7 @@ export async function handleCommissionDesk(request, env) {
       `SELECT r.id, r.booking_id, r.amount_cents, r.kind, r.payout_on, r.received_on, r.check_id, r.reference, r.notes,
               (SELECT ck.deposited_on FROM commission_checks ck WHERE ck.id = r.check_id AND ck.agency_id = ?) AS check_deposited_on,
               b.depart_date, b.user_id, b.commission_status, b.personal, b.lead_source, b.advisor_split_pct,
-              b.agreed_split_pct, b.agreed_lead_split_pct, b.client_name, b.confirmation_number, b.supplier, b.product_name,
+              b.agreed_split_pct, b.agreed_lead_split_pct, ${OFF_TOP_SQL('b')} AS off_top_cents, b.client_name, b.confirmation_number, b.supplier, b.product_name,
               u.default_split_pct, u.lead_split_pct,
               COALESCE(NULLIF(TRIM(COALESCE(u.first_name,'') || ' ' || COALESCE(u.last_name,'')), ''), u.email)
                 AS advisor_name
@@ -1083,7 +1101,7 @@ export async function handleCommissionDesk(request, env) {
     // A waived reservation pays nobody, whatever arrived against it.
     if (head.commission_status === 'none') continue;
     const pct = splitPct(head, head.default_split_pct, head.lead_split_pct);
-    for (const b of owedByDate(lines, pct, paidBy.get(bookingId) || 0, next)) {
+    for (const b of owedByDate(lines, pct, paidBy.get(bookingId) || 0, next, head.off_top_cents)) {
       if (b.cents === 0) continue;
       if (!dates.has(b.date)) dates.set(b.date, new Map());
       const advisors = dates.get(b.date);
@@ -1156,7 +1174,7 @@ export async function handleCommissionDesk(request, env) {
     checkLines[r.check_id].push({
       id: r.id, booking_id: r.booking_id, client_name: r.client_name, confirmation_number: r.confirmation_number || '', supplier: r.supplier,
       advisor_name: r.advisor_name, amount_cents: r.amount_cents, payout_on: r.payout_on,
-      product_name: r.product_name, split_pct: splitPct(r, r.default_split_pct, r.lead_split_pct),
+      product_name: r.product_name, split_pct: splitPct(r, r.default_split_pct, r.lead_split_pct), off_top_cents: r.off_top_cents || 0,
     });
   }
 
@@ -1170,7 +1188,7 @@ export async function handleCommissionDesk(request, env) {
       id: r.id, booking_id: r.booking_id, received_on: r.received_on, client_name: r.client_name,
       supplier: r.supplier, confirmation_number: r.confirmation_number || '', advisor_name: r.advisor_name, amount_cents: r.amount_cents,
       payout_on: r.payout_on, reference: r.reference || '', notes: r.notes || '',
-      split_pct: splitPct(r, r.default_split_pct, r.lead_split_pct),
+      split_pct: splitPct(r, r.default_split_pct, r.lead_split_pct), off_top_cents: r.off_top_cents || 0,
     }));
 
   // Everything waiting on a pay run, with or without a day yet, as the other portal counts it; the part with no day is shown apart.

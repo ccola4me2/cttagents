@@ -83,6 +83,14 @@ const ALLOWED = new Map([
   ['email.js:fromAs', ['cttagents', 'sending as the agency for a broadcast, cttagents only']],
   ['itinerary.js:handleReorderItinerary', ['cttagents', 'dragging itinerary items, cttagents only']],
   ['split.js:COMPANY_LEAD', ['cttagents', 'a second commission rate for company-supplied leads, cttagents only']],
+  ['split.js:CRUISE_COMPETE', ['cttagents', 'the Cruise Compete split, asked for by the CTT agency; trip-vara has no lead_source column to mark a reservation with']],
+  ['split.js:CRUISE_COMPETE_PCT', ['cttagents', 'the Cruise Compete split, asked for by the CTT agency; trip-vara has no lead_source column to mark a reservation with']],
+  ['split.js:CRUISE_COMPETE_OFF_TOP_PCT', ['cttagents', 'the Cruise Compete split, asked for by the CTT agency; trip-vara has no lead_source column to mark a reservation with']],
+  ['split.js:offersCruiseCompete', ['cttagents', 'the Cruise Compete split, asked for by the CTT agency; trip-vara has no lead_source column to mark a reservation with']],
+  ['split.js:offTopCents', ['cttagents', 'the Cruise Compete split, asked for by the CTT agency; trip-vara has no lead_source column to mark a reservation with']],
+  ['split.js:offTopLeft', ['cttagents', 'the Cruise Compete split, asked for by the CTT agency; trip-vara has no lead_source column to mark a reservation with']],
+  ['split.js:OFF_TOP_SQL', ['cttagents', 'the Cruise Compete split, asked for by the CTT agency; trip-vara has no lead_source column to mark a reservation with']],
+  ['db.js:setCruiseCompete', ['cttagents', 'the Cruise Compete split, asked for by the CTT agency; trip-vara has no lead_source column to mark a reservation with']],
 ]);
 
 const sibling = process.argv[2] || join(ROOT, '..', THERE);

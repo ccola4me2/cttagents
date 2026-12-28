@@ -25,7 +25,7 @@ import { shareOf, UNSPLIT_COMMISSION_KINDS } from './split.js';
  * `nowDate` is the date to file the undated under. A line with a pay date stays on it, even once that day
  * has passed: nothing is ever moved to another day unless the owner moves it.
  */
-export function owedByDate(receipts, pct, paidCents, nowDate) {
+export function owedByDate(receipts, pct, paidCents, nowDate, offTop = 0) {
   const lines = [...receipts].sort((a, b) => {
     const x = a.payout_on || nowDate;
     const y = b.payout_on || nowDate;
@@ -40,7 +40,7 @@ export function owedByDate(receipts, pct, paidCents, nowDate) {
     const date = r.payout_on || nowDate;
     cum += r.amount_cents || 0;
     if (UNSPLIT_COMMISSION_KINDS.includes(r.kind)) exempt += r.amount_cents || 0;
-    const share = shareOf(cum, pct, exempt).advisorCents;
+    const share = shareOf(cum, pct, exempt, offTop).advisorCents;
     const last = buckets[buckets.length - 1];
     if (last && last.date === date) last.cents += share - before;
     else buckets.push({ date, cents: share - before });

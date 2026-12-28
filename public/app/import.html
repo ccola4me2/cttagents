@@ -94,6 +94,8 @@ Guest 1: COLE/DEBORAH"></textarea>
             </div>
           </details>
           <div class="card-pad" style="border-top:1px solid var(--navy-100);">
+            <label id="conf-compete-row" hidden style="margin-bottom:.8rem;">
+              <input type="checkbox" id="conf-compete" style="width:auto;"> Cruise Compete: the client came through Cruise Compete</label>
             <button class="btn btn-primary" type="button" id="conf-create" style="font-size:1.05rem;padding:.8rem 1.8rem;">Create the reservation</button>
             <div class="notice notice-error" id="conf-create-error" role="alert" hidden style="margin-top:.8rem;"></div>
           </div>
@@ -893,6 +895,11 @@ async function savePenalties(bookingId, body) {
   return failed;
 }
 
+// Offered only to the agency that has the arrangement.
+api('/api/bookings?limit=1').then((r) => {
+  if ((r.fieldOptions || {}).cruiseCompete) document.getElementById('conf-compete-row').hidden = false;
+}).catch(() => { /* the box stays put away, and it can be ticked on the reservation */ });
+
 document.getElementById('conf-create').addEventListener('click', async () => {
   const createErr = document.getElementById('conf-create-error');
   const btn = document.getElementById('conf-create');
@@ -905,6 +912,7 @@ document.getElementById('conf-create').addEventListener('click', async () => {
     return;
   }
   const body = { status: 'booked' };
+  if (document.getElementById('conf-compete').checked) body.cruiseCompete = true;
   const bad = [];
   document.querySelectorAll('[data-conf]').forEach((el) => {
     const raw = el.value.trim();

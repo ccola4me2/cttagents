@@ -29,6 +29,27 @@ export const UNSPLIT_COMMISSION_KINDS = ['bonus'];
 /** A reservation the agency handed the advisor, rather than one they found. */
 export const COMPANY_LEAD = 'company';
 
+/**
+ * A reservation that came through Cruise Compete. Three per cent of the cruise fare comes off the commission first and stays
+ * with the agency, and the advisor keeps ninety per cent of what is left, whatever their usual split. A figure an owner writes
+ * on the one reservation still wins over the ninety; the three per cent comes off either way.
+ */
+export const CRUISE_COMPETE = 'cruisecompete';
+export const CRUISE_COMPETE_PCT = 90;
+export const CRUISE_COMPETE_OFF_TOP_PCT = 3;
+
+// The arrangement is one agency's own, so the box is offered there and nowhere else.
+export const offersCruiseCompete = (agencyId) => agencyId === 'agency-house';
+
+/** What comes off before the split, from the fare on the reservation. Nothing for any other source, or with no fare entered. */
+export function offTopCents(booking, fareCents) {
+  if (booking.lead_source !== CRUISE_COMPETE) return 0;
+  return Math.round((Math.max(0, fareCents || 0) * CRUISE_COMPETE_OFF_TOP_PCT) / 100);
+}
+
+/** What is still to come off after some commission has already been through the split. It comes off once, from the first money. */
+export const offTopLeft = (offTop, alreadyCents) => Math.max(0, (offTop || 0) - Math.max(0, alreadyCents || 0));
+
 // The commission status that means nobody earns: not the advisor, not the
 // agency. Named rather than typed out, because it appears in SQL, in the
 // status list and in the totals, and a typo in any one of those pays somebody
@@ -72,6 +93,11 @@ export const COMMISSION_RECEIVED = 'received';
  * take nothing.
  */
 export function splitPct(booking, personalPct, leadPct) {
+  if (booking.lead_source === CRUISE_COMPETE) {
+    const own = booking.advisor_split_pct;
+    return own !== null && own !== undefined && own !== '' && Number.isFinite(Number(own))
+      ? Math.max(0, Math.min(Number(own), 100)) : CRUISE_COMPETE_PCT;
+  }
   const company = booking.lead_source === COMPANY_LEAD;
   const agreed = company
     ? [booking.agreed_lead_split_pct, booking.agreed_split_pct]
@@ -92,7 +118,7 @@ export function splitPct(booking, personalPct, leadPct) {
  * the two halves always add back up to the commission. Two independent
  * roundings are how a report ends up a cent short of itself.
  */
-export function shareOf(commissionCents, pct, unsplitCents = 0) {
+export function shareOf(commissionCents, pct, unsplitCents = 0, offTop = 0) {
   const cents = commissionCents || 0;
   const kept = Math.max(0, Math.min(Number(pct), 100));
   // Clamped, because the two figures come from different places: the total is
@@ -100,11 +126,13 @@ export function shareOf(commissionCents, pct, unsplitCents = 0) {
   // lines. Editing the total down by hand could otherwise leave the advisor
   // owed more than the vendor paid.
   const whole = Math.max(0, Math.min(unsplitCents || 0, cents));
+  // The agency's three per cent of the fare on a Cruise Compete trip, taken from what would have been split.
+  const off = Math.max(0, Math.min(offTop || 0, cents - whole));
   // Never rounded up. The advisor's share loses any fraction of a cent and the agency keeps it, so 97% of $227.70 is $220.86 and not
   // $220.87. The nudge is for a share that is exactly a whole cent but arrives as 22086.999999999996, which must not lose the cent.
-  const exact = ((cents - whole) * kept) / 100;
+  const exact = ((cents - whole - off) * kept) / 100;
   const advisorCents = Math.trunc(exact + (exact >= 0 ? 1e-7 : -1e-7)) + whole;
-  return { advisorCents, agencyCents: cents - advisorCents, unsplitCents: whole };
+  return { advisorCents, agencyCents: cents - advisorCents, unsplitCents: whole, offTopCents: off };
 }
 
 // The same arithmetic in SQLite, for the grouped reports that cannot pull rows
@@ -122,6 +150,7 @@ export function shareOf(commissionCents, pct, unsplitCents = 0) {
 // first is restating March from September.
 export const SPLIT_PCT_SQL = (b = 'b', u = 'u') =>
   `(COALESCE(${b}.advisor_split_pct,
+     CASE WHEN ${b}.lead_source = '${CRUISE_COMPETE}' THEN ${CRUISE_COMPETE_PCT} END,
      CASE WHEN ${b}.lead_source = '${COMPANY_LEAD}'
           THEN COALESCE(${b}.agreed_lead_split_pct, ${b}.agreed_split_pct)
           ELSE ${b}.agreed_split_pct END,
@@ -162,8 +191,17 @@ export const UNSPLIT_SQL = (bookingIdExpr) =>
 
 // MIN with two arguments is SQLite's scalar minimum, not the aggregate. It is
 // the same clamp shareOf applies, and for the same reason.
-export const ADVISOR_SHARE_SQL = (commission, pctExpr, unsplitExpr = '0') =>
-  `(MIN(${unsplitExpr}, ${commission})`
+export const ADVISOR_SHARE_SQL = (commission, pctExpr, unsplitExpr = '0', offTopExpr = '0') => {
+  const whole = `MIN(${unsplitExpr}, ${commission})`;
+  const rest = `((${commission}) - ${whole})`;
+  // What is split: the rest, less whatever comes off the top, which can never take more than there is.
+  const net = `(${rest} - MAX(0, MIN(${offTopExpr}, ${rest})))`;
   // The same as shareOf: the fraction of a cent is cut off, never rounded up, with the same nudge for a share that is exactly a cent.
-  + ` + CAST((((${commission}) - MIN(${unsplitExpr}, ${commission})) * (${pctExpr}) / 100.0)`
-  + ` + (CASE WHEN (((${commission}) - MIN(${unsplitExpr}, ${commission})) * (${pctExpr})) < 0 THEN -0.0000001 ELSE 0.0000001 END) AS INTEGER))`;
+  return `(${whole} + CAST((${net} * (${pctExpr}) / 100.0)`
+    + ` + (CASE WHEN (${net} * (${pctExpr})) < 0 THEN -0.0000001 ELSE 0.0000001 END) AS INTEGER))`;
+};
+
+/** What comes off the top of one reservation's commission: offTopCents in SQLite. Takes the bookings table's alias. */
+export const OFF_TOP_SQL = (b = 'b') =>
+  `(CASE WHEN ${b}.lead_source = '${CRUISE_COMPETE}' THEN CAST(ROUND(COALESCE((SELECT SUM(p.amount_cents) FROM booking_pricing p
+      WHERE p.booking_id = ${b}.id AND p.kind = 'fare'), 0) * ${CRUISE_COMPETE_OFF_TOP_PCT} / 100.0) AS INTEGER) ELSE 0 END)`;

@@ -14,7 +14,7 @@ import { json, badRequest, oneOf, uid, now, readJson } from './util.js';
 import { requireUser, requireAdmin, isAdmin } from './auth.js';
 import * as db from './db.js';
 import {
-  SPLIT_PCT_SQL, ADVISOR_SHARE_SQL, UNSPLIT_SQL, EARNED_SQL, NO_COMMISSION, COMMISSION_RECEIVED,
+  SPLIT_PCT_SQL, ADVISOR_SHARE_SQL, OFF_TOP_SQL, offTopLeft, UNSPLIT_SQL, EARNED_SQL, NO_COMMISSION, COMMISSION_RECEIVED,
   UNSPLIT_COMMISSION_KINDS, shareOf,
 } from './split.js';
 import { settlement, SETTLEMENT_STATES, COMMISSION_KINDS } from './reconcile.js';
@@ -131,7 +131,8 @@ export async function handleListCommissions(request, env) {
                JOIN advisor_payouts p2 ON p2.id = l.payout_id
               WHERE l.booking_id = b.id) AS last_paid_out_on,
             ${ADVISOR_SHARE_SQL(EARNED_SQL('b.commission_cents', 'b.commission_status'),
-              pct, UNSPLIT_SQL('b.id'))} AS advisor_cents,
+              pct, UNSPLIT_SQL('b.id'), OFF_TOP_SQL('b'))} AS advisor_cents,
+            ${OFF_TOP_SQL('b')} AS off_top_cents,
             ${UNSPLIT_SQL('b.id')} AS unsplit_cents,
             COALESCE(NULLIF(TRIM(COALESCE(u.first_name,'') || ' ' || COALESCE(u.last_name,'')), ''), u.email)
               AS advisor_name
@@ -173,7 +174,7 @@ export async function handleListCommissions(request, env) {
     // up to what came in or a payout cannot be checked against the bank.
     const payout = r.commission_status === NO_COMMISSION
       ? { advisorCents: 0, agencyCents: r.received_cents || 0 }
-      : shareOf(r.received_cents, r.split_pct, r.received_unsplit_cents);
+      : shareOf(r.received_cents, r.split_pct, r.received_unsplit_cents, r.off_top_cents);
 
     return {
       ...r, back, daysSince, bucket: bucketFor(daysSince),
@@ -325,7 +326,7 @@ export async function handleListCommissions(request, env) {
       if (!b) continue;
       const e = lines.get(x.booking_id) || {
         booking_id: b.id, advisor_id: b.user_id, advisor_name: b.advisor_name, client_name: b.client_name, supplier: b.supplier, confirmation_number: b.confirmation_number,
-        depart_date: b.depart_date, split_pct: b.split_pct, received_cents: 0, unsplit_cents: 0, received_on: x.received_on, payout_on: x.payout_on,
+        depart_date: b.depart_date, split_pct: b.split_pct, off_top_cents: b.off_top_cents || 0, received_cents: 0, unsplit_cents: 0, received_on: x.received_on, payout_on: x.payout_on,
         // What the vendor still owes on the reservation, by part, so a statement can say a bonus is yet to come rather than
         // looking as though the line is the whole of what was expected.
         still_cents: b.outstanding_cents || 0, still_by_kind: b.outstanding_by_kind || {},
@@ -336,9 +337,23 @@ export async function handleListCommissions(request, env) {
       e.payout_on = x.payout_on;
       lines.set(x.booking_id, e);
     }
+    // Cruise Compete's three per cent comes off once, from the first money in, so what an earlier statement took is not taken again.
+    if ([...lines.values()].some((e) => e.off_top_cents > 0)) {
+      const earlier = await env.DB.prepare(
+        `SELECT r.booking_id, COALESCE(SUM(r.amount_cents), 0) AS cents
+           FROM commission_receipts r JOIN bookings b ON b.id = r.booking_id
+          WHERE ${scopedWhere} AND ${shown} AND COALESCE(r.kind, '') NOT IN (${UNSPLIT_COMMISSION_KINDS.map((k) => `'${k}'`).join(', ')})
+            AND ${byPayDate ? 'r.payout_on' : arrived} < ?
+          GROUP BY r.booking_id`
+      ).bind(...binds, stFrom).all();
+      for (const x of earlier.results || []) {
+        const e = lines.get(x.booking_id);
+        if (e) e.off_top_cents = offTopLeft(e.off_top_cents, x.cents);
+      }
+    }
     payload.statementLines = [...lines.values()].map((e) => {
-      const s = shareOf(e.received_cents, e.split_pct, e.unsplit_cents);
-      return { ...e, advisor_cents: s.advisorCents, agency_cents: s.agencyCents };
+      const s = shareOf(e.received_cents, e.split_pct, e.unsplit_cents, e.off_top_cents);
+      return { ...e, off_top_cents: s.offTopCents, advisor_cents: s.advisorCents, agency_cents: s.agencyCents };
     });
     payload.statementRange = { from: stFrom, to: stTo, basis: byPayDate ? 'payout' : 'received' };
     payload.agencyName = user.agency_name || user.agencyName || '';

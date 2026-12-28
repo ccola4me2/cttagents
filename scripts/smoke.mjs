@@ -1082,6 +1082,35 @@ async function main() {
   const relocked = await call(admin, 'POST', unlockAt, { open: false });
   check(relocked.status === 200 && relocked.data?.until === null, 'and can lock it again at once', `status ${relocked.status}`);
 
+  // Cruise Compete: 3% of the fare off the top, then 90% to the advisor. $2,000 fare and $300 commission pays $216 and $84.
+  const compete = await call(advisor, 'POST', '/api/bookings', {
+    clientName: `Compete Client ${stamp}`, supplier: `Compete Line ${stamp}`, departDate: isoDay(240),
+    gross: '2400', commission: '300', status: 'booked', cruiseCompete: true,
+  });
+  const competeId = compete.data?.booking?.id;
+  if (competeId) cleanup('the Cruise Compete reservation', () => dropBooking(competeId));
+  await call(advisor, 'PUT', `/api/bookings/${competeId}/pricing`, {
+    cells: [{ kind: 'fare', amount: '2000', commissionable: 1 }, { kind: 'taxes', amount: '400', commissionable: 0 }],
+    commissions: [{ kind: 'base', amount: '300' }],
+  });
+  const competeRecord = await call(advisor, 'GET', `/api/bookings/${competeId}/record`);
+  const competeSplit = competeRecord.data?.split || {};
+  check(competeSplit.cruiseCompete === true && competeSplit.pct === 90 && competeSplit.offTopCents === 6000 && competeSplit.advisorCents === 21600,
+    'a Cruise Compete trip takes 3% of the fare off first and pays the advisor 90% of the rest',
+    JSON.stringify({ commission: competeRecord.data?.booking?.commission_cents, pct: competeSplit.pct, off: competeSplit.offTopCents, advisor: competeSplit.advisorCents }));
+  const competeList = await call(advisor, 'GET', '/api/commissions');
+  const competeRow = (competeList.data?.rows || []).find((r) => r.id === competeId);
+  check(competeRow?.advisor_cents === 21600 && competeRow?.off_top_cents === 6000,
+    'and the share worked out in the database agrees', JSON.stringify({ advisor: competeRow?.advisor_cents, off: competeRow?.off_top_cents }));
+  const competeFields = { clientName: `Compete Client ${stamp}`, supplier: `Compete Line ${stamp}`, departDate: isoDay(240),
+    gross: '2400', commission: '300', status: 'booked', cruiseCompete: false };
+  const competeOff = await call(advisor, 'PUT', `/api/bookings/${competeId}`, competeFields);
+  check(competeOff.status === 403, 'an advisor cannot take Cruise Compete off', `status ${competeOff.status}`);
+  const competeOwner = await call(admin, 'PUT', `/api/bookings/${competeId}`, competeFields);
+  const competeAfter = await call(admin, 'GET', `/api/bookings/${competeId}/record`);
+  check(competeOwner.status === 200 && competeAfter.data?.split?.cruiseCompete === false && competeAfter.data?.split?.offTopCents === 0,
+    'and an owner can', `status ${competeOwner.status}`);
+
   // The vendor cards on Reports: the agency's for an owner, their own for an advisor, whatever the address asks for.
   const vendorTotal = (r) => Object.values((r.data?.vendors?.rows || []).find((v) => v.vendor === sharedLine)?.years || {})
     .reduce((n, y) => n + (y.allCents || 0), 0);

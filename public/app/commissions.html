@@ -315,7 +315,7 @@ function render() {
     ? `<div class="muted" style="font-size:.72rem;">${esc(short(r.last_paid_out_on))}</div>` : ''}</td>
           <td class="num">${(r.due_cents || 0) > 0
     ? `<strong>${money(r.due_cents)}</strong>` : '<span class="muted">-</span>'}
-            <div class="muted" style="font-size:.72rem;">${esc(String(r.split_pct))}%${
+            <div class="muted" style="font-size:.72rem;">${esc(String(r.split_pct))}%${r.off_top_cents ? ` after ${money(r.off_top_cents)} Cruise Compete` : ''}${
   r.payout_cents === r.advisor_cents ? ''
     : ` &middot; ${money(r.advisor_cents)} in full`}</div></td>
           <td class="num">${mayTouch(r)

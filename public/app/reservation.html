@@ -361,6 +361,7 @@
         <select id="sp-source" name="leadSource">
           <option value="personal">The advisor generated it</option>
           <option value="company">A lead the agency provided</option>
+          <option value="cruisecompete">Cruise Compete</option>
         </select>
         <p class="field-hint">Which of the two agreements this trip follows. Moving it
           picks the rate agreed when the reservation was taken, not today's.</p></div>
@@ -1058,6 +1059,17 @@ function drawDetail() {
   const row = (...cells) => `<div class="field-row">${cells.join('')}</div>`;
   const group = (title) => `<p class="form-group">${esc(title)}</p>`;
 
+  // Cruise Compete: anybody may tick it, only an owner may untick it or move a company lead onto it.
+  const sp = d.split || {};
+  const competeShut = ro || (!sp.canChange && (sp.cruiseCompete || sp.leadSource === 'company'));
+  const competeBox = !o.cruiseCompete ? '' : `<div class="field">
+    <label style="display:flex;gap:.5rem;align-items:center;">
+      <input type="checkbox" id="f-cruiseCompete" name="cruiseCompete" style="width:auto;"${sp.cruiseCompete ? ' checked' : ''}${competeShut ? ' disabled' : ''}>
+      Cruise Compete</label>
+    <p class="field-hint">${sp.cruiseCompete && !sp.offTopCents && b.commission_cents
+      ? 'Enter the fare under Pricing so the 3% can come off.'
+      : 'The agency keeps 3% of the cruise fare, then the advisor keeps 90% of the rest of the commission.'}</p></div>`;
+
   document.getElementById('detail-fields').innerHTML = [
     group('Who and what'),
     row(text('clientName', 'Client', b.client_name),
@@ -1069,6 +1081,7 @@ function drawDetail() {
          <option value="client"${b.personal ? '' : ' selected'}>Client reservation</option>
          <option value="personal"${b.personal ? ' selected' : ''}>My own travel</option>
        </select></div>`,
+    competeBox,
 
     group('Vendor'),
     // The same pickers as the new reservation form: choose a cruise line, then the ship, then the
@@ -1176,7 +1189,8 @@ function drawDetail() {
        ${d.split && d.split.earns !== false && d.split.pct !== 100 ? `<dt>You keep</dt><dd><strong>${money(d.split.advisorCents)}</strong>
          <span class="muted" style="display:block;margin-top:.15rem;">${
            esc(String(d.split.pct))}% ${d.split.overridden
-           ? 'set on this trip' : 'by the agreement this trip was taken under'}${d.split.agencyCents === undefined
+           ? 'set on this trip' : d.split.cruiseCompete ? 'for Cruise Compete' : 'by the agreement this trip was taken under'}${d.split.offTopCents
+             ? `, after ${money(d.split.offTopCents)} (3% of the fare) comes off first` : ''}${d.split.agencyCents === undefined
              ? '' : `; the agency keeps ${money(d.split.agencyCents)}`}${d.split.unsplitCents
              ? `. ${money(d.split.unsplitCents)} of it is TC or bonus and is yours in full,
                 so the split applies to the rest` : ''}</span></dd>` : ''}
@@ -3205,12 +3219,15 @@ function openSplit() {
       + `The percentage applies to the other ${money(d.booking.commission_cents - sp.unsplitCents)}.`
     : `${money(d.booking.commission_cents)} commission on this reservation.`;
   splitForm.elements.advisorSplitPct.value = sp.overridden ? String(sp.pct) : '';
-  splitForm.elements.leadSource.value = sp.leadSource === 'company' ? 'company' : 'personal';
+  splitForm.querySelector('option[value="cruisecompete"]').hidden = !(d.fieldOptions || {}).cruiseCompete;
+  splitForm.elements.leadSource.value = sp.leadSource || 'personal';
   const company = sp.leadSource === 'company';
   const agreed = company && sp.agreedLeadPct !== null ? sp.agreedLeadPct : sp.agreedPct;
   const now = company && sp.leadPct !== null ? sp.leadPct : sp.defaultPct;
   const hint = document.getElementById('sp-hint');
-  if (agreed === null) {
+  if (sp.cruiseCompete) {
+    hint.textContent = 'Cruise Compete: 3% of the cruise fare comes off first, then they keep 90%. Leave it blank to follow that.';
+  } else if (agreed === null) {
     hint.textContent = now === null
       ? 'Leave it blank to keep all of it, which is the standing arrangement.'
       : `Leave it blank to follow the standing agreement of ${now}%.`;
@@ -3804,6 +3821,9 @@ onSubmit(detailForm, async (values) => {
   // Unticked, a checkbox sends nothing at all, and the API would read that as
   // no change rather than as false. Sent explicitly both ways.
   values.personal = detailForm.elements.reservationType.value === 'personal';
+  const competeEl = detailForm.elements.cruiseCompete;
+  if (competeEl && !competeEl.disabled) values.cruiseCompete = competeEl.checked;
+  else delete values.cruiseCompete;
   // Moving a reservation to cancelled from the form asks why, the same as the Cancel the trip button.
   if (values.status === 'cancelled' && d.booking.status !== 'cancelled') {
     const why = await askCancelReason(d.booking.client_name);

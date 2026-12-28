@@ -20,7 +20,7 @@ import { json, badRequest, notFound, clean, cleanDate, toCents, oneOf, uid, now,
 import { requireUser, requireAdmin, isAdmin } from './auth.js';
 import * as db from './db.js';
 import {
-  SPLIT_PCT_SQL, ADVISOR_SHARE_SQL, NO_COMMISSION, UNSPLIT_COMMISSION_KINDS,
+  SPLIT_PCT_SQL, ADVISOR_SHARE_SQL, OFF_TOP_SQL, NO_COMMISSION, UNSPLIT_COMMISSION_KINDS,
 } from './split.js';
 import { receiptShown, nextPayDate, todayIso } from './paydates.js';
 
@@ -62,7 +62,7 @@ export function dueSql(alias = 'b', through = null) {
                                 AND r.kind IN (${EXEMPT_RECEIPTS})), 0)`;
   // A waived trip pays nobody, the same rule every other total reads through.
   const share = `(CASE WHEN ${alias}.commission_status = '${NO_COMMISSION}' THEN 0
-                       ELSE ${ADVISOR_SHARE_SQL(received, SPLIT_PCT_SQL(alias), exempt)} END)`;
+                       ELSE ${ADVISOR_SHARE_SQL(received, SPLIT_PCT_SQL(alias), exempt, OFF_TOP_SQL(alias))} END)`;
   const paid = `COALESCE((SELECT SUM(l.amount_cents) FROM advisor_payout_lines l
                             WHERE l.booking_id = ${alias}.id), 0)`;
   return { share, paid, due: `(${share} - ${paid})` };

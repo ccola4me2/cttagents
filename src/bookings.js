@@ -22,7 +22,7 @@ import { listTravellers, listAmenities, passportProblem,
 import { PAYMENT_TYPES, releaseCredit, buildSchedule, followBookingDates,
   chaseDateOf, setChaseDate } from './payments.js';
 import {
-  COMPANY_LEAD, NO_COMMISSION, COMMISSION_RECEIVED, splitPct, shareOf, UNSPLIT_COMMISSION_KINDS,
+  COMPANY_LEAD, CRUISE_COMPETE, offersCruiseCompete, offTopCents, NO_COMMISSION, COMMISSION_RECEIVED, splitPct, shareOf, UNSPLIT_COMMISSION_KINDS,
 } from './split.js';
 import { listOptions } from './options.js';
 import { listTiers, penaltyToday } from './penalties.js';
@@ -354,7 +354,7 @@ export async function handleListBookings(request, env) {
     suppliers: await db.supplierOptions(env, scope),
     // The same lists the record page gets, so the new reservation form and the
     // validator cannot disagree about what a status may be.
-    fieldOptions: FIELD_OPTIONS,
+    fieldOptions: { ...FIELD_OPTIONS, cruiseCompete: offersCruiseCompete(user.agency_id) },
     scope: db.scopeLabel(scope, user),
     advisors: await db.advisorOptions(env, user),
   });
@@ -527,6 +527,8 @@ export async function handleBookingRecord(request, env, id) {
   // What the advisor who booked it keeps, and what the agency keeps. Shown
   // on the reservation because that is where the override is set, and a
   // percentage with no money beside it is easy to get backwards.
+  // What comes off before the split on a Cruise Compete trip: three per cent of the fare lines.
+  const offTop = offTopCents(booking, priceLines.filter((l) => l.kind === 'fare').reduce((n, l) => n + (l.amount_cents || 0), 0));
   const split = (() => {
     const pct = splitPct(booking, booking.default_split_pct, booking.lead_split_pct);
     // A TC credit or a bonus is the advisor's in full, so it comes out of
@@ -555,7 +557,8 @@ export async function handleBookingRecord(request, env, id) {
       // Which of the two agreements this trip is under, and the rate each
       // one carries. The page shows both, because a percentage on its own
       // does not say why it is that number.
-      leadSource: booking.lead_source === COMPANY_LEAD ? COMPANY_LEAD : 'personal',
+      leadSource: [COMPANY_LEAD, CRUISE_COMPETE].includes(booking.lead_source) ? booking.lead_source : 'personal',
+      cruiseCompete: booking.lead_source === CRUISE_COMPETE,
       leadPct: booking.lead_split_pct === null || booking.lead_split_pct === undefined
         ? null : Number(booking.lead_split_pct),
       // Only an admin may move a trip between the two, or write a figure
@@ -568,7 +571,7 @@ export async function handleBookingRecord(request, env, id) {
       // agreement and it has not changed; only the money is nil.
       earns: booking.commission_status !== NO_COMMISSION,
       ...shareOf(booking.commission_status === NO_COMMISSION
-        ? 0 : booking.commission_cents, pct, unsplit),
+        ? 0 : booking.commission_cents, pct, unsplit, offTop),
     };
   })();
 
@@ -613,7 +616,7 @@ export async function handleBookingRecord(request, env, id) {
     // Money against a waived trip is left whole with the agency rather than
     // split or dropped, so the two halves always add back up to what came in.
     const payout = earns
-      ? shareOf(receivedCents, split.pct, unsplitCents)
+      ? shareOf(receivedCents, split.pct, unsplitCents, offTop)
       : { advisorCents: 0, agencyCents: receivedCents };
     const { state, variance } = settlement(expectedCents, receivedCents);
     // Whether the only part still out is the bonus. A vendor who has paid the
@@ -716,7 +719,7 @@ export async function handleBookingRecord(request, env, id) {
     // The lists the edit form needs, so the page and the validator can never
     // disagree about what a status or a product type may be. The reservations
     // list hardcoded its own copies and drifted from these twice.
-    fieldOptions: FIELD_OPTIONS,
+    fieldOptions: { ...FIELD_OPTIONS, cruiseCompete: offersCruiseCompete(user.agency_id) },
     documentsReady: docsReady(env),
     // Other vendors, where a trip still carries any. Nothing adds them now,
     // and the page shows what is left so a confirmation number does not go
@@ -852,6 +855,10 @@ export async function handleCreateBooking(request, env) {
     { ghlContactId: fields.ghlContactId });
   fields.vendorId = await resolveVendor(env, user.id, fields.supplier);
   let booking = await db.createBooking(env, user.id, fields);
+  if (raw.cruiseCompete === true && offersCruiseCompete(user.agency_id)) {
+    await db.setCruiseCompete(env, booking.id, user.id, true);
+    booking = await db.getBooking(env, booking.id, user.id) || booking;
+  }
   if (booking.group_id) {
     await applyGroupTerms(env, user.id, booking.id, booking.group_id, null);
     booking = await db.getBooking(env, booking.id, user.id) || booking;
@@ -1158,6 +1165,15 @@ export async function handleUpdateBooking(request, env, id) {
   // and let them set one by posting it.
   const before = await db.getBooking(env, id, owner.id);
   if (!before) return notFound('Booking not found.');
+  // Cruise Compete changes what the advisor is paid. An advisor may put it on; only an owner may take it off again, or move a
+  // company lead onto it, since either would hand back a higher share.
+  const wasCompete = before.lead_source === CRUISE_COMPETE;
+  const compete = Object.prototype.hasOwnProperty.call(raw, 'cruiseCompete') && offersCruiseCompete(user.agency_id)
+    ? Boolean(raw.cruiseCompete) : wasCompete;
+  if (compete !== wasCompete && !isAdmin(user)) {
+    if (wasCompete) return forbidden('Only an owner can take Cruise Compete off a reservation.');
+    if (before.lead_source === COMPANY_LEAD) return forbidden('The agency gave you this lead. Ask the owner to change where it came from.');
+  }
   if (fields.status === 'cancelled' && before.status !== 'cancelled' && !cancelReason) return badRequest(db.CANCEL_REASON_NEEDED);
   fields.advisorSplitPct = before.advisor_split_pct === null
     || before.advisor_split_pct === undefined ? null : Number(before.advisor_split_pct);
@@ -1191,6 +1207,10 @@ export async function handleUpdateBooking(request, env, id) {
     { ghlContactId: fields.ghlContactId });
   fields.vendorId = await resolveVendor(env, owner.id, fields.supplier);
   const booking = await db.updateBooking(env, id, owner.id, fields);
+  if (compete !== wasCompete) {
+    await db.setCruiseCompete(env, id, owner.id, compete);
+    booking.lead_source = compete ? CRUISE_COMPETE : 'personal';
+  }
   if (!booking) return notFound('Booking not found.');
   if ((booking.group_id || null) !== (before.group_id || null)) {
     await applyGroupTerms(env, owner.id, id, booking.group_id || null, before.group_id || null);
