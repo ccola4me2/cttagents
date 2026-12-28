@@ -1072,6 +1072,16 @@ async function main() {
   check(ownerShared.status === 201 && theirShared.status === 201,
     'two advisors each sell through the same vendor');
 
+  // An owner's Unlock on an advisor's reservation. The two hours cannot be waited out here, so this checks who may press it.
+  const unlockAt = `/api/bookings/${theirSharedId}/unlock`;
+  const unlockForged = await call(advisor, 'POST', unlockAt, { open: true });
+  check(unlockForged.status === 403, 'an advisor cannot unlock a reservation', `status ${unlockForged.status}`);
+  const unlocked = await call(admin, 'POST', unlockAt, { open: true });
+  check(unlocked.status === 200 && unlocked.data?.until > Date.now() / 1000 + 23 * 3600,
+    'an owner unlocks an advisor\'s reservation for a day', `status ${unlocked.status}`);
+  const relocked = await call(admin, 'POST', unlockAt, { open: false });
+  check(relocked.status === 200 && relocked.data?.until === null, 'and can lock it again at once', `status ${relocked.status}`);
+
   // The vendor cards on Reports: the agency's for an owner, their own for an advisor, whatever the address asks for.
   const vendorTotal = (r) => Object.values((r.data?.vendors?.rows || []).find((v) => v.vendor === sharedLine)?.years || {})
     .reduce((n, y) => n + (y.allCents || 0), 0);

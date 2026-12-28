@@ -8,7 +8,7 @@
 import {
   json, badRequest, notFound, forbidden, clean, cleanDate, badDate, toCents, oneOf, readJson, now,
 } from './util.js';
-import { requireUser, isAdmin } from './auth.js';
+import { requireUser, requireAdmin, isAdmin } from './auth.js';
 import { tenantFor } from './tenant.js';
 import { paymentFormFor } from './brand.js';
 import * as db from './db.js';
@@ -369,6 +369,20 @@ export async function handleGetBooking(request, env, id) {
   if (!found) return notFound('Booking not found.');
   const shown = await db.maskCommissionStatus(env, user, found);
   return json({ booking: await attachPayoutState(env, db.scopeFor(env, user, request), shown) });
+}
+
+/** An owner opens a locked reservation to its advisor for a day, or closes it again. */
+export async function handleUnlockBooking(request, env, id) {
+  const { user, response } = await requireAdmin(request, env);
+  if (response) return response;
+  const owner = await db.writerForBooking(env, user, id);
+  if (!owner) return notFound('Reservation not found.');
+  const body = await readJson(request);
+  const until = body && body.open === false ? 0 : now() + db.UNLOCK_HOURS * 3600;
+  await db.setUnlock(env, id, until);
+  await db.logActivity(env, owner.id, 'booking.update',
+    db.byHand(until ? `Unlocked a reservation for ${db.UNLOCK_HOURS} hours` : 'Locked a reservation again', user, owner), { id });
+  return json({ until: until || null });
 }
 
 /**
@@ -752,6 +766,11 @@ export async function handleBookingRecord(request, env, id) {
     editable: db.mayWrite(user, booking),
     // Booked reservations are fixed for an advisor: see db.bookingLocked.
     locked: await db.bookingLocked(env, user, booking.id),
+    // Past its two hours: an owner is offered Unlock on an advisor's reservation, and the advisor is told how long it is open.
+    unlock: db.pastLock(booking) ? {
+      until: (await db.unlockedUntil(env, booking.id)) || null,
+      canUnlock: isAdmin(user) && !user.acting_as && booking.user_id !== user.id,
+    } : null,
     // Null when it is the reader's own, so the page has nothing to announce.
     onBehalfOf: booking.user_id === user.id ? null : (booking.advisor_name || 'another advisor'),
     today: new Date().toISOString().slice(0, 10),

@@ -40,6 +40,7 @@ import {
 import { handleProposals, handleMarkBooked, handleSetDeclined } from './proposals.js'; import {
   handleListBookings,
   handleGetBooking,
+  handleUnlockBooking,
   handleBookingRecord,
   handleCreateBooking,
   handleUpdateBooking,
@@ -1697,6 +1698,8 @@ async function routeApi(request, env, path, method) {
   if (path === '/api/reports/vendor-level' && method === 'PUT') return handleSaveVendorLevel(request, env);
   if (path === '/api/reports/attribution' && method === 'GET') return handleAttribution(request, env);
   if (path === '/api/reviews' && method === 'GET') return handleListReviews(request, env);
+  const unlockMatch = path.match(/^\/api\/bookings\/([^/]+)\/unlock$/);
+  if (unlockMatch && method === 'POST') return handleUnlockBooking(request, env, unlockMatch[1]);
   const askReview = path.match(/^\/api\/bookings\/([^/]+)\/ask-review$/);
   if (askReview && method === 'POST') return handleAskReview(request, env, askReview[1]);
   // Everyone whose documents will stop them travelling, across the whole book.

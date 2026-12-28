@@ -2414,8 +2414,20 @@ function render() {
   const lockedNote = d.editable && d.locked ? `<div class="notice notice-info">
         This reservation is booked, so its details and pricing are locked. You can still correct or replace who is
         travelling, post payments, add notes and tasks, upload documents, and cancel the trip. To change anything
-        else, or to add or take off a traveller, ask the owner.</div>` : '';
-  ro2.innerHTML = lockedNote + (!d.onBehalfOf ? '' : (d.editable
+        else, or to add or take off a traveller, ask the owner to unlock it.</div>` : '';
+  const until = d.unlock && d.unlock.until
+    ? new Date(d.unlock.until * 1000).toLocaleString('en-US', { weekday: 'long', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+    : '';
+  const unlockNote = !d.unlock ? '' : d.unlock.canUnlock
+    ? `<div class="notice notice-info">${d.unlock.until
+      ? `Unlocked for <strong>${esc(d.onBehalfOf || 'the advisor')}</strong> until ${esc(until)}, then it locks again.
+          <button class="btn btn-ghost btn-sm" type="button" data-unlock="0">Lock it now</button>`
+      : `This reservation is booked, so it is locked for <strong>${esc(d.onBehalfOf || 'its advisor')}</strong>.
+          <button class="btn btn-secondary btn-sm" type="button" data-unlock="1">Unlock for 24 hours</button>`}</div>`
+    : (d.unlock.until && !d.locked
+      ? `<div class="notice notice-info">The owner unlocked this reservation until ${esc(until)}. Make your changes and save them before then.</div>`
+      : '');
+  ro2.innerHTML = lockedNote + unlockNote + (!d.onBehalfOf ? '' : (d.editable
     ? `<div class="notice notice-info">
         You are working on <strong>${esc(d.onBehalfOf)}</strong>'s reservation. Anything you
         change here is saved as theirs, stays on their production and their commission, and
@@ -2423,6 +2435,17 @@ function render() {
     : `<div class="notice notice-info">
         This is ${esc(d.onBehalfOf)}'s reservation, so it is read only for you. Everything is
         here to look at; the buttons that would change it are not shown.</div>`));
+  const unlockBtn = ro2.querySelector('[data-unlock]');
+  if (unlockBtn) unlockBtn.addEventListener('click', async () => {
+    unlockBtn.disabled = true;
+    try {
+      await api(`/api/bookings/${encodeURIComponent(id)}/unlock`, { method: 'POST', body: { open: unlockBtn.dataset.unlock === '1' } });
+      await load();
+    } catch (err) {
+      unlockBtn.disabled = false;
+      alert(err.message || 'Could not change the lock.');
+    }
+  });
   const ask = document.getElementById('ask-review');
   if (ask) ask.addEventListener('click', async () => {
     ask.disabled = true;

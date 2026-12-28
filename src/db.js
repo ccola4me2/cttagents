@@ -1008,6 +1008,36 @@ export const LOCKED_STATUSES = ['booked', 'travelled'];
 const LOCK_GRACE_SECONDS = 2 * 60 * 60;
 export const LOCKED_MESSAGE = 'This reservation is booked, so it is locked. Ask the owner to change it.';
 
+/** Past the two hours, and booked or travelled: locked to an advisor unless an owner has opened it. */
+export function pastLock(row) {
+  return LOCKED_STATUSES.includes(row.status)
+    && Number(row.created_at || 0) < Math.floor(Date.now() / 1000) - LOCK_GRACE_SECONDS;
+}
+
+/** How long an owner's Unlock lasts. It closes by itself, so nothing is left open by being forgotten. */
+export const UNLOCK_HOURS = 24;
+const unlockKey = (bookingId) => `booking_unlock:${bookingId}`;
+
+/** When an unlocked reservation locks again, in seconds, or 0 when it is not unlocked. */
+export async function unlockedUntil(env, bookingId) {
+  const row = await env.DB.prepare('SELECT value FROM app_settings WHERE key = ?').bind(unlockKey(bookingId)).first();
+  const until = Number((row && row.value) || 0);
+  return until > Math.floor(Date.now() / 1000) ? until : 0;
+}
+
+/** Opens one reservation until a moment, or closes it again with 0. The caller has already checked who is asking. */
+export async function setUnlock(env, bookingId, until) {
+  if (!until) {
+    await env.DB.prepare('DELETE FROM app_settings WHERE key = ?').bind(unlockKey(bookingId)).run();
+    return;
+  }
+  const at = Math.floor(Date.now() / 1000);
+  await env.DB.prepare(
+    `INSERT INTO app_settings (key, value, created_at, updated_at) VALUES (?, ?, ?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+  ).bind(unlockKey(bookingId), String(until), at, at).run();
+}
+
 export async function bookingLocked(env, user, bookingId) {
   if (!bookingId || (user && user.role === 'admin')) return false;
   // A non-owner only ever edits their own reservation (writerFor has already
@@ -1016,8 +1046,8 @@ export async function bookingLocked(env, user, bookingId) {
     .bind(bookingId, user.id).first();
   // Two hours of grace from the moment it was entered, because entering a
   // booked reservation and then adding its pricing and travellers is one job.
-  return Boolean(row && LOCKED_STATUSES.includes(row.status)
-    && Number(row.created_at || 0) < Math.floor(Date.now() / 1000) - LOCK_GRACE_SECONDS);
+  if (!row || !pastLock(row)) return false;
+  return !(await unlockedUntil(env, bookingId));
 }
 
 /** The same, asked about a child row (a traveller, an amenity or a price line). */
