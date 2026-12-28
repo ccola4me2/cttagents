@@ -514,6 +514,7 @@ import {
   handleProduction,
   handleMonth,
 } from './reports.js';
+import { handleVendorProduction, handleSaveVendorLevel } from './vendorlevels.js';
 import { handleAttribution } from './attribution.js';
 import { handleListReviews, handleAskReview } from './reviews.js';
 import {
@@ -622,6 +623,7 @@ const PAGE_FILES = {
   '/app/form': '/app/form.html',
   '/app/bookings': '/app/reservations.html',
   '/app/reports': '/app/reports.html',
+  '/app/vendor-production': '/app/vendor-production.html',
   '/app/corporate-targets': '/app/corporate-targets.html',
   '/app/quick-proposals': '/app/quick-proposals.html',
   '/app/quick-proposal': '/app/quick-proposal.html',
@@ -1691,6 +1693,8 @@ async function routeApi(request, env, path, method) {
     return handleSetCommissionStatus(request, env);
   }
   if (path === '/api/reports/production' && method === 'GET') return handleProduction(request, env);
+  if (path === '/api/reports/vendor' && method === 'GET') return handleVendorProduction(request, env);
+  if (path === '/api/reports/vendor-level' && method === 'PUT') return handleSaveVendorLevel(request, env);
   if (path === '/api/reports/attribution' && method === 'GET') return handleAttribution(request, env);
   if (path === '/api/reviews' && method === 'GET') return handleListReviews(request, env);
   const askReview = path.match(/^\/api\/bookings\/([^/]+)\/ask-review$/);

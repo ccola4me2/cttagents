@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vendor production | CTT Agent Portal</title>
+<meta name="robots" content="noindex, nofollow">
+<link rel="icon" href="/logo-mark.png" type="image/png">
+<link rel="stylesheet" href="/css/app.css">
+</head>
+<body>
+<div class="shell">
+  <aside class="sidebar" id="sidebar"></aside>
+  <div class="main">
+    <header class="topbar">
+      <div><h1 id="title">Vendor</h1><p class="sub" id="whose">&nbsp;</p></div>
+      <div class="toolbar" style="margin:0;"><a class="btn btn-ghost btn-sm" href="/app/reports">Back to Production</a></div>
+    </header>
+    <div class="content">
+      <section class="card">
+        <div class="card-pad" style="display:flex;flex-wrap:wrap;gap:.6rem;align-items:center;">
+          <select id="basis" aria-label="Count by" style="width:auto;">
+            <option value="booked">By the date booked</option>
+            <option value="departing">By the sailing date</option>
+          </select>
+          <select id="range" aria-label="Period" style="width:auto;">
+            <option value="this">This year</option>
+            <option value="next">Next year</option>
+            <option value="last">Last year</option>
+            <option value="all">All time</option>
+            <option value="custom">Between two dates</option>
+          </select>
+          <span id="dates" hidden style="display:inline-flex;align-items:center;gap:.35rem;">
+            <input type="date" id="from" aria-label="From" style="width:auto;">
+            <span class="muted" style="font-size:.8rem;">to</span>
+            <input type="date" id="to" aria-label="To" style="width:auto;">
+          </span>
+          <select id="group" aria-label="Grouped by" style="width:auto;">
+            <option value="month">By month</option>
+            <option value="quarter" selected>By quarter</option>
+            <option value="year">By year</option>
+          </select>
+          <select id="personal" aria-label="Whose travel" style="width:auto;">
+            <option value="">Client trips only</option>
+            <option value="1">Include own travel</option>
+          </select>
+        </div>
+      </section>
+      <section class="card" id="level-card" hidden>
+        <div class="card-head"><h2>Next commission level</h2>
+          <button class="btn btn-ghost btn-sm" type="button" id="level-edit" hidden>Change target</button></div>
+        <div class="card-pad">
+          <div id="level"></div>
+          <form id="level-form" hidden style="display:flex;flex-wrap:wrap;gap:.8rem;align-items:flex-end;">
+            <label>Cruise fare needed<br><input name="target" inputmode="decimal" placeholder="102,500.00" style="width:11rem;"></label>
+            <label>Level now, %<br><input name="currentPct" inputmode="decimal" style="width:6rem;"></label>
+            <label>Next level, %<br><input name="nextPct" inputmode="decimal" style="width:6rem;"></label>
+            <label>This vendor counts<br><select name="basis" style="width:auto;">
+              <option value="booked">by the date booked</option>
+              <option value="departing">by the sailing date</option></select></label>
+            <button class="btn btn-primary" type="submit">Save target</button>
+          </form>
+          <p class="field-hint" id="level-note" style="margin:.6rem 0 0;"></p>
+        </div>
+      </section>
+      <section id="stats" class="stat-grid"></section>
+      <section class="card">
+        <div class="card-head"><h2 id="periods-title">By quarter</h2></div>
+        <div class="card-pad" id="periods"><p class="spinner">Loading...</p></div>
+      </section>
+      <section class="card">
+        <div class="card-head"><h2>Reservations</h2></div>
+        <div class="card-pad" id="list"></div>
+      </section>
+    </div>
+  </div>
+</div>
+<script type="module">
+import { api, mountShell, esc, money, showError } from '/js/app.js';
+await mountShell();
+
+const vendor = new URLSearchParams(location.search).get('vendor') || '';
+const el = (id) => document.getElementById(id);
+const basisEl = el('basis');
+const rangeEl = el('range');
+const groupEl = el('group');
+const form = el('level-form');
+let data = null;
+// Left to the vendor's own way of counting until somebody picks one.
+let basisPicked = '';
+let thisYear = new Date().getFullYear();
+
+try {
+  basisPicked = localStorage.getItem(`vendor-basis:${vendor.toLowerCase()}`) || '';
+  groupEl.value = localStorage.getItem('vendor-group') || 'quarter';
+} catch { /* the defaults are fine */ }
+
+el('title').textContent = vendor || 'Vendor';
+
+function bounds() {
+  const year = (y) => ({ from: `${y}-01-01`, to: `${y}-12-31` });
+  if (rangeEl.value === 'this') return year(thisYear);
+  if (rangeEl.value === 'next') return year(thisYear + 1);
+  if (rangeEl.value === 'last') return year(thisYear - 1);
+  if (rangeEl.value === 'custom') return { from: el('from').value, to: el('to').value };
+  return { from: '', to: '' };
+}
+
+async function load() {
+  const { from, to } = bounds();
+  const q = new URLSearchParams({ vendor });
+  if (basisPicked) q.set('basis', basisPicked);
+  if (from) q.set('from', from);
+  if (to) q.set('to', to);
+  if (el('personal').value) q.set('personal', '1');
+  try {
+    data = await api(`/api/reports/vendor?${q}`);
+    thisYear = Number(data.today.slice(0, 4));
+    basisEl.value = data.basis;
+    draw();
+  } catch (err) { showError(el('periods'), err); }
+}
+
+const dayOf = (r) => (data.basis === 'booked' ? r.bookedOn : r.departDate);
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** The month, quarter or year a day falls in, as a number that sorts and a name to read. */
+function bucket(day) {
+  const y = Number(day.slice(0, 4));
+  const m = Number(day.slice(5, 7));
+  if (groupEl.value === 'year') return { at: y, name: String(y) };
+  if (groupEl.value === 'quarter') { const q = Math.ceil(m / 3); return { at: y * 4 + q - 1, name: `Q${q} ${y}` }; }
+  return { at: y * 12 + m - 1, name: `${MONTHS[m - 1]} ${y}` };
+}
+
+/** The name of a bucket from its number, for the periods with nothing in them. */
+function nameOf(at) {
+  if (groupEl.value === 'year') return String(at);
+  if (groupEl.value === 'quarter') return `Q${(at % 4) + 1} ${Math.floor(at / 4)}`;
+  return `${MONTHS[at % 12]} ${Math.floor(at / 12)}`;
+}
+
+function draw() {
+  const rows = data.rows;
+  el('whose').textContent = data.vendorsAll ? 'Whole agency' : 'Your bookings';
+  const fare = rows.reduce((n, r) => n + r.fareCents, 0);
+  const gross = rows.reduce((n, r) => n + r.grossCents, 0);
+  const unpriced = rows.filter((r) => !r.fareCents).length;
+  el('stats').innerHTML = `
+    <div class="stat"><p class="label">Bookings</p><p class="value">${rows.length}</p>
+      <p class="meta">${data.basis === 'booked' ? 'Booked in this period' : 'Sailing in this period'}</p></div>
+    <div class="stat"><p class="label">Cruise fare</p><p class="value">${money(fare)}</p>
+      <p class="meta">Commissionable fare${unpriced ? `. ${unpriced} with none entered` : ''}</p></div>
+    <div class="stat"><p class="label">Trip total</p><p class="value">${money(gross)}</p>
+      <p class="meta">With taxes, gratuities and packages</p></div>`;
+
+  // Every period in the range is listed, empty ones too.
+  const sums = new Map();
+  for (const r of rows) {
+    const day = dayOf(r);
+    if (!day) continue;
+    const at = bucket(day).at;
+    const s = sums.get(at) || { n: 0, fare: 0, gross: 0 };
+    s.n += 1; s.fare += r.fareCents; s.gross += r.grossCents;
+    sums.set(at, s);
+  }
+  const { from, to } = bounds();
+  const keys = [...sums.keys()];
+  const first = from ? bucket(from).at : Math.min(...keys);
+  const last = to ? bucket(to).at : Math.max(...keys);
+  const periods = [];
+  if (Number.isFinite(first) && Number.isFinite(last)) {
+    for (let at = first; at <= last && periods.length < 240; at += 1) periods.push({ name: nameOf(at), ...(sums.get(at) || { n: 0, fare: 0, gross: 0 }) });
+  }
+  el('periods-title').textContent = { month: 'By month', quarter: 'By quarter', year: 'By year' }[groupEl.value];
+  const dash = '<span class="muted">-</span>';
+  el('periods').innerHTML = periods.length ? `<div class="table-wrap"><table class="grid">
+      <thead><tr><th>${data.basis === 'booked' ? 'Booked in' : 'Sailing in'}</th><th class="num">Bookings</th>
+        <th class="num">Cruise fare</th><th class="num">Trip total</th></tr></thead>
+      <tbody>${periods.map((p) => `<tr><td>${esc(p.name)}</td><td class="num">${p.n || dash}</td>
+        <td class="num">${p.n ? money(p.fare) : dash}</td><td class="num">${p.n ? money(p.gross) : dash}</td></tr>`).join('')}</tbody>
+      <tfoot><tr><td><strong>Total</strong></td><td class="num"><strong>${rows.length}</strong></td>
+        <td class="num"><strong>${money(fare)}</strong></td><td class="num"><strong>${money(gross)}</strong></td></tr></tfoot>
+    </table></div>` : '<p class="muted" style="margin:0;">Nothing in that period.</p>';
+
+  const sorted = [...rows].sort((a, b) => String(dayOf(b)).localeCompare(String(dayOf(a))));
+  el('list').innerHTML = sorted.length ? `<div class="table-wrap"><table class="grid">
+      <thead><tr><th>Client</th>${data.vendorsAll ? '<th>Advisor</th>' : ''}<th>Confirmation</th><th>Booked</th><th>Sails</th>
+        <th class="num">Cruise fare</th><th class="num">Trip total</th></tr></thead>
+      <tbody>${sorted.map((r) => `<tr><td><a href="/app/reservation?id=${encodeURIComponent(r.id)}">${esc(r.clientName || 'No name')}</a></td>
+        ${data.vendorsAll ? `<td>${esc(r.advisor || '')}</td>` : ''}<td>${esc(r.confirmation || '')}</td>
+        <td>${esc(r.bookedOn || '')}</td><td>${esc(r.departDate || '')}</td>
+        <td class="num">${r.fareCents ? money(r.fareCents) : dash}</td><td class="num">${money(r.grossCents)}</td></tr>`).join('')}</tbody>
+    </table></div>` : '<p class="muted" style="margin:0;">Nothing in that period.</p>';
+
+  drawLevel();
+}
+
+function drawLevel() {
+  const level = data.level;
+  el('level-card').hidden = !level && !data.canSetLevel;
+  el('level-edit').hidden = !level || !data.canSetLevel;
+  form.hidden = Boolean(level) || !data.canSetLevel;
+  if (!level) {
+    el('level').innerHTML = '';
+    el('level-note').textContent = data.canSetLevel
+      ? 'Enter the figure this vendor asks for and the progress toward it shows here. It counts from January 1 and starts again each year.' : '';
+    return;
+  }
+  const p = data.progress;
+  const share = Math.min(100, Math.floor((p.fareCents / level.targetCents) * 1000) / 10);
+  const left = level.targetCents - p.fareCents;
+  const goal = level.nextPct === null ? 'the next level' : `${level.nextPct}%`;
+  el('level').innerHTML = `<p style="margin:0 0 .4rem;"><strong>${money(p.fareCents)}</strong> of ${money(level.targetCents)} cruise fare
+      ${level.basis === 'booked' ? 'booked' : 'sailing'} in ${p.year}, toward ${esc(goal)}${
+        level.currentPct === null ? '' : `. Now at ${esc(String(level.currentPct))}%`}</p>
+    <span style="display:block;height:12px;border-radius:6px;background:var(--navy-100);">
+      <span style="display:block;height:12px;border-radius:6px;width:${share}%;background:var(--coral-400);"></span></span>
+    <p class="muted" style="margin:.4rem 0 0;">${left > 0 ? `${money(left)} to go (${share}% of the way)` : 'Reached.'}
+      ${p.bookings} ${p.bookings === 1 ? 'booking' : 'bookings'} counted.</p>`;
+  el('level-note').textContent = '';
+}
+
+el('level-edit').addEventListener('click', () => {
+  const level = data.level;
+  form.elements.target.value = (level.targetCents / 100).toFixed(2);
+  form.elements.currentPct.value = level.currentPct ?? '';
+  form.elements.nextPct.value = level.nextPct ?? '';
+  form.elements.basis.value = level.basis;
+  form.hidden = !form.hidden;
+  el('level-note').textContent = form.hidden ? '' : 'Clear the figure and save to take the target off.';
+});
+
+form.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const v = form.elements;
+  try {
+    await api('/api/reports/vendor-level', { method: 'PUT', body: {
+      vendor, target: v.target.value.replace(/[$,\s]/g, ''), currentPct: v.currentPct.value, nextPct: v.nextPct.value, basis: v.basis.value } });
+    form.hidden = true;
+    await load();
+  } catch (err) { el('level-note').textContent = err.message || 'Could not save.'; }
+});
+
+// A new target starts on the way this vendor usually counts.
+form.elements.basis.value = /royal caribbean/i.test(vendor) ? 'departing' : 'booked';
+
+basisEl.addEventListener('change', () => {
+  basisPicked = basisEl.value;
+  try { localStorage.setItem(`vendor-basis:${vendor.toLowerCase()}`, basisPicked); } catch { /* nothing to do */ }
+  load();
+});
+rangeEl.addEventListener('change', () => {
+  el('dates').hidden = rangeEl.value !== 'custom';
+  if (rangeEl.value === 'custom' && !el('from').value && !el('to').value) return;
+  load();
+});
+el('from').addEventListener('change', load);
+el('to').addEventListener('change', load);
+el('personal').addEventListener('change', load);
+groupEl.addEventListener('change', () => {
+  try { localStorage.setItem('vendor-group', groupEl.value); } catch { /* nothing to do */ }
+  if (data) draw();
+});
+
+if (vendor) await load();
+else el('periods').innerHTML = '<p class="muted" style="margin:0;">Open this from a vendor name on Production.</p>';
+</script>
+</body></html>

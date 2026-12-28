@@ -2289,6 +2289,37 @@ const isoPlusDays = (iso, n) => {
   return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
 };
 
+/**
+ * Every booked or travelled reservation with one vendor, between two days, counted by when it was taken ('booked') or by when
+ * it sails ('departing'). The vendor is matched the way the vendor table merges them: without regard to case or stray spaces.
+ * Either end may be left open. The fare is the priced lines marked commissionable, as in the cruise fare table.
+ */
+export async function vendorBookings(env, scope, { vendor, basis, from, to, zone, includePersonal = false }) {
+  const scoped = scopeWhere(scope);
+  const when = [];
+  const binds = [];
+  if (basis === 'departing') {
+    when.push(' AND depart_date IS NOT NULL');
+    if (from) { when.push(' AND depart_date >= ?'); binds.push(from); }
+    if (to) { when.push(' AND depart_date <= ?'); binds.push(to); }
+  } else {
+    if (from) { when.push(' AND created_at >= ?'); binds.push(zoneDayStartTs(zone, from)); }
+    if (to) { when.push(' AND created_at < ?'); binds.push(zoneDayStartTs(zone, isoPlusDays(to, 1))); }
+  }
+  const { results } = await env.DB.prepare(
+    `SELECT id, user_id, client_name, confirmation_number, depart_date, created_at, gross_cents,
+            (SELECT COALESCE(SUM(p.amount_cents), 0) FROM booking_pricing p
+              WHERE p.booking_id = bookings.id AND p.user_id = bookings.user_id AND p.commissionable = 1) AS fare_cents,
+            (SELECT TRIM(COALESCE(u.first_name, '') || ' ' || COALESCE(u.last_name, '')) FROM users u
+              WHERE u.id = bookings.user_id) AS advisor_name
+       FROM bookings
+      WHERE ${scoped.sql} AND status IN ('booked','travelled')${personalFilter(includePersonal)}
+        AND LOWER(COALESCE(NULLIF(TRIM(supplier), ''), 'Unrecorded')) = ?${when.join('')}
+      ORDER BY created_at DESC LIMIT 3000`
+  ).bind(...scoped.binds, String(vendor).trim().toLowerCase(), ...binds).all();
+  return results || [];
+}
+
 export async function productionByVendorYears(env, scope, { today, zone, includePersonal = false } = {}) {
   const thisYear = Number(today.slice(0, 4));
   // Three sailing years, because a vendor's level is chased a year or two out.

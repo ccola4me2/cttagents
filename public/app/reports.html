@@ -355,6 +355,8 @@ document.getElementById('advisor-csv').addEventListener('click', downloadAdvisor
 document.getElementById('advisor-print').addEventListener('click', () => window.print());
 
 let vendorReport = null;
+// A vendor's name opens that vendor by month, quarter or any range.
+const vendorLink = (name) => `<a href="/app/vendor-production?vendor=${encodeURIComponent(name)}">${esc(name)}</a>`;
 let lastFareData = null;
 
 /**
@@ -399,7 +401,8 @@ function drawVendors(data) {
     <p class="field-hint" style="margin:0 0 .8rem;">Trip totals by the year the trips sail, whenever they were booked.
       <strong>Booked this month</strong> and <strong>booked in ${esc(String(thisYear))}</strong> are the part of that year's sailings reserved
       since the first of this month and since January 1. <strong>${esc(departWord(thisYear))}</strong> is everything sailing that year.
-      A trip total includes taxes, gratuities and packages: the cruise fare on its own is shown under each vendor's total.</p>
+      A trip total includes taxes, gratuities and packages: the cruise fare on its own is shown under each vendor's total.
+      <strong>Press a vendor's name</strong> to see it by month, by quarter or between any two dates.</p>
     <div class="table-wrap"><table class="grid">
       <thead>
         <tr><th rowspan="2">Vendor</th>
@@ -407,7 +410,7 @@ function drawVendors(data) {
           ${years.map((y) => `<th class="num" colspan="3" style="text-align:center;">${esc(String(y))} sailings</th>`).join('')}</tr>
         <tr>${years.map((y) => `<th class="num">Booked this month</th><th class="num">Booked in ${esc(String(thisYear))}</th><th class="num">${esc(departWord(y))}</th>`).join('')}</tr>
       </thead>
-      <tbody>${v.rows.map((r) => `<tr><td>${esc(r.vendor)}</td>
+      <tbody>${v.rows.map((r) => `<tr><td>${vendorLink(r.vendor)}</td>
         ${whole(rowAll(r, 'allCents'), rowFare(r), rowAll(r, 'allN'))}
         ${years.map((y) => `${cell(get(r, y, 'mtdCents'), get(r, y, 'mtdN'))}${cell(get(r, y, 'ytdCents'), get(r, y, 'ytdN'))}${cell(get(r, y, 'allCents'), get(r, y, 'allN'))}`).join('')}</tr>`).join('')}</tbody>
       <tfoot><tr><td><strong>All vendors</strong></td>
@@ -428,7 +431,7 @@ function drawVendors(data) {
       <div class="table-wrap"><table class="grid">
         <thead><tr><th>Vendor</th><th class="num">Booked this month</th>
           ${py.map((y) => `<th class="num">Booked in ${esc(String(y))}</th>`).join('')}</tr></thead>
-        <tbody>${prow.map((r) => `<tr><td>${esc(r.vendor)}</td>${cell(r.mtd.cents, r.mtd.n)}
+        <tbody>${prow.map((r) => `<tr><td>${vendorLink(r.vendor)}</td>${cell(r.mtd.cents, r.mtd.n)}
           ${py.map((y) => cell(pget(r, y, 'cents'), pget(r, y, 'n'))).join('')}</tr>`).join('')}</tbody>
         <tfoot><tr><td><strong>All vendors</strong></td>${tot(msum('cents'), msum('n'))}
           ${py.map((y) => tot(psum(y, 'cents'), psum(y, 'n'))).join('')}</tr></tfoot>
@@ -505,7 +508,7 @@ function farePurchaseView(p, headingHtml, win) {
       The menu above chooses which bookings count. Taxes, port fees, gratuities and insurance are not in the fare.</p>
     <div class="table-wrap"><table class="grid">
       <thead><tr><th>Vendor</th>${heads.map((h) => `<th class="num">${esc(h)}</th>`).join('')}</tr></thead>
-      <tbody>${rows.map((r) => `<tr><td>${esc(r.vendor)}</td>${cols.map((c) => cell(pick(r, c))).join('')}</tr>`).join('')}</tbody>
+      <tbody>${rows.map((r) => `<tr><td>${vendorLink(r.vendor)}</td>${cols.map((c) => cell(pick(r, c))).join('')}</tr>`).join('')}</tbody>
       <tfoot><tr><td><strong>All vendors</strong></td>${cols.map((c) => tot(sumF(c), sumN(c))).join('')}</tr></tfoot>
     </table></div>`;
   const cents = (c) => (c / 100).toFixed(2);
@@ -561,7 +564,7 @@ function drawFare(data) {
       <thead><tr><th>Vendor</th><th class="num">Bookings</th>
         ${years.map((y) => `<th class="num">${esc(String(y))} cruise fare</th>`).join('')}
         <th class="num">Total cruise fare</th></tr></thead>
-      <tbody>${rows.map((r) => `<tr><td>${esc(r.vendor)}</td><td class="num">${bookings(r)}</td>
+      <tbody>${rows.map((r) => `<tr><td>${vendorLink(r.vendor)}</td><td class="num">${bookings(r)}</td>
         ${years.map((y) => cell(part(r, y))).join('')}<td class="num">${money(fare(r))}</td></tr>`).join('')}</tbody>
       <tfoot><tr><td><strong>All vendors</strong></td><td class="num"><strong>${allN}</strong></td>
         ${years.map((y) => `<td class="num"><strong>${money(sumF(y))}</strong><div class="muted" style="font-size:.74rem;">${sumN(y)} bookings</div></td>`).join('')}

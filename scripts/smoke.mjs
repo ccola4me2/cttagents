@@ -1082,6 +1082,25 @@ async function main() {
   check(vendorTotal(cardsAdvisor) === 300000 && cardsAdvisor.data?.vendorsAll === false,
     'and an advisor\'s show only their own', `${vendorTotal(cardsAdvisor)}`);
 
+  // One vendor opened up, and the level an owner sets for it.
+  const oneUrl = `/api/reports/vendor?vendor=${encodeURIComponent(sharedLine)}`;
+  const levelSet = await call(admin, 'PUT', '/api/reports/vendor-level',
+    { vendor: sharedLine, target: '102500', currentPct: '11', nextPct: '12', basis: 'booked' });
+  cleanup('the vendor level target', () => call(admin, 'PUT', '/api/reports/vendor-level', { vendor: sharedLine, target: '' }));
+  check(levelSet.status === 200 && levelSet.data?.level?.targetCents === 10250000,
+    'an owner sets a vendor\'s next level', `status ${levelSet.status}`);
+  const oneOwner = await call(admin, 'GET', oneUrl);
+  check(oneOwner.data?.rows?.length === 2 && oneOwner.data?.progress?.bookings === 2,
+    'one vendor opens with the agency\'s reservations and the progress toward the level',
+    JSON.stringify({ rows: oneOwner.data?.rows?.length, progress: oneOwner.data?.progress }));
+  const oneLater = await call(admin, 'GET', `${oneUrl}&basis=departing&from=${isoDay(225)}&to=${isoDay(235)}`);
+  check(oneLater.data?.rows?.length === 1, 'and narrows to a range of sailing dates', `${oneLater.data?.rows?.length}`);
+  const oneAdvisor = await call(advisor, 'GET', `${oneUrl}&advisor=all`);
+  check(oneAdvisor.data?.rows?.length === 1 && oneAdvisor.data?.level === null && oneAdvisor.data?.progress === null,
+    'an advisor gets their own reservations and no agency target', JSON.stringify(oneAdvisor.data?.level));
+  const levelForged = await call(advisor, 'PUT', '/api/reports/vendor-level', { vendor: sharedLine, target: '1' });
+  check(levelForged.status === 403, 'and cannot set one', `status ${levelForged.status}`);
+
   const vendorQuery = `/api/vendors?q=${encodeURIComponent(sharedLine)}`;
   const vendorAsOwner = await call(admin, 'GET', vendorQuery);
   const vendorRowOwner = (vendorAsOwner.data?.vendors || []).find((v) => v.name === sharedLine);
