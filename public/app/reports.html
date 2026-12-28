@@ -190,6 +190,13 @@ function render(data) {
   if (!data.byMonth.length) {
     chart.innerHTML = '<div class="empty"><h3>Nothing to chart yet</h3><p>Reservations with a departure date and a booked status show up here.</p></div>';
     table.innerHTML = '';
+    // The cards below cover their own periods, so an empty chart does not leave them saying Loading.
+    document.getElementById('advisor-card').hidden = true;
+    drawVendors(data);
+    lastFareData = data;
+    drawFare(data);
+    drawComparison(data);
+    drawMix(data);
     return;
   }
 
