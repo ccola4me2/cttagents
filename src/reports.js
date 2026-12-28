@@ -379,20 +379,23 @@ export async function handleProduction(request, env) {
 
   // Each vendor's totals for this sailing year and the next, in the reader's own calendar.
   const vendorZone = zoneOfUser(env, user) || 'America/New_York';
-  const vendors = await db.productionByVendorYears(env, scope, {
+  // A vendor counts a level by the agency, so an owner's vendor cards show the whole agency whoever the picker is on.
+  // An advisor's are their own: visibilityScope never widens for them.
+  const vendorScope = db.visibilityScope(env, user);
+  const vendors = await db.productionByVendorYears(env, vendorScope, {
     today: dayInZone(vendorZone, 0), zone: vendorZone, includePersonal });
 
-  const purchase = await db.productionByVendorPurchase(env, scope, {
+  const purchase = await db.productionByVendorPurchase(env, vendorScope, {
     today: dayInZone(vendorZone, 0), zone: vendorZone, includePersonal });
 
-  const fare = await db.cruiseFareByVendorYears(env, scope, {
+  const fare = await db.cruiseFareByVendorYears(env, vendorScope, {
     today: dayInZone(vendorZone, 0), zone: vendorZone, includePersonal });
 
-  const farePurchase = await db.cruiseFareByVendorPurchase(env, scope, {
+  const farePurchase = await db.cruiseFareByVendorPurchase(env, vendorScope, {
     today: dayInZone(vendorZone, 0), zone: vendorZone, includePersonal });
 
   return json({
-    months, since, byMonth, vendors, purchase, fare, farePurchase, stats, cashflow, payments: payStats, collectionRate,
+    months, since, byMonth, vendors, purchase, fare, farePurchase, vendorsAll: vendorScope.all, stats, cashflow, payments: payStats, collectionRate,
     // What was actually asked for, so the screen can say it rather than
     // keeping its own copy of the range and drifting from it.
     from: since, to: until, by, custom: Boolean(from || to),

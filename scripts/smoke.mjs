@@ -1072,6 +1072,16 @@ async function main() {
   check(ownerShared.status === 201 && theirShared.status === 201,
     'two advisors each sell through the same vendor');
 
+  // The vendor cards on Reports: the agency's for an owner, their own for an advisor, whatever the address asks for.
+  const vendorTotal = (r) => Object.values((r.data?.vendors?.rows || []).find((v) => v.vendor === sharedLine)?.years || {})
+    .reduce((n, y) => n + (y.allCents || 0), 0);
+  const cardsOwner = await call(admin, 'GET', `/api/reports/production?months=12&advisor=${encodeURIComponent(created.id)}`);
+  check(vendorTotal(cardsOwner) === 1100000 && cardsOwner.data?.vendorsAll === true,
+    'an owner\'s vendor cards show the whole agency whoever is picked', `${vendorTotal(cardsOwner)}`);
+  const cardsAdvisor = await call(advisor, 'GET', '/api/reports/production?months=12&advisor=all');
+  check(vendorTotal(cardsAdvisor) === 300000 && cardsAdvisor.data?.vendorsAll === false,
+    'and an advisor\'s show only their own', `${vendorTotal(cardsAdvisor)}`);
+
   const vendorQuery = `/api/vendors?q=${encodeURIComponent(sharedLine)}`;
   const vendorAsOwner = await call(admin, 'GET', vendorQuery);
   const vendorRowOwner = (vendorAsOwner.data?.vendors || []).find((v) => v.name === sharedLine);

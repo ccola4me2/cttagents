@@ -366,6 +366,9 @@ let lastFareData = null;
  * Trip totals only. The date range at the top does not move this, because it is always the current month and year.
  */
 function drawVendors(data) {
+  const whose = data.vendorsAll ? 'whole agency' : 'your bookings';
+  document.querySelector('#vendors-card h2').textContent = `Production by vendor: ${whose}`;
+  document.querySelector('#fare-card h2').textContent = `Cruise fare by vendor: ${whose}`;
   const host = document.getElementById('vendors');
   const v = data.vendors;
   const p = data.purchase;
