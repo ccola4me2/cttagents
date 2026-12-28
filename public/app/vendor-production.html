@@ -216,7 +216,7 @@ function drawLevel() {
         level.currentPct === null ? '' : `. Now at ${esc(String(level.currentPct))}%`}</p>
     <span style="display:block;height:12px;border-radius:6px;background:var(--navy-100);">
       <span style="display:block;height:12px;border-radius:6px;width:${share}%;background:var(--coral-400);"></span></span>
-    <p class="muted" style="margin:.4rem 0 0;">${left > 0 ? `${money(left)} to go (${share}% of the way)` : 'Reached.'}
+    <p class="muted" style="margin:.4rem 0 0;">${left > 0 ? `${money(left)} to go, ${share}% of the way` : 'Reached.'}
       ${p.bookings} ${p.bookings === 1 ? 'booking' : 'bookings'} counted.</p>`;
   el('level-note').textContent = '';
 }
