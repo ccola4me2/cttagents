@@ -851,8 +851,11 @@ export async function handleCreateBooking(request, env) {
 
   // The client record is created as a side effect of booking, so nobody has
   // to maintain a separate list of people before they can take a reservation.
-  fields.clientId = await db.resolveClient(env, user.id, fields.clientName,
-    { ghlContactId: fields.ghlContactId });
+  // Looked for before it is made, so a middle initial on a confirmation does not become a second person.
+  const who = await db.resolveBookingClient(env, user.id, fields.clientName,
+    { ghlContactId: fields.ghlContactId, separate: raw.separateClient === true });
+  fields.clientId = who.id;
+  fields.clientName = who.name;
   fields.vendorId = await resolveVendor(env, user.id, fields.supplier);
   let booking = await db.createBooking(env, user.id, fields);
   if (raw.cruiseCompete === true && offersCruiseCompete(user.agency_id)) {
@@ -1203,8 +1206,11 @@ export async function handleUpdateBooking(request, env, id) {
     return forbidden(RECEIVED_BY_AGENCY);
   }
 
-  fields.clientId = await db.resolveClient(env, owner.id, fields.clientName,
-    { ghlContactId: fields.ghlContactId });
+  // Only a changed name is looked for again. Uploading a confirmation onto a reservation changes it, to the confirmation's spelling.
+  const who = await db.resolveBookingClient(env, owner.id, fields.clientName,
+    { ghlContactId: fields.ghlContactId, separate: fields.clientName === before.client_name || raw.separateClient === true });
+  fields.clientId = who.id;
+  fields.clientName = who.name;
   fields.vendorId = await resolveVendor(env, owner.id, fields.supplier);
   const booking = await db.updateBooking(env, id, owner.id, fields);
   if (compete !== wasCompete) {

@@ -7,6 +7,7 @@
 
 import { validZone } from './eventzone.js';
 import { uid, now } from './util.js';
+import { nameParts, samePerson } from './samename.js';
 import {
   SPLIT_PCT_SQL, ADVISOR_SHARE_SQL, UNSPLIT_SQL, OFF_TOP_SQL, CRUISE_COMPETE, EARNED_SQL, COMMISSION_RECEIVED,
 } from './split.js';
@@ -2664,6 +2665,42 @@ export const CLIENT_COLUMNS = `
   c.lead_guide_status,
   c.hub_code, c.hub_at
 `;
+
+/**
+ * The one client on this advisor's books that a name means: see samename.js for what counts. The exact spelling wins. Otherwise
+ * it has to be the only one who fits, by the name they are filed under or their legal name. Null when nobody does, or two do.
+ */
+export async function findSameClient(env, userId, name, { except = [] } = {}) {
+  const typed = String(name || '').trim().slice(0, 120);
+  const want = nameParts(typed);
+  if (!want.full) return null;
+  const exact = await env.DB.prepare('SELECT id, name, email, phone FROM clients WHERE user_id = ? AND name = ?')
+    .bind(userId, typed).first();
+  if (exact && !except.includes(exact.id)) return exact;
+  if (!want.last) return null;
+  const { results } = await env.DB.prepare(
+    `SELECT id, name, email, phone, legal_first, legal_middle, legal_last FROM clients
+      WHERE user_id = ?
+        AND ((REPLACE(REPLACE(LOWER(name), '.', ''), '''', '') LIKE ? AND REPLACE(REPLACE(LOWER(name), '.', ''), '''', '') LIKE ?)
+          OR LOWER(TRIM(legal_last)) = ?)
+      LIMIT 200`
+  ).bind(userId, `%${want.first}%`, `%${want.last}%`, want.last).all();
+  const fits = (results || []).filter((c) => !except.includes(c.id) && (samePerson(typed, c.name)
+    || (c.legal_first && c.legal_last
+      && samePerson(typed, [c.legal_first, c.legal_middle, c.legal_last].filter(Boolean).join(' ')))));
+  return fits.find((c) => nameParts(c.name).full === want.full) || (fits.length === 1 ? fits[0] : null);
+}
+
+/**
+ * The client a reservation is filed under, looked for before one is made. Answers with the name too: the reservation has to
+ * carry the name on the client's record, or saving it again would make the second record after all. `separate` is the advisor
+ * having said this is somebody else.
+ */
+export async function resolveBookingClient(env, userId, name, { ghlContactId, separate = false } = {}) {
+  const same = separate ? null : await findSameClient(env, userId, name);
+  const use = same ? same.name : String(name || '').trim().slice(0, 120);
+  return { id: await resolveClient(env, userId, use, { ghlContactId }), name: use };
+}
 
 /** The client record for a name, made if it is new. Null for a blank name. */
 export async function resolveClient(env, userId, name, { ghlContactId } = {}) {

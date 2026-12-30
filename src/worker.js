@@ -450,7 +450,7 @@ import {
   handleListClients,
   handleUpdateClient,
   handleDeleteClient,
-  handleCreateClient,
+  handleCreateClient, handleSameClient,
 } from './clients.js';
 import { handleExportReservations, handleExportClients } from './export.js';
 import {
@@ -1613,6 +1613,7 @@ async function routeApi(request, env, path, method) {
   if (path === '/api/client' && method === 'GET') return handleClientRecord(request, env);
   // Two records that are one person. Above the list so neither is shadowed by
   // a future /api/clients/:id matcher.
+  if (path === '/api/clients/same' && method === 'GET') return handleSameClient(request, env);
   if (path === '/api/clients/duplicates' && method === 'GET') return handleDuplicates(request, env);
   if (path === '/api/clients/merge' && method === 'POST') return handleMergeClients(request, env);
   if (path === '/api/clients/not-duplicates' && (method === 'POST' || method === 'DELETE')) {

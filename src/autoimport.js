@@ -325,6 +325,15 @@ export async function autoCreate(env, { user, read, pdf, headers, from, dispatch
     const people = splitByGuest ? cols.map((c) => ({ name: String(c.name).trim(), dob: c.dob || null })) : [];
     const hasLines = Boolean(cols && cols.some((c) => MONEY_KINDS.some((k) => cents(c[k]) > 0)));
     const filing = guestsToFile(read, f.clientName, people);
+    // Whoever is already on the books travels under the name on their record, so the trip counts as theirs.
+    const known = {};
+    if (filing.length) {
+      try {
+        const plan = await call('POST', '/api/import/guests', { guests: filing, preview: true });
+        for (const p of plan.people || []) if (p.clientName) known[String(p.name).trim().toLowerCase()] = p.clientName;
+      } catch { /* they travel under the confirmation's spelling */ }
+    }
+    const used = (name) => known[String(name || '').trim().toLowerCase()] || name;
 
     let travellersMade = false;
     if (hasLines) {
@@ -334,7 +343,7 @@ export async function autoCreate(env, { user, read, pdf, headers, from, dispatch
           ids = [];
           for (let i = 0; i < people.length; i += 1) {
             const t = await call('POST', `/api/bookings/${encodeURIComponent(bookingId)}/travellers`,
-              { name: people[i].name, dob: people[i].dob, isLead: i === 0 });
+              { name: used(people[i].name), dob: people[i].dob, isLead: i === 0 });
             ids.push(t.id);
           }
           travellersMade = true;
@@ -346,7 +355,7 @@ export async function autoCreate(env, { user, read, pdf, headers, from, dispatch
       for (let i = 0; i < filing.length; i += 1) {
         try {
           await call('POST', `/api/bookings/${encodeURIComponent(bookingId)}/travellers`, {
-            name: filing[i].name, dob: filing[i].birthday, email: filing[i].email, phone: filing[i].phone, isLead: i === 0 });
+            name: used(filing[i].name), dob: filing[i].birthday, email: filing[i].email, phone: filing[i].phone, isLead: i === 0 });
         } catch { /* they can be added on the Travellers tab */ }
       }
     }

@@ -56,10 +56,12 @@ const lastNameOf = (n) => String(n || '').trim().toLowerCase().split(/\s+/).pop(
  * An address only counts when the surname agrees. A confirmation often carries the advisor's own email as the contact, or a
  * relative's, and matching on the address alone made the guest "the same person" as whoever owns it: the advisor's own record
  * was offered the guest's birthday and phone as replacements. A shared address with a different surname is somebody else.
+ *
+ * `separate` is the advisor having said this guest is nobody already on the books, so only the very same name counts.
  */
-async function findClient(env, user, guest) {
+async function findClient(env, user, guest, separate) {
   let found = null;
-  if (guest.email) {
+  if (guest.email && !separate) {
     found = await env.DB.prepare(
       `SELECT ${db.CLIENT_COLUMNS} FROM clients c
         WHERE c.user_id = ? AND LOWER(TRIM(c.email)) = LOWER(TRIM(?)) LIMIT 1`
@@ -103,8 +105,15 @@ export async function handleFileGuests(request, env) {
   const guests = readGuests(body);
   if (!guests.length) return badRequest('There are no guests to file.');
 
+  const separate = new Set(Array.isArray(body.separate) ? body.separate.map(Number) : []);
   const found = [];
-  for (const g of guests) found.push(await findClient(env, user, g));
+  for (let i = 0; i < guests.length; i += 1) found.push(await findClient(env, user, guests[i], separate.has(i)));
+  // Then the same person spelled differently, such as with a middle initial. After the exact ones, so nobody is taken twice.
+  for (let i = 0; i < guests.length; i += 1) {
+    if (found[i] || separate.has(i)) continue;
+    const near = await db.findSameClient(env, user.id, guests[i].name, { except: found.filter(Boolean).map((c) => c.id) });
+    if (near) found[i] = await db.getClient(env, db.selfScope(user), { id: near.id });
+  }
   const plan = householdPlan(found);
 
   if (body.preview !== false) {
@@ -113,6 +122,9 @@ export async function handleFileGuests(request, env) {
       people: guests.map((g, index) => ({
         index, name: g.name, existing: Boolean(found[index]),
         clientName: found[index] ? found[index].name : null,
+        // Matched though the spelling differs, so the page asks before going on.
+        near: Boolean(found[index]) && found[index].name.trim().toLowerCase() !== g.name.trim().toLowerCase(),
+        contact: found[index] ? [found[index].phone, found[index].email].filter(Boolean).join(', ') : '',
         changes: found[index] ? differences(found[index], g) : [],
         // What a new client will be added with, so the page can say so.
         adding: found[index] ? [] : FIELDS.filter((f) => g[f]),

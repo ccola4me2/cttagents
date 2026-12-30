@@ -955,7 +955,7 @@ document.getElementById('conf-create').addEventListener('click', async () => {
   const splitByGuest = document.querySelectorAll('[data-gname]').length > 1;
   const people = splitByGuest ? guestList() : [];
   // What the confirmation holds about each guest, so their traveller record has it as well as their client record.
-  const contactOf = (name) => filing.find((f) => f.name.trim().toLowerCase() === String(name || '').trim().toLowerCase()) || {};
+  const contactOf = (name) => filing.find((f) => used(f.name).trim().toLowerCase() === String(name || '').trim().toLowerCase()) || {};
   if (splitByGuest && [...document.querySelectorAll('[data-price]')].some((el) => cents(el.value) > 0)
     && people.some((g) => !g.name)) {
     createErr.textContent = 'Type each guest\'s name, so the price can be put against the right person.';
@@ -974,6 +974,13 @@ document.getElementById('conf-create').addEventListener('click', async () => {
   const filing = guestsToFile(body.clientName, people);
   const review = filing.length ? await reviewGuests(filing) : { accept: [], household: false };
   if (!review) return;
+  // Somebody already on the books goes on the reservation and its travellers under the name on their record.
+  const used = (name) => (review.names || {})[String(name || '').trim().toLowerCase()] || name;
+  if ((review.separate || []).includes(0) && filing[0].name.trim().toLowerCase() === body.clientName.trim().toLowerCase()) {
+    body.separateClient = true;
+  }
+  body.clientName = used(body.clientName);
+  people.forEach((g) => { g.name = used(g.name); });
   btn.disabled = true;
   const afterwards = [];
   try {
@@ -982,7 +989,7 @@ document.getElementById('conf-create').addEventListener('click', async () => {
     if (filing.length) {
       try {
         await api('/api/import/guests', { method: 'POST',
-          body: { guests: filing, preview: false, accept: review.accept, household: review.household } });
+          body: { guests: filing, preview: false, accept: review.accept, household: review.household, separate: review.separate } });
       } catch (e4) { afterwards.push(`the guests were not filed as clients (${esc(e4.message)})`); }
     }
     let res;

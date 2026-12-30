@@ -544,7 +544,10 @@ onSubmit(form, async (values) => {
   if (known?.contactId) values.ghlContactId = known.contactId;
 
   // A name that is not on the books is asked about before the reservation is made.
-  if (!(await confirmNewClient(values.clientName, { known: (n) => crmByName.has(n) }))) return;
+  const who = await confirmNewClient(values.clientName, { known: (n) => crmByName.has(n) });
+  if (!who) return;
+  values.clientName = who.name;
+  if (who.separate) values.separateClient = true;
 
   const res = await api('/api/bookings', { method: 'POST', body: values });
   const id = res.booking.id;

@@ -1112,9 +1112,9 @@ async function main() {
     'and an owner can', `status ${competeOwner.status}`);
 
   // Merging two spellings of one person: the reservation moves under the kept name, so saving it again does not remake the other.
-  const spare = await call(advisor, 'POST', '/api/clients', { name: `Lou Merge ${stamp}`, phone: '8655550100', email: `lou-${stamp}@example.com` });
+  const spare = await call(advisor, 'POST', '/api/clients', { name: `Lou Merge${stamp}`, phone: '8655550100', email: `lou-${stamp}@example.com` });
   const booked = await call(advisor, 'POST', '/api/bookings', {
-    clientName: `Lou M Merge ${stamp}`, supplier: `Merge Line ${stamp}`, departDate: isoDay(250), gross: '1000', commission: '100', status: 'booked',
+    clientName: `Lou M Merge${stamp}`, supplier: `Merge Line ${stamp}`, departDate: isoDay(250), gross: '1000', commission: '100', status: 'booked', separateClient: true,
   });
   const bookedId = booked.data?.booking?.id;
   const oldId = booked.data?.booking?.client_id;
@@ -1124,14 +1124,30 @@ async function main() {
   const mergedClients = await call(advisor, 'POST', '/api/clients/merge', { keep: spare.data?.client?.id, drop: oldId });
   const movedRecord = await call(advisor, 'GET', `/api/bookings/${bookedId}/record`);
   const movedBooking = movedRecord.data?.booking || {};
-  check(mergedClients.status === 200 && movedBooking.client_name === `Lou Merge ${stamp}` && movedBooking.client_id === spare.data?.client?.id,
+  check(mergedClients.status === 200 && movedBooking.client_name === `Lou Merge${stamp}` && movedBooking.client_id === spare.data?.client?.id,
     'merging two client records moves the reservation across under the kept name',
     JSON.stringify({ status: mergedClients.status, name: movedBooking.client_name, id: movedBooking.client_id, keep: spare.data?.client?.id, drop: oldId }));
 
-  const afterMerge = await call(advisor, 'GET', `/api/clients?q=${encodeURIComponent(`Merge ${stamp}`)}`);
+  const afterMerge = await call(advisor, 'GET', `/api/clients?q=${encodeURIComponent(`Merge${stamp}`)}`);
   const left = afterMerge.data?.clients || [];
   check(theirHouse.status < 300 && left.length === 1 && left[0].id === spare.data?.client?.id && !left[0].household_name,
     'and one person is left, not a household of one', JSON.stringify(left.map((c) => ({ name: c.name, house: c.household_name }))));
+
+  // A confirmation's middle initial finds the person already there, rather than making a second one.
+  const initialled = await call(advisor, 'POST', '/api/bookings', {
+    clientName: `LOU Q. MERGE${stamp}`, supplier: `Merge Line ${stamp}`, departDate: isoDay(260), gross: '1000', commission: '100', status: 'booked',
+  });
+  if (initialled.data?.booking?.id) cleanup('the initialled reservation', () => dropBooking(initialled.data.booking.id));
+  check(initialled.data?.booking?.client_id === spare.data?.client?.id && initialled.data?.booking?.client_name === `Lou Merge${stamp}`,
+    'a middle initial on a new reservation finds the client already on the books',
+    JSON.stringify({ name: initialled.data?.booking?.client_name, id: initialled.data?.booking?.client_id }));
+  const asked = await call(advisor, 'GET', `/api/clients/same?name=${encodeURIComponent(`Lou Q Merge${stamp}`)}`);
+  const junior = await call(advisor, 'GET', `/api/clients/same?name=${encodeURIComponent(`Lou Merge${stamp} Jr`)}`);
+  check(asked.data?.client?.id === spare.data?.client?.id && junior.status === 200 && junior.data?.client === null,
+    'and a Jr is somebody else', JSON.stringify({ asked: asked.data, junior: junior.data }));
+  const preview = await call(advisor, 'POST', '/api/import/guests', { preview: true, guests: [{ name: `Lou Q Merge${stamp}` }] });
+  check(preview.data?.people?.[0]?.near === true && preview.data?.people?.[0]?.clientName === `Lou Merge${stamp}`,
+    'and the upload screen is told to ask', JSON.stringify(preview.data?.people));
 
   // The vendor cards on Reports: the agency's for an owner, their own for an advisor, whatever the address asks for.
   const vendorTotal = (r) => Object.values((r.data?.vendors?.rows || []).find((v) => v.vendor === sharedLine)?.years || {})

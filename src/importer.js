@@ -298,10 +298,11 @@ export async function handleRunImport(request, env) {
     if (row.confirmationNumber && existing.has(row.confirmationNumber)) { skipped += 1; continue; }
 
     try {
-      const clientId = await db.resolveClient(env, user.id, row.clientName);
+      const who = await db.resolveBookingClient(env, user.id, row.clientName);
+      const clientId = who.id;
       const vendorId = await resolveVendor(env, user.id, row.supplier);
       const booking = await db.createBooking(env, user.id, {
-        clientName: row.clientName,
+        clientName: who.name,
         supplier: row.supplier,
         productType: 'cruise',
         productName: row.productName,

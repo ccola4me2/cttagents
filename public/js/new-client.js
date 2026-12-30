@@ -10,23 +10,26 @@
 
 import { api, esc } from '/js/app.js';
 
-const asked = new Set();
+// What was answered for a name, so it is asked once.
+const asked = new Map();
 
 async function mine() {
   try { return (await api('/api/auth/me')).user?.id || null; } catch { return null; }
 }
 
 /**
- * Resolves true to carry on with the reservation, false if the person cancelled.
+ * Resolves false if the person cancelled, or else { name, separate }: the name to file the reservation under, which is the
+ * one already on the books when they said it is the same person, and whether they said it is somebody else.
  *
  * `known(name)` is for names the caller already recognises, such as a contact picked
  * from the old CRM, which are not asked about.
  */
 export async function confirmNewClient(rawName, { known } = {}) {
   const name = String(rawName || '').trim();
-  if (!name) return true;
+  if (!name) return { name };
   const key = name.toLowerCase();
-  if (asked.has(key) || (known && known(name))) return true;
+  if (asked.has(key)) return asked.get(key);
+  if (known && known(name)) return { name };
 
   // Their own book, which is where the reservation will be filed.
   const me = await mine();
@@ -37,9 +40,20 @@ export async function confirmNewClient(rawName, { known } = {}) {
   } catch {
     // Could not look. Not a reason to stop somebody taking a booking, and not a reason
     // to claim they are new either.
-    return true;
+    return { name };
   }
-  if (found.some((c) => String(c.name || '').trim().toLowerCase() === key)) return true;
+  if (found.some((c) => String(c.name || '').trim().toLowerCase() === key)) return { name };
+
+  // The same person spelled differently, such as with a middle initial.
+  let near = null;
+  try { near = (await api(`/api/clients/same?name=${encodeURIComponent(name)}`)).client; } catch { near = null; }
+  let separate = false;
+  if (near) {
+    const answer = await askSame(name, near);
+    if (answer === 'cancel') return false;
+    if (answer === 'same') { asked.set(key, { name: near.name }); return { name: near.name }; }
+    separate = true;
+  }
 
   return new Promise((resolve) => {
     const dlg = document.createElement('dialog');
@@ -68,11 +82,17 @@ export async function confirmNewClient(rawName, { known } = {}) {
         </div>
       </form>`;
     document.body.appendChild(dlg);
-    const done = (value) => { dlg.close(); dlg.remove(); resolve(value); };
+    const done = (value) => {
+      dlg.close();
+      dlg.remove();
+      const answer = value ? { name, separate } : false;
+      if (answer) asked.set(key, answer);
+      resolve(answer);
+    };
     const $ = (id) => dlg.querySelector(id);
 
     $('#nc-cancel').addEventListener('click', () => done(false));
-    $('#nc-skip').addEventListener('click', () => { asked.add(key); done(true); });
+    $('#nc-skip').addEventListener('click', () => done(true));
     dlg.addEventListener('cancel', (e) => { e.preventDefault(); done(false); });
     $('#nc-form').addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -86,7 +106,6 @@ export async function confirmNewClient(rawName, { known } = {}) {
           email: $('#nc-email').value.trim(),
           phone: $('#nc-phone').value.trim(),
         } });
-        asked.add(key);
         done(true);
       } catch (ex) {
         err.textContent = ex.message || 'That did not save. Try again, or use the name only.';
@@ -96,6 +115,33 @@ export async function confirmNewClient(rawName, { known } = {}) {
     });
     dlg.showModal();
     $('#nc-email').focus();
+  });
+}
+
+/** "You already have Lori Turner. Is that who this is?" Resolves 'same', 'different' or 'cancel'. */
+function askSame(typed, client) {
+  return new Promise((resolve) => {
+    const dlg = document.createElement('dialog');
+    dlg.innerHTML = `
+      <form method="dialog">
+        <div class="card-head"><h2>Already on your books?</h2></div>
+        <div class="card-pad">
+          <p style="margin-top:0;">You have <strong>${esc(client.name)}</strong>${
+  [client.phone, client.email].filter(Boolean).length ? ` (${esc([client.phone, client.email].filter(Boolean).join(', '))})` : ''}.
+            Is that who <strong>${esc(typed)}</strong> is?</p>
+        </div>
+        <div class="card-foot" style="gap:.5rem;flex-wrap:wrap;">
+          <button class="btn btn-ghost" type="button" data-answer="cancel">Cancel</button>
+          <span style="flex:1;"></span>
+          <button class="btn btn-ghost" type="button" data-answer="different">No, somebody else</button>
+          <button class="btn btn-primary" type="button" data-answer="same">Yes, use ${esc(client.name)}</button>
+        </div>
+      </form>`;
+    document.body.appendChild(dlg);
+    const done = (value) => { dlg.close(); dlg.remove(); resolve(value); };
+    dlg.querySelectorAll('[data-answer]').forEach((b) => b.addEventListener('click', () => done(b.dataset.answer)));
+    dlg.addEventListener('cancel', (e) => { e.preventDefault(); done('cancel'); });
+    dlg.showModal();
   });
 }
 
@@ -119,19 +165,27 @@ export async function reviewGuests(guests) {
     return { accept: [], household: false, skipped: true };
   }
   const people = (plan.people || []).filter((p) => p.changes.length);
+  const near = (plan.people || []).filter((p) => p.near);
   const action = plan.household && plan.household.action;
   const group = action === 'new' || action === 'join';
-  if (!people.length) return { accept: [], household: group };
+  // The name on the books for each guest who is already there, by the name the confirmation gave them.
+  const namesBut = (separate) => Object.fromEntries((plan.people || [])
+    .filter((p) => p.clientName && !separate.includes(p.index)).map((p) => [String(p.name).trim().toLowerCase(), p.clientName]));
+  if (!people.length && !near.length) return { accept: [], household: group, separate: [], names: namesBut([]) };
 
   return new Promise((resolve) => {
     const dlg = document.createElement('dialog');
     dlg.innerHTML = `
       <form method="dialog" id="rg-form">
-        <div class="card-head"><h2>Update what is on file?</h2></div>
+        <div class="card-head"><h2>${near.length ? 'Already on your books?' : 'Update what is on file?'}</h2></div>
         <div class="card-pad">
-          <p class="field-hint" style="margin-top:0;">These people are already on your books. The
-            confirmation has details that are missing or different. Tick the ones to save; what is
-            not ticked stays as it is.</p>
+          ${near.length ? `<p class="field-hint" style="margin-top:0;">The confirmation spells these a little differently. A tick
+            means it is the same person, so no second record is made. Untick anyone who is somebody else.</p>
+          ${near.map((p) => `<label style="display:block;margin:.4rem 0;font-weight:400;">
+            <input type="checkbox" data-same="${p.index}" checked>
+            <strong>${esc(p.name)}</strong> is <strong>${esc(p.clientName)}</strong>${p.contact ? ` (${esc(p.contact)})` : ''}</label>`).join('')}` : ''}
+          ${people.length ? `<p class="field-hint" style="margin-top:${near.length ? '.9rem' : '0'};">The confirmation has details
+            that are missing or different from what is on file. Tick the ones to save; what is not ticked stays as it is.</p>` : ''}
           ${people.map((p) => `<div style="margin:.8rem 0;">
             <strong>${esc(p.clientName || p.name)}</strong>
             ${p.changes.map((c) => `<label style="display:block;margin:.3rem 0;font-weight:400;">
@@ -162,7 +216,8 @@ export async function reviewGuests(guests) {
       const accept = [...dlg.querySelectorAll('[data-accept]')].filter((el) => el.checked)
         .map((el) => el.dataset.accept);
       const house = dlg.querySelector('#rg-house');
-      done({ accept, household: house ? house.checked : false });
+      const separate = [...dlg.querySelectorAll('[data-same]')].filter((el) => !el.checked).map((el) => Number(el.dataset.same));
+      done({ accept, household: house ? house.checked : false, separate, names: namesBut(separate) });
     });
     dlg.showModal();
   });
