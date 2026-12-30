@@ -12,26 +12,18 @@
 // advisor one button that makes them one record.
 //
 // Merging rather than deleting. The loser's reservations, credits, tasks,
-// forms and review requests all move across, and anything the keeper has no
-// answer for is filled in from the loser. Nothing about a person is thrown
+// forms and review requests all move across, and the advisor says which of the
+// details that differ to keep (mergeplan.js). Nothing about a person is thrown
 // away because their name was typed twice.
 
 import { json, badRequest, notFound, clean, now, readJson } from './util.js';
 import { requireUser } from './auth.js';
 import * as db from './db.js';
 import { moveCompanions } from './companions.js';
+import { GROUPS, QUIET, filled, answers, defaultPick, planMerge } from './mergeplan.js';
 
-// What the keeper takes from the loser wherever the keeper has nothing. Not
-// name, which is the thing being chosen between, and not household_id, which
-// is handled on its own because it decides who somebody lives with.
-const FILLABLE = [
-  'email', 'phone', 'notes', 'birthday', 'anniversary', 'nickname',
-  'legal_first', 'legal_middle', 'legal_last', 'gender', 'citizenship',
-  'passport_number', 'passport_country', 'passport_issued', 'passport_expiry',
-  'address1', 'address2', 'city', 'state', 'postcode', 'country',
-  'known_traveler', 'redress', 'loyalty_json', 'source', 'source_kind',
-  'referred_by_client_id', 'ghl_contact_id', 'hub_code', 'hub_at', 'pinned_at',
-];
+const MOST_AT_ONCE = 10;
+const COLUMNS = [...new Set(['id', 'name', 'household_id', 'created_at', ...GROUPS.flatMap((g) => g.cols), ...QUIET])];
 
 /**
  * Pairs that are probably one person.
@@ -130,21 +122,146 @@ export async function handleDuplicates(request, env) {
 }
 
 /**
- * Make two records one.
+ * The records named, all one advisor's. Both checks matter: an owner may merge an advisor's two records, and nobody may merge
+ * one of theirs into somebody else's.
+ */
+async function recordsFor(env, user, ids) {
+  if (ids.length < 2) return { response: badRequest('Say which record to keep and which to absorb.') };
+  if (new Set(ids).size !== ids.length) return { response: badRequest('Those are the same record.') };
+  if (ids.length > MOST_AT_ONCE) return { response: badRequest(`Merge ${MOST_AT_ONCE} or fewer at a time.`) };
+  let owner = null;
+  for (const id of ids) {
+    const writer = await db.writerFor(env, user, 'clients', id);
+    if (!writer) return { response: notFound('Client not found.') };
+    if (owner && owner !== writer.id) {
+      return { response: badRequest('Those belong to different advisors. Move them across first.') };
+    }
+    owner = writer.id;
+  }
+  const rows = [];
+  for (const id of ids) {
+    const row = await env.DB.prepare(`SELECT ${COLUMNS.join(', ')} FROM clients WHERE id = ? AND user_id = ?`)
+      .bind(id, owner).first();
+    if (!row) return { response: notFound('Client not found.') };
+    rows.push(row);
+  }
+  return { owner, rows };
+}
+
+/** How much history each record has, so the merge box can show that all of it is coming along. */
+async function historyOf(env, owner, row) {
+  const count = async (sql, ...binds) => {
+    const got = await env.DB.prepare(sql).bind(...binds).first().catch(() => null);
+    return got ? got.n || 0 : 0;
+  };
+  return {
+    reservations: await count('SELECT COUNT(*) AS n FROM bookings WHERE client_id = ? AND user_id = ?', row.id, owner),
+    asGuest: await count(
+      `SELECT COUNT(DISTINCT tv.booking_id) AS n FROM travellers tv JOIN bookings b ON b.id = tv.booking_id AND b.user_id = tv.user_id
+        WHERE tv.user_id = ? AND LOWER(TRIM(tv.name)) = LOWER(TRIM(?)) AND (b.client_id IS NULL OR b.client_id != ?)`,
+      owner, row.name, row.id),
+    credits: await count('SELECT COUNT(*) AS n FROM client_credits WHERE client_id = ? AND user_id = ?', row.id, owner),
+    tasks: await count('SELECT COUNT(*) AS n FROM tasks WHERE client_id = ? AND user_id = ?', row.id, owner),
+    trips: await count('SELECT COUNT(*) AS n FROM trips WHERE client_id = ? AND user_id = ?', row.id, owner),
+  };
+}
+
+/** What each record says about one detail, in words. */
+async function describer(env, owner, rows) {
+  const houses = new Map();
+  const referrers = new Map();
+  for (const row of rows) {
+    if (row.household_id && !houses.has(row.household_id)) {
+      const house = await env.DB.prepare('SELECT name FROM households WHERE id = ? AND user_id = ?')
+        .bind(row.household_id, owner).first().catch(() => null);
+      houses.set(row.household_id, house?.name || 'A household');
+    }
+    if (row.referred_by_client_id && !referrers.has(row.referred_by_client_id)) {
+      const who = await env.DB.prepare('SELECT name FROM clients WHERE id = ? AND user_id = ?')
+        .bind(row.referred_by_client_id, owner).first().catch(() => null);
+      referrers.set(row.referred_by_client_id, who?.name || '');
+    }
+  }
+  const day = (v) => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(v || ''));
+    return m ? `${Number(m[2])}/${Number(m[3])}/${m[1]}` : String(v || '');
+  };
+  const join = (parts, by = ', ') => parts.filter(filled).join(by);
+  return (row, group) => {
+    if (group.key === 'address') return join(group.cols.map((c) => row[c]));
+    if (group.key === 'legal') return join(group.cols.map((c) => row[c]), ' ');
+    if (group.key === 'birthday' || group.key === 'anniversary') return day(row[group.cols[0]]);
+    if (group.key === 'passport') {
+      return join([row.passport_number, row.passport_country,
+        row.passport_issued && `issued ${day(row.passport_issued)}`, row.passport_expiry && `expires ${day(row.passport_expiry)}`]);
+    }
+    if (group.key === 'loyalty') {
+      try { return join(JSON.parse(row.loyalty_json).map((l) => join([l.line, l.number], ' ')), '; '); }
+      catch { return String(row.loyalty_json || ''); }
+    }
+    if (group.key === 'source') {
+      const who = referrers.get(row.referred_by_client_id);
+      return join([row.source_kind && String(row.source_kind).replace(/_/g, ' '), row.source, who && `referred by ${who}`]);
+    }
+    if (group.key === 'household') return houses.get(row.household_id) || '';
+    return String(row[group.cols[0]] ?? '');
+  };
+}
+
+/**
+ * Before merging: what each record holds, and each detail they can be chosen from.
  *
- * `keep` survives and `drop` is absorbed. Which is which is the advisor's
- * call, not a rule: the older record is usually the one with the history on
- * it, and the newer one is usually the one with the passport, so guessing
- * would be wrong about half the time.
+ * Which record survives is worked out here rather than asked. Everything moves onto it and each detail is chosen on its own, so
+ * the only thing left in the choice is the link the client was sent, and failing that the record with the most history.
+ */
+export async function handleMergePreview(request, env) {
+  const { user, response } = await requireUser(request, env);
+  if (response) return response;
+  const body = await readJson(request);
+  const ids = (Array.isArray(body.ids) ? body.ids : []).map((x) => clean(x, 64)).filter(Boolean);
+  const got = await recordsFor(env, user, ids);
+  if (got.response) return got.response;
+  const { owner } = got;
+
+  const people = [];
+  for (const row of got.rows) people.push({ row, history: await historyOf(env, owner, row) });
+  const weight = ({ row, history }) => [filled(row.hub_code) ? 1 : 0, history.reservations, history.asGuest, -(row.created_at || 0)];
+  people.sort((x, y) => {
+    const a = weight(x);
+    const b = weight(y);
+    const i = a.findIndex((n, at) => n !== b[at]);
+    return i < 0 ? 0 : b[i] - a[i];
+  });
+
+  const rows = people.map((p) => p.row);
+  const say = await describer(env, owner, rows);
+  const fields = [];
+  for (const group of GROUPS) {
+    const options = answers(rows, group).map((row) => ({ id: row.id, from: row.name, text: say(row, group) }));
+    if (!options.length) continue;
+    const both = Boolean(group.both) && options.length > 1;
+    fields.push({ key: group.key, label: group.label, options, both, pick: both ? 'both' : defaultPick(rows, group).id });
+  }
+
+  return json({
+    keep: rows[0].id,
+    people: people.map(({ row, history }) => ({ id: row.id, name: row.name, ...history })),
+    fields,
+  });
+}
+
+/**
+ * Make several records one.
  *
- * Both must belong to the same advisor. Merging across advisors would move one
- * person's book into another's, which is a different operation with a
- * different meaning and is not this one.
+ * `keep` survives and the others, `drops` or the single `drop`, are absorbed. `choose` says whose answer to keep for each detail
+ * that differs; anything it does not mention takes the default in mergeplan.js.
  *
- * Not a transaction across every statement, because D1 batches are limited and
- * a half-merge is recoverable: the links move first and the record goes last,
- * so a failure part way leaves a client with nothing pointing at it rather
- * than rows pointing at a client that is gone.
+ * All of them must belong to the same advisor. Merging across advisors would move one person's book into another's, which is a
+ * different operation with a different meaning and is not this one.
+ *
+ * Not a transaction across every statement, because D1 batches are limited and a half-merge is recoverable: the links move first
+ * and the records go after, so a failure part way leaves a client with nothing pointing at it rather than rows pointing at a
+ * client that is gone.
  */
 export async function handleMergeClients(request, env) {
   const { user, response } = await requireUser(request, env);
@@ -152,28 +269,15 @@ export async function handleMergeClients(request, env) {
 
   const body = await readJson(request);
   const keepId = clean(body.keep, 64);
-  const dropId = clean(body.drop, 64);
-  if (!keepId || !dropId) return badRequest('Say which record to keep and which to absorb.');
-  if (keepId === dropId) return badRequest('Those are the same record.');
-
-  // Whose records these are. Both, separately: an owner may merge an advisor's
-  // two records, and nobody may merge one of theirs into somebody else's.
-  const keepOwner = await db.writerFor(env, user, 'clients', keepId);
-  const dropOwner = await db.writerFor(env, user, 'clients', dropId);
-  if (!keepOwner || !dropOwner) return notFound('Client not found.');
-  if (keepOwner.id !== dropOwner.id) {
-    return badRequest('Those two belong to different advisors. Move one across first.');
-  }
-  const owner = keepOwner.id;
-
-  const cols = ['id', 'name', 'household_id', ...FILLABLE].join(', ');
-  const keep = await env.DB.prepare(
-    `SELECT ${cols} FROM clients WHERE id = ? AND user_id = ?`
-  ).bind(keepId, owner).first();
-  const drop = await env.DB.prepare(
-    `SELECT ${cols} FROM clients WHERE id = ? AND user_id = ?`
-  ).bind(dropId, owner).first();
-  if (!keep || !drop) return notFound('Client not found.');
+  const dropIds = (Array.isArray(body.drops) ? body.drops : [body.drop]).map((x) => clean(x, 64)).filter(Boolean);
+  if (!keepId || !dropIds.length) return badRequest('Say which record to keep and which to absorb.');
+  const got = await recordsFor(env, user, [keepId, ...dropIds]);
+  if (got.response) return got.response;
+  const { owner, rows } = got;
+  const [keep, ...drops] = rows;
+  const choose = body.choose && typeof body.choose === 'object' ? body.choose : {};
+  const values = planMerge(rows, choose);
+  if (rows.some((r) => r.id === values.referred_by_client_id)) values.referred_by_client_id = null;
 
   // Written out rather than looped over a list with the table name
   // interpolated. A built table name is a statement no checker can read, and
@@ -203,68 +307,69 @@ export async function handleMergeClients(request, env) {
       console.error('merge link', table, e);
     }
   };
-  const mine = [keepId, dropId, owner];
-  // The name goes with the link. A reservation left reading the dropped spelling is filed by name the next time it is saved,
-  // which would make the duplicate all over again.
-  const named = [keepId, keep.name, dropId, owner];
-  const unlinked = [keepId, keep.name, drop.name, owner];
-  await move('bookings',
-    'UPDATE bookings SET client_id = ?, client_name = ? WHERE client_id = ? AND user_id = ?', named);
-  await move('bookings',
-    'UPDATE bookings SET client_id = ?, client_name = ? WHERE client_id IS NULL AND client_name = ? AND user_id = ?', unlinked);
-  await move('client_credits',
-    'UPDATE client_credits SET client_id = ?, client_name = ? WHERE client_id = ? AND user_id = ?', named);
-  await move('client_credits',
-    'UPDATE client_credits SET client_id = ?, client_name = ? WHERE client_id IS NULL AND client_name = ? AND user_id = ?', unlinked);
-  await move('trips',
-    'UPDATE trips SET client_id = ? WHERE client_id = ? AND user_id = ?', mine);
-  // The chat thread about them, unless the kept record already has one of its own.
-  await move('channels',
-    "UPDATE OR IGNORE channels SET subject_id = ? WHERE subject_kind = 'client' AND subject_id = ? AND agency_id = ?",
-    [keepId, dropId, user.agency_id || null]);
-  await move('tasks',
-    'UPDATE tasks SET client_id = ? WHERE client_id = ? AND user_id = ?', mine);
-  await move('appointments',
-    'UPDATE appointments SET client_id = ? WHERE client_id = ? AND user_id = ?', mine);
-  await move('reviews',
-    'UPDATE reviews SET client_id = ? WHERE client_id = ? AND user_id = ?', mine);
-  await move('form_invites',
-    'UPDATE form_invites SET client_id = ? WHERE client_id = ? AND user_id = ?', mine);
-  await move('broadcast_recipients',
-    'UPDATE broadcast_recipients SET client_id = ? WHERE client_id = ? AND user_id = ?', mine);
-  await move('clients',
-    'UPDATE clients SET referred_by_client_id = ? WHERE referred_by_client_id = ? AND user_id = ?',
-    mine);
-  // Travelling on somebody else's reservation is recorded by name, so the absorbed spelling is carried to the
-  // kept one or those trips stop counting as theirs.
-  await move('travellers',
-    'UPDATE travellers SET name = ? WHERE name = ? AND user_id = ?', [keep.name, drop.name, owner]);
-  // The submission belongs to the agency, not to an advisor, so the client id
-  // is the whole of the predicate it can have.
-  await move('form_submissions',
-    'UPDATE form_submissions SET contact_id = ? WHERE contact_id = ?', [keepId, dropId]);
+  for (const drop of drops) {
+    const dropId = drop.id;
+    const mine = [keepId, dropId, owner];
+    // The name goes with the link. A reservation left reading the dropped spelling is filed by name the next time it is saved,
+    // which would make the duplicate all over again.
+    const named = [keepId, keep.name, dropId, owner];
+    const unlinked = [keepId, keep.name, drop.name, owner];
+    await move('bookings',
+      'UPDATE bookings SET client_id = ?, client_name = ? WHERE client_id = ? AND user_id = ?', named);
+    await move('bookings',
+      'UPDATE bookings SET client_id = ?, client_name = ? WHERE client_id IS NULL AND LOWER(TRIM(client_name)) = LOWER(TRIM(?)) AND user_id = ?', unlinked);
+    await move('client_credits',
+      'UPDATE client_credits SET client_id = ?, client_name = ? WHERE client_id = ? AND user_id = ?', named);
+    await move('client_credits',
+      'UPDATE client_credits SET client_id = ?, client_name = ? WHERE client_id IS NULL AND LOWER(TRIM(client_name)) = LOWER(TRIM(?)) AND user_id = ?', unlinked);
+    await move('trips',
+      'UPDATE trips SET client_id = ? WHERE client_id = ? AND user_id = ?', mine);
+    // The chat thread about them, unless the kept record already has one of its own.
+    await move('channels',
+      "UPDATE OR IGNORE channels SET subject_id = ? WHERE subject_kind = 'client' AND subject_id = ? AND agency_id = ?",
+      [keepId, dropId, user.agency_id || null]);
+    await move('tasks',
+      'UPDATE tasks SET client_id = ? WHERE client_id = ? AND user_id = ?', mine);
+    await move('appointments',
+      'UPDATE appointments SET client_id = ? WHERE client_id = ? AND user_id = ?', mine);
+    await move('reviews',
+      'UPDATE reviews SET client_id = ? WHERE client_id = ? AND user_id = ?', mine);
+    await move('form_invites',
+      'UPDATE form_invites SET client_id = ? WHERE client_id = ? AND user_id = ?', mine);
+    await move('broadcast_recipients',
+      'UPDATE broadcast_recipients SET client_id = ? WHERE client_id = ? AND user_id = ?', mine);
+    await move('clients',
+      'UPDATE clients SET referred_by_client_id = ? WHERE referred_by_client_id = ? AND user_id = ?',
+      mine);
+    // The submission belongs to the agency, not to an advisor, so the client id
+    // is the whole of the predicate it can have.
+    await move('form_submissions',
+      'UPDATE form_submissions SET contact_id = ? WHERE contact_id = ?', [keepId, dropId]);
 
-  // Everything the keeper has no answer for, taken from the loser. Never the
-  // other way round: the record the advisor chose to keep wins every field it
-  // has an opinion about, and this only fills the silences.
-  const filled = [];
-  const sets = [];
-  const binds = [];
-  for (const f of FILLABLE) {
-    const mine2 = keep[f];
-    const theirs = drop[f];
-    const blank = mine2 === null || mine2 === undefined || String(mine2).trim() === '';
-    const has = theirs !== null && theirs !== undefined && String(theirs).trim() !== '';
-    if (blank && has) { sets.push(`${f} = ?`); binds.push(theirs); filled.push(f); }
+    // The people they travelled with go with them to the record being kept.
+    await moveCompanions(env, owner, keepId, dropId).catch(() => {});
+
+    await env.DB.prepare('DELETE FROM clients WHERE id = ? AND user_id = ?')
+      .bind(dropId, owner).run();
   }
-  // Who they live with, if the keeper lives nowhere.
-  if (!keep.household_id && drop.household_id) {
-    sets.push('household_id = ?'); binds.push(drop.household_id); filled.push('household_id');
-  }
-  if (sets.length) {
+
+  // Only now that the others are gone, since the name chosen may be one of theirs and no two records may share one.
+  const changed = Object.keys(values).filter((col) => String(values[col] ?? '') !== String(keep[col] ?? ''));
+  if (changed.length) {
     await env.DB.prepare(
-      `UPDATE clients SET ${sets.join(', ')}, updated_at = ? WHERE id = ? AND user_id = ?`
-    ).bind(...binds, now(), keepId, owner).run();
+      `UPDATE clients SET ${changed.map((col) => `${col} = ?`).join(', ')}, updated_at = ? WHERE id = ? AND user_id = ?`
+    ).bind(...changed.map((col) => values[col]), now(), keepId, owner).run();
+  }
+  const name = values.name || keep.name;
+  if (name !== keep.name) {
+    await env.DB.prepare('UPDATE bookings SET client_name = ? WHERE client_id = ? AND user_id = ?').bind(name, keepId, owner).run();
+    await env.DB.prepare('UPDATE client_credits SET client_name = ? WHERE client_id = ? AND user_id = ?').bind(name, keepId, owner).run();
+  }
+  // Travelling on somebody else's reservation is recorded by name, so every spelling is carried to the one kept or those trips
+  // stop counting as theirs.
+  for (const row of rows) {
+    await env.DB.prepare('UPDATE travellers SET name = ? WHERE LOWER(TRIM(name)) = LOWER(TRIM(?)) AND user_id = ?')
+      .bind(name, row.name, owner).run();
   }
 
   await env.DB.prepare(
@@ -272,15 +377,9 @@ export async function handleMergeClients(request, env) {
       WHERE id = ? AND referred_by_client_id = ? AND user_id = ?`
   ).bind(keepId, keepId, owner).run().catch(() => {});
 
-  // The people they travelled with go with them to the record being kept.
-  await moveCompanions(env, owner, keepId, dropId).catch(() => {});
-
-  await env.DB.prepare('DELETE FROM clients WHERE id = ? AND user_id = ?')
-    .bind(dropId, owner).run();
-
   // One person is not a household, the same rule as removing a member or deleting a client. What was written on the household
   // is kept on the person first, wherever their own record says nothing.
-  const houses = [...new Set([keep.household_id, drop.household_id].filter(Boolean))];
+  const houses = [...new Set(rows.map((r) => r.household_id).filter(Boolean))];
   for (const houseId of houses) {
     const left = await env.DB.prepare('SELECT COUNT(*) AS n FROM clients WHERE household_id = ? AND user_id = ?')
       .bind(houseId, owner).first();
@@ -297,16 +396,19 @@ export async function handleMergeClients(request, env) {
     await env.DB.prepare('DELETE FROM households WHERE id = ? AND user_id = ?').bind(houseId, owner).run();
   }
 
+  const absorbed = drops.map((d) => d.name).join(', ');
+  // What the kept record had nothing for and now does.
+  const gained = changed.filter((col) => !filled(keep[col]) && filled(values[col]));
   await db.logActivity(env, owner, 'client.merge',
-    `Merged ${drop.name} into ${keep.name}`,
-    { keep: keepId, drop: dropId, moved, filled });
+    `Merged ${absorbed} into ${name}`,
+    { keep: keepId, drop: dropIds, moved, filled: gained });
 
   return json({
     ok: true,
-    keep: { id: keepId, name: keep.name },
-    absorbed: drop.name,
+    keep: { id: keepId, name },
+    absorbed,
     moved,
-    filled,
+    filled: gained,
   });
 }
 

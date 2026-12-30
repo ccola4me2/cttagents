@@ -8862,6 +8862,40 @@ async function main() {
       `status ${goneCheck.status}`);
   }
 
+  // Choosing what to keep from each, with the history coming along whichever is chosen.
+  const pickA = await call(advisor, 'POST', '/api/clients',
+    { name: `Pick One${stamp}`, phone: '8655550111', city: 'Knoxville', notes: 'Likes aft cabins' });
+  const pickB = await call(advisor, 'POST', '/api/clients',
+    { name: `Pick Q One${stamp}`, phone: '8655550122', address1: '1 Main', city: 'Maryville', notes: 'Gets seasick', email: `pick-${stamp}@example.com` });
+  const aId = pickA.data?.client?.id;
+  const bId = pickB.data?.client?.id;
+  const sailed = await call(advisor, 'POST', '/api/bookings', {
+    clientName: `Pick Q One${stamp}`, supplier: `Pick Line ${stamp}`, departDate: isoDay(255), gross: '1000', commission: '100', status: 'booked', separateClient: true,
+  });
+  const sailedId = sailed.data?.booking?.id;
+  if (sailedId) cleanup('the picked reservation', () => dropBooking(sailedId));
+  if (aId) cleanup('the picked client', () => call(advisor, 'DELETE', `/api/clients/${aId}`));
+  if (bId) cleanup('the other picked client', () => call(advisor, 'DELETE', `/api/clients/${bId}`));
+
+  const plan = await call(advisor, 'POST', '/api/clients/merge/preview', { ids: [aId, bId] });
+  const field = (key) => (plan.data?.fields || []).find((f) => f.key === key);
+  check(plan.data?.keep === bId && field('phone')?.options.length === 2 && field('notes')?.pick === 'both'
+    && field('email')?.options.length === 1 && (plan.data?.people || []).some((p) => p.id === bId && p.reservations === 1),
+    'before a merge, what differs is offered and the history is counted', JSON.stringify(plan.data));
+
+  const picked = await call(advisor, 'POST', '/api/clients/merge',
+    { keep: bId, drops: [aId], choose: { name: aId, phone: bId, address: aId, notes: 'both' } });
+  const now1 = (await call(advisor, 'GET', `/api/client?id=${bId}`)).data?.client || {};
+  check(picked.status === 200 && now1.name === `Pick One${stamp}` && now1.phone === '8655550122'
+    && now1.email === `pick-${stamp}@example.com`,
+    'each detail comes from the record chosen, and what only one had is kept', JSON.stringify([picked.status, now1.name, now1.phone, now1.email]));
+  check(now1.city === 'Knoxville' && !now1.address1, 'an address is taken whole, never half of each',
+    JSON.stringify([now1.address1, now1.city]));
+  check(/aft cabins/.test(now1.notes || '') && /seasick/.test(now1.notes || ''), 'and both sets of notes are kept', now1.notes);
+  const sailedNow = (await call(advisor, 'GET', `/api/bookings/${sailedId}/record`)).data?.booking || {};
+  check(sailedNow.client_id === bId && sailedNow.client_name === `Pick One${stamp}`, 'the reservation stays, under the name chosen',
+    JSON.stringify([sailedNow.client_id, sailedNow.client_name]));
+
   // ----------------------------------------- family is not a typo --------------
   // A shared phone number is one person typed twice and also a husband and wife, or
   // a child on a parent's number. The list used to offer the same pairs for ever,

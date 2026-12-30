@@ -211,6 +211,7 @@ import { api, mountShell, esc, money, dateFmt, daysUntil, showError, onSubmit, t
 import { mountClientSuggest } from '/js/client-suggest.js';
 import { mountHouseholdPeople } from '/js/household-people.js';
 import { mountThread } from '/js/chat-thread.js';
+import { openMerge } from '/js/merge-clients.js';
 
 /** A channel's name, from the list the server sent with the record. */
 const sourceKindName = (d, id) =>
@@ -952,14 +953,15 @@ function drawContact(d) {
         box.innerHTML = `${esc(e.message)}
           <div style="margin-top:.6rem;"><button class="btn btn-primary btn-sm" type="button" id="merge-into">
             Merge ${esc(c.name)} into ${esc(there.name)}</button></div>
-          <p class="field-hint" style="margin:.4rem 0 0;">Their reservations, credits and tasks move across, anything
-            ${esc(there.name)} is missing is filled in from this record, and this one is removed.</p>`;
+          <p class="field-hint" style="margin:.4rem 0 0;">Every reservation is kept. You choose which details to keep
+            where the two differ.</p>`;
         document.getElementById('merge-into').addEventListener('click', async (ev) => {
           ev.target.disabled = true;
           try {
-            await api('/api/clients/merge', { method: 'POST', body: { keep: there.id, drop: c.id } });
-            window.location.href = `/app/client?id=${encodeURIComponent(there.id)}`;
-          } catch (ex) { showError(box, ex); }
+            const out = await openMerge([there.id, c.id]);
+            if (out) window.location.href = `/app/client?id=${encodeURIComponent(out.keep.id)}`;
+            else ev.target.disabled = false;
+          } catch (ex) { ev.target.disabled = false; showError(box, ex); }
         });
         return;
       }

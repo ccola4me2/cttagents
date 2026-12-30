@@ -90,7 +90,7 @@ import {
   handleShareTripPlan, handleDeleteTrip,
 } from './trips.js';
 import { renderPlanPage } from './tripplan.js';
-import { handleDuplicates, handleMergeClients, handleNotDuplicate } from './merge.js';
+import { handleDuplicates, handleMergeClients, handleMergePreview, handleNotDuplicate } from './merge.js';
 import { renderPortal, handlePortalSignIn } from './portal.js';
 import { handleClientLinkRedeem, handleClientSignOut } from './clientauth.js';
 import {
@@ -1616,6 +1616,7 @@ async function routeApi(request, env, path, method) {
   if (path === '/api/clients/same' && method === 'GET') return handleSameClient(request, env);
   if (path === '/api/clients/duplicates' && method === 'GET') return handleDuplicates(request, env);
   if (path === '/api/clients/merge' && method === 'POST') return handleMergeClients(request, env);
+  if (path === '/api/clients/merge/preview' && method === 'POST') return handleMergePreview(request, env);
   if (path === '/api/clients/not-duplicates' && (method === 'POST' || method === 'DELETE')) {
     return handleNotDuplicate(request, env);
   }
