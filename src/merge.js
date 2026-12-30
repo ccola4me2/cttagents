@@ -356,8 +356,9 @@ export async function handleMergeClients(request, env) {
   // Only now that the others are gone, since the name chosen may be one of theirs and no two records may share one.
   const changed = Object.keys(values).filter((col) => String(values[col] ?? '') !== String(keep[col] ?? ''));
   if (changed.length) {
+    const sets = changed.map((col) => col + ' = ?').join(', ');
     await env.DB.prepare(
-      `UPDATE clients SET ${changed.map((col) => `${col} = ?`).join(', ')}, updated_at = ? WHERE id = ? AND user_id = ?`
+      `UPDATE clients SET ${sets}, updated_at = ? WHERE id = ? AND user_id = ?`
     ).bind(...changed.map((col) => values[col]), now(), keepId, owner).run();
   }
   const name = values.name || keep.name;
