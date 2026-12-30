@@ -329,7 +329,7 @@ export async function autoCreate(env, { user, read, pdf, headers, from, dispatch
     const known = {};
     if (filing.length) {
       try {
-        const plan = await call('POST', '/api/import/guests', { guests: filing, preview: true });
+        const plan = await call('POST', '/api/import/guests', { guests: filing, preview: true, sure: true });
         for (const p of plan.people || []) if (p.clientName) known[String(p.name).trim().toLowerCase()] = p.clientName;
       } catch { /* they travel under the confirmation's spelling */ }
     }
@@ -361,7 +361,7 @@ export async function autoCreate(env, { user, read, pdf, headers, from, dispatch
     }
     if (filing.length) {
       // Somebody already on the books keeps what is on file: nothing is accepted for them. New people are added whole.
-      try { await call('POST', '/api/import/guests', { guests: filing, preview: false, accept: [], household: true }); }
+      try { await call('POST', '/api/import/guests', { guests: filing, preview: false, accept: [], household: true, sure: true }); }
       catch (e) { problems.push(`the guests were not filed as clients: ${e.message}`); }
     }
     if (cents(f.paid) > 0) {

@@ -111,7 +111,9 @@ export async function handleFileGuests(request, env) {
   // Then the same person spelled differently, such as with a middle initial. After the exact ones, so nobody is taken twice.
   for (let i = 0; i < guests.length; i += 1) {
     if (found[i] || separate.has(i)) continue;
-    const near = await db.findSameClient(env, user.id, guests[i].name, { except: found.filter(Boolean).map((c) => c.id) });
+    // `sure` is a caller with nobody to ask, which only takes what is certain.
+    const near = await db.findSameClient(env, user.id, guests[i].name,
+      { except: found.filter(Boolean).map((c) => c.id), ask: body.sure !== true });
     if (near) found[i] = await db.getClient(env, db.selfScope(user), { id: near.id });
   }
   const plan = householdPlan(found);

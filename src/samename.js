@@ -26,13 +26,23 @@ export function nameParts(raw) {
 
 const initialOf = (short, long) => short.length === 1 && long.startsWith(short);
 
-export function samePerson(a, b) {
+/**
+ * The same first and last name and suffix, with middle names that do not disagree. `wholeNames` says whether a whole middle name
+ * on one side only still counts, or only an initial does.
+ */
+function agree(a, b, wholeNames) {
   const x = nameParts(a);
   const y = nameParts(b);
   if (!x.full || !y.full) return false;
   if (x.full === y.full) return true;
   if (!x.last || x.first !== y.first || x.last !== y.last || x.suffix !== y.suffix) return false;
-  if (!x.middle.length || !y.middle.length) return true;
+  if (!x.middle.length || !y.middle.length) return wholeNames || [...x.middle, ...y.middle].every((m) => m.length === 1);
   return x.middle.length === y.middle.length
     && x.middle.every((m, i) => m === y.middle[i] || initialOf(m, y.middle[i]) || initialOf(y.middle[i], m));
 }
+
+/** Sure enough to file a reservation under without asking: the difference is at most a middle initial. */
+export const samePerson = (a, b) => agree(a, b, false);
+
+/** Worth asking about: also a whole middle name that only one of them has. "Mary Ann Smith" may or may not be Mary Smith. */
+export const couldBeSame = (a, b) => agree(a, b, true);

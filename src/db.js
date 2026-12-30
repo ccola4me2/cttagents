@@ -7,7 +7,7 @@
 
 import { validZone } from './eventzone.js';
 import { uid, now } from './util.js';
-import { nameParts, samePerson } from './samename.js';
+import { nameParts, samePerson, couldBeSame } from './samename.js';
 import {
   SPLIT_PCT_SQL, ADVISOR_SHARE_SQL, UNSPLIT_SQL, OFF_TOP_SQL, CRUISE_COMPETE, EARNED_SQL, COMMISSION_RECEIVED,
 } from './split.js';
@@ -2669,8 +2669,9 @@ export const CLIENT_COLUMNS = `
 /**
  * The one client on this advisor's books that a name means: see samename.js for what counts. The exact spelling wins. Otherwise
  * it has to be the only one who fits, by the name they are filed under or their legal name. Null when nobody does, or two do.
+ * `ask` is for a caller that puts the answer to the advisor, and so can be offered a likelier stretch.
  */
-export async function findSameClient(env, userId, name, { except = [] } = {}) {
+export async function findSameClient(env, userId, name, { except = [], ask = false } = {}) {
   const typed = String(name || '').trim().slice(0, 120);
   const want = nameParts(typed);
   if (!want.full) return null;
@@ -2678,16 +2679,19 @@ export async function findSameClient(env, userId, name, { except = [] } = {}) {
     .bind(userId, typed).first();
   if (exact && !except.includes(exact.id)) return exact;
   if (!want.last) return null;
+  const fitsName = ask ? couldBeSame : samePerson;
+  // Cut short because D1 refuses a long LIKE. It only narrows the rows; the names are compared whole below.
+  const part = (word) => `%${word.slice(0, 16)}%`;
   const { results } = await env.DB.prepare(
     `SELECT id, name, email, phone, legal_first, legal_middle, legal_last FROM clients
       WHERE user_id = ?
         AND ((REPLACE(REPLACE(LOWER(name), '.', ''), '''', '') LIKE ? AND REPLACE(REPLACE(LOWER(name), '.', ''), '''', '') LIKE ?)
           OR LOWER(TRIM(legal_last)) = ?)
       LIMIT 200`
-  ).bind(userId, `%${want.first}%`, `%${want.last}%`, want.last).all();
-  const fits = (results || []).filter((c) => !except.includes(c.id) && (samePerson(typed, c.name)
+  ).bind(userId, part(want.first), part(want.last), want.last).all();
+  const fits = (results || []).filter((c) => !except.includes(c.id) && (fitsName(typed, c.name)
     || (c.legal_first && c.legal_last
-      && samePerson(typed, [c.legal_first, c.legal_middle, c.legal_last].filter(Boolean).join(' ')))));
+      && fitsName(typed, [c.legal_first, c.legal_middle, c.legal_last].filter(Boolean).join(' ')))));
   return fits.find((c) => nameParts(c.name).full === want.full) || (fits.length === 1 ? fits[0] : null);
 }
 
