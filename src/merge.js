@@ -174,7 +174,12 @@ async function describer(env, owner, rows) {
     if (row.household_id && !houses.has(row.household_id)) {
       const house = await env.DB.prepare('SELECT name FROM households WHERE id = ? AND user_id = ?')
         .bind(row.household_id, owner).first().catch(() => null);
-      houses.set(row.household_id, house?.name || 'A household');
+      // Who else is in it, since two households are often called the same thing.
+      const { results } = await env.DB.prepare('SELECT id, name FROM clients WHERE household_id = ? AND user_id = ? ORDER BY name LIMIT 20')
+        .bind(row.household_id, owner).all().catch(() => ({ results: [] }));
+      const others = (results || []).filter((m) => !rows.some((r) => r.id === m.id)).map((m) => m.name);
+      houses.set(row.household_id,
+        `${house?.name || 'A household'} (${others.length ? `with ${others.join(', ')}` : 'nobody else in it'})`);
     }
     if (row.referred_by_client_id && !referrers.has(row.referred_by_client_id)) {
       const who = await env.DB.prepare('SELECT name FROM clients WHERE id = ? AND user_id = ?')
