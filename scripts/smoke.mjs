@@ -1111,6 +1111,28 @@ async function main() {
   check(competeOwner.status === 200 && competeAfter.data?.split?.cruiseCompete === false && competeAfter.data?.split?.offTopCents === 0,
     'and an owner can', `status ${competeOwner.status}`);
 
+  // Merging two spellings of one person: the reservation moves under the kept name, so saving it again does not remake the other.
+  const spare = await call(advisor, 'POST', '/api/clients', { name: `Lou Merge ${stamp}`, phone: '8655550100', email: `lou-${stamp}@example.com` });
+  const booked = await call(advisor, 'POST', '/api/bookings', {
+    clientName: `Lou M Merge ${stamp}`, supplier: `Merge Line ${stamp}`, departDate: isoDay(250), gross: '1000', commission: '100', status: 'booked',
+  });
+  const bookedId = booked.data?.booking?.id;
+  const oldId = booked.data?.booking?.client_id;
+  if (bookedId) cleanup('the merge reservation', () => dropBooking(bookedId));
+  if (spare.data?.client?.id) cleanup('the merged client', () => call(advisor, 'DELETE', `/api/clients/${spare.data.client.id}`));
+  const theirHouse = await call(advisor, 'POST', '/api/households', { clientIds: [spare.data?.client?.id, oldId] });
+  const mergedClients = await call(advisor, 'POST', '/api/clients/merge', { keep: spare.data?.client?.id, drop: oldId });
+  const movedRecord = await call(advisor, 'GET', `/api/bookings/${bookedId}/record`);
+  const movedBooking = movedRecord.data?.booking || {};
+  check(mergedClients.status === 200 && movedBooking.client_name === `Lou Merge ${stamp}` && movedBooking.client_id === spare.data?.client?.id,
+    'merging two client records moves the reservation across under the kept name',
+    JSON.stringify({ status: mergedClients.status, name: movedBooking.client_name, id: movedBooking.client_id, keep: spare.data?.client?.id, drop: oldId }));
+
+  const afterMerge = await call(advisor, 'GET', `/api/clients?q=${encodeURIComponent(`Merge ${stamp}`)}`);
+  const left = afterMerge.data?.clients || [];
+  check(theirHouse.status < 300 && left.length === 1 && left[0].id === spare.data?.client?.id && !left[0].household_name,
+    'and one person is left, not a household of one', JSON.stringify(left.map((c) => ({ name: c.name, house: c.household_name }))));
+
   // The vendor cards on Reports: the agency's for an owner, their own for an advisor, whatever the address asks for.
   const vendorTotal = (r) => Object.values((r.data?.vendors?.rows || []).find((v) => v.vendor === sharedLine)?.years || {})
     .reduce((n, y) => n + (y.allCents || 0), 0);

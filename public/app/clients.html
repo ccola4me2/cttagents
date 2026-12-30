@@ -200,6 +200,23 @@
   </form>
 </dialog>
 
+<dialog id="merge-dlg">
+  <form id="merge-form" method="dialog">
+    <div class="card-head"><h2>Merge into one client</h2>
+      <button class="btn btn-ghost btn-sm" type="button" data-close-merge>Close</button></div>
+    <div class="card-pad">
+      <div class="notice notice-error" hidden></div>
+      <p class="muted" style="margin:0 0 .9rem;">Which record do you want to keep? Reservations, credits, tasks and everything
+        else on the others moves onto it, and their records are removed. Where the one you keep is blank, such as a phone
+        number or an email, it is filled in from the others. This cannot be undone.</p>
+      <div id="merge-people"></div>
+    </div>
+    <div class="card-foot">
+      <button class="btn btn-primary" type="submit" id="merge-go" disabled>Merge</button>
+    </div>
+  </form>
+</dialog>
+
 <script type="module">
 import { api, mountShell, esc, money, dateFmt, showError, mountScopePicker, advisorParam, bindNameParts } from '/js/app.js';
 
@@ -241,6 +258,8 @@ const short = (iso) => (iso ? dateFmt(iso).replace(/,? \d{4}$/, '') : '-');
  */
 const picked = new Set();
 const pickedNames = new Map();
+// What each ticked row showed, so the merge box can tell two similar names apart.
+const pickedDetail = new Map();
 const pickedBar = document.getElementById('picked');
 
 function drawPicked() {
@@ -248,10 +267,11 @@ function drawPicked() {
   const who = [...picked].map((id) => pickedNames.get(id) || 'somebody');
   pickedBar.innerHTML = `<div class="notice notice-info call-undo">
     <span><strong>${picked.size} chosen</strong> &middot; ${esc(who.join(', '))}${
-    picked.size < 2 ? ' &middot; pick one more to make a household' : ''}</span>
+    picked.size < 2 ? ' &middot; pick one more to make a household, or to merge duplicates' : ''}</span>
     <span style="display:flex;gap:.4rem;">
       ${picked.size >= 2
-    ? '<button class="btn btn-primary btn-sm" id="make-house">Make a household</button>' : ''}
+    ? '<button class="btn btn-primary btn-sm" id="make-house">Make a household</button>'
+      + '<button class="btn btn-ghost btn-sm" id="merge-picked" type="button">Merge into one client</button>' : ''}
       <button class="btn btn-ghost btn-sm" id="clear-picked">Clear</button></span></div>`;
 
   document.getElementById('clear-picked').addEventListener('click', () => {
@@ -260,6 +280,9 @@ function drawPicked() {
     document.querySelectorAll('[data-pick]').forEach((b) => { b.checked = false; });
     drawPicked();
   });
+
+  const mergeBtn = document.getElementById('merge-picked');
+  if (mergeBtn) mergeBtn.addEventListener('click', openMerge);
 
   const make = document.getElementById('make-house');
   if (make) make.addEventListener('click', async () => {
@@ -276,6 +299,52 @@ function drawPicked() {
     } catch (e) { make.disabled = false; showError(err, e); }
   });
 }
+
+/** Ticked records that are one person: choose which to keep, and the others are merged into it. */
+function openMerge() {
+  const dlg = document.getElementById('merge-dlg');
+  dlg.querySelector('.notice-error').hidden = true;
+  document.getElementById('merge-go').disabled = true;
+  // No record is chosen ahead of time: the older one usually has the history and the newer one the details.
+  document.getElementById('merge-people').innerHTML = [...picked].map((id) => `
+    <label style="display:flex;gap:.6rem;align-items:flex-start;margin-bottom:.7rem;cursor:pointer;">
+      <input type="radio" name="keep" value="${esc(id)}" style="width:auto;margin-top:.25rem;">
+      <span><strong>${esc(pickedNames.get(id) || 'somebody')}</strong>
+        <span class="muted" style="display:block;font-size:.82rem;">${esc(pickedDetail.get(id) || '')}</span></span></label>`).join('');
+  dlg.showModal();
+}
+
+document.querySelector('[data-close-merge]').addEventListener('click', () => document.getElementById('merge-dlg').close());
+document.getElementById('merge-people').addEventListener('change', () => { document.getElementById('merge-go').disabled = false; });
+document.getElementById('merge-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const dlg = document.getElementById('merge-dlg');
+  const keepId = new FormData(e.target).get('keep');
+  if (!keepId) return;
+  const keepName = pickedNames.get(keepId) || 'the client you kept';
+  const go = document.getElementById('merge-go');
+  go.disabled = true;
+  let done = 0;
+  try {
+    for (const id of [...picked].filter((x) => x !== keepId)) {
+      await api('/api/clients/merge', { method: 'POST', body: { keep: keepId, drop: id } });
+      // Off the list of ticked as soon as it is gone, so trying again after a failure does not ask for it twice.
+      picked.delete(id);
+      pickedNames.delete(id);
+      done += 1;
+    }
+    picked.clear();
+    pickedNames.clear();
+    dlg.close();
+    err.innerHTML = `<div class="notice notice-ok">${done} merged into ${esc(keepName)}.</div>`;
+  } catch (error) {
+    go.disabled = false;
+    showError(dlg.querySelector('.notice-error'), error);
+  }
+  drawPicked();
+  await load();
+  await drawDupes();
+});
 
 /**
  * Which column the list is ordered by.
@@ -506,6 +575,9 @@ function render(d) {
       if (box.checked) {
         picked.add(box.dataset.pick);
         pickedNames.set(box.dataset.pick, row.querySelector('.name').textContent.trim());
+        const contact = row.cells[3].innerText.trim().split('\n').join(' \u00b7 ');
+        const trips = Number(row.cells[6].textContent.trim()) || 0;
+        pickedDetail.set(box.dataset.pick, `${contact} \u00b7 ${trips} trip${trips === 1 ? '' : 's'}`);
       } else {
         picked.delete(box.dataset.pick);
         pickedNames.delete(box.dataset.pick);

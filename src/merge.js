@@ -30,7 +30,7 @@ const FILLABLE = [
   'passport_number', 'passport_country', 'passport_issued', 'passport_expiry',
   'address1', 'address2', 'city', 'state', 'postcode', 'country',
   'known_traveler', 'redress', 'loyalty_json', 'source', 'source_kind',
-  'referred_by_client_id', 'ghl_contact_id', 'hub_code', 'hub_at',
+  'referred_by_client_id', 'ghl_contact_id', 'hub_code', 'hub_at', 'pinned_at',
 ];
 
 /**
@@ -204,10 +204,24 @@ export async function handleMergeClients(request, env) {
     }
   };
   const mine = [keepId, dropId, owner];
+  // The name goes with the link. A reservation left reading the dropped spelling is filed by name the next time it is saved,
+  // which would make the duplicate all over again.
+  const named = [keepId, keep.name, dropId, owner];
+  const unlinked = [keepId, keep.name, drop.name, owner];
   await move('bookings',
-    'UPDATE bookings SET client_id = ? WHERE client_id = ? AND user_id = ?', mine);
+    'UPDATE bookings SET client_id = ?, client_name = ? WHERE client_id = ? AND user_id = ?', named);
+  await move('bookings',
+    'UPDATE bookings SET client_id = ?, client_name = ? WHERE client_id IS NULL AND client_name = ? AND user_id = ?', unlinked);
   await move('client_credits',
-    'UPDATE client_credits SET client_id = ? WHERE client_id = ? AND user_id = ?', mine);
+    'UPDATE client_credits SET client_id = ?, client_name = ? WHERE client_id = ? AND user_id = ?', named);
+  await move('client_credits',
+    'UPDATE client_credits SET client_id = ?, client_name = ? WHERE client_id IS NULL AND client_name = ? AND user_id = ?', unlinked);
+  await move('trips',
+    'UPDATE trips SET client_id = ? WHERE client_id = ? AND user_id = ?', mine);
+  // The chat thread about them, unless the kept record already has one of its own.
+  await move('channels',
+    "UPDATE OR IGNORE channels SET subject_id = ? WHERE subject_kind = 'client' AND subject_id = ? AND agency_id = ?",
+    [keepId, dropId, user.agency_id || null]);
   await move('tasks',
     'UPDATE tasks SET client_id = ? WHERE client_id = ? AND user_id = ?', mine);
   await move('appointments',
@@ -263,6 +277,25 @@ export async function handleMergeClients(request, env) {
 
   await env.DB.prepare('DELETE FROM clients WHERE id = ? AND user_id = ?')
     .bind(dropId, owner).run();
+
+  // One person is not a household, the same rule as removing a member or deleting a client. What was written on the household
+  // is kept on the person first, wherever their own record says nothing.
+  const houses = [...new Set([keep.household_id, drop.household_id].filter(Boolean))];
+  for (const houseId of houses) {
+    const left = await env.DB.prepare('SELECT COUNT(*) AS n FROM clients WHERE household_id = ? AND user_id = ?')
+      .bind(houseId, owner).first();
+    if ((left?.n || 0) >= 2) continue;
+    await env.DB.prepare(
+      `UPDATE clients SET
+         address1 = COALESCE(NULLIF(TRIM(address1), ''), (SELECT h.address FROM households h WHERE h.id = ? AND h.user_id = ?)),
+         phone = COALESCE(NULLIF(TRIM(phone), ''), (SELECT h.phone FROM households h WHERE h.id = ? AND h.user_id = ?)),
+         notes = COALESCE(NULLIF(TRIM(notes), ''), (SELECT h.notes FROM households h WHERE h.id = ? AND h.user_id = ?))
+       WHERE household_id = ? AND user_id = ?`
+    ).bind(houseId, owner, houseId, owner, houseId, owner, houseId, owner).run();
+    await env.DB.prepare('UPDATE clients SET household_id = NULL WHERE household_id = ? AND user_id = ?')
+      .bind(houseId, owner).run();
+    await env.DB.prepare('DELETE FROM households WHERE id = ? AND user_id = ?').bind(houseId, owner).run();
+  }
 
   await db.logActivity(env, owner, 'client.merge',
     `Merged ${drop.name} into ${keep.name}`,
