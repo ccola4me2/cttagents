@@ -306,6 +306,7 @@ export function daysUntil(iso) {
 
 // --------------------------------------------------------------- shell ---
 const I = {
+  send: 'M21 3 10.5 13.5M21 3l-6.5 18-4-7.5L3 9.5 21 3Z',
   home: 'M3 10.5 12 3l9 7.5M5.5 9.5V20h13V9.5',
   ship: 'M4 17.5c1.5 0 1.5 1 3 1s1.5-1 3-1 1.5 1 3 1 1.5-1 3-1 1.5 1 3 1M5 14l1.2-4.2A2 2 0 0 1 8.1 8.3h7.8a2 2 0 0 1 1.9 1.5L19 14M12 8V5M9 5h6',
   people: 'M16 19v-1.5a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4V19M9.5 9.5a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM19 11h2m-1-1v2',
@@ -326,6 +327,8 @@ const I = {
 // of the business you are working in, then the screen inside it.
 const NAV = [
   { href: '/app/', label: 'Dashboard', icon: I.home },
+  // The replies that are due, already written. Near the top because it is the morning's first job.
+  { href: '/app/waiting', label: 'Waiting for your OK', icon: I.send },
   // Up here rather than inside a hub. A day is not a kind of client, and this
   // is opened as often as the dashboard is.
   { href: '/app/calendar', label: 'Calendar', icon: I.calendar },

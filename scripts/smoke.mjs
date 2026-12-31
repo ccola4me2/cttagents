@@ -1733,7 +1733,26 @@ async function main() {
     'the board counts the hot leads, and only somebody with a sailing date can be hot', JSON.stringify([both.data?.hot, both.data?.hotMonths]));
   }
 
-  // A lead can be marked booked without a reservation: it stays on the board in its own column, is not live, and loses its follow-up.
+  // Waiting for your OK: a new lead with an email address is offered with a note already written, only to its own advisor,
+  // and putting it off takes it away. Nothing here presses Send.
+  {
+    const wName = `Waiting Lead ${stamp}`;
+    await call(advisor, 'POST', '/api/leads', { name: wName, email: `waiting-${stamp}@example.com`, stage: 'new' });
+    const find = async (who) => ((await call(who, 'GET', '/api/waiting')).data?.items || []).find((i) => i.name === wName);
+    const mine = await find(advisor);
+    check(mine && mine.kind === 'hello', 'a new lead is waiting for a reply', JSON.stringify(mine));
+    check(!(await find(admin)), 'and is not offered to anybody but their advisor');
+    const draft = mine && await call(advisor, 'GET', `/api/waiting/draft?kind=${mine.kind}&id=${mine.id}&plain=1`);
+    check(draft && draft.status === 200 && /Hello Waiting/.test(draft.data?.body || '') && draft.data?.subject,
+      'with a note already written to them', `${draft?.status} ${draft?.data?.error || ''}`);
+    const blank = mine && await call(advisor, 'POST', '/api/waiting/send', { kind: mine.kind, id: mine.id, subject: '', body: '' });
+    check(blank && blank.status === 400, 'an empty note is not sent', `status ${blank?.status}`);
+    const notTheirs = mine && await call(admin, 'POST', '/api/waiting/send', { kind: mine.kind, id: mine.id, subject: 'x', body: 'y' });
+    check(notTheirs && notTheirs.status === 404, 'and nobody else can send it', `status ${notTheirs?.status}`);
+    const put = mine && await call(advisor, 'POST', '/api/waiting/later', { kind: mine.kind, id: mine.id });
+    check(put && put.status === 200 && !(await find(advisor)), 'putting it off takes it off the list', `status ${put?.status}`);
+  }
+
   {
     const bName = `Booked Elsewhere ${stamp}`;
     const made = await call(advisor, 'POST', '/api/leads', { name: bName, email: `booked-${stamp}@example.com`, stage: 'new', nextStep: 'Ring', nextStepOn: isoDay(-1) });

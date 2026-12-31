@@ -288,6 +288,7 @@ import {
   handleGetBrand, handleSaveBrand, handleUploadLogo, handleRemoveLogo, serveUserLogo,
 } from './userbrand.js';
 import { handleClientNoteDraft, handleClientNoteSend } from './clientnotes.js';
+import { handleWaiting, handleWaitingDraft, handleWaitingSend, handleWaitingLater } from './waiting.js';
 import { handleTaxList, handleTaxSave } from './advisortax.js';
 import { handleGetWaiverWording, handleSaveWaiverWording, handleResetWaiverWording } from './waiverwording.js';
 import {
@@ -584,6 +585,7 @@ const PAGE_FILES = {
   '/app/pipeline': '/app/pipeline.html',
   '/app/proposals': '/app/proposals.html',
   '/app/leads': '/app/leads.html',
+  '/app/waiting': '/app/waiting.html',
   '/app/tasks': '/app/tasks.html',
   '/app/new': '/app/new.html',
   '/app/groups': '/app/groups.html',
@@ -1107,6 +1109,11 @@ async function routeApi(request, env, path, method) {
   // The first note to somebody who got in touch: drafted for them, sent in the advisor's name, and the follow-up planned.
   // A note to somebody on the Who to call page: written in the agency's words, read and sent by the advisor.
   if (clientNoteMatch && method === 'GET') return handleClientNoteDraft(request, env, clientNoteMatch[1]);
+  // Waiting for your OK: the notes that are due, drafted, and sent only when the advisor presses Send.
+  if (path === '/api/waiting' && method === 'GET') return handleWaiting(request, env);
+  if (path === '/api/waiting/draft' && method === 'GET') return handleWaitingDraft(request, env);
+  if (path === '/api/waiting/send' && method === 'POST') return handleWaitingSend(request, env);
+  if (path === '/api/waiting/later' && method === 'POST') return handleWaitingLater(request, env);
   if (clientNoteMatch && method === 'POST') return handleClientNoteSend(request, env, clientNoteMatch[1]);
   // What the agency holds for each advisor's year end 1099: an owner's, start to finish.
   if (path === '/api/admin/tax' && method === 'GET') return handleTaxList(request, env);

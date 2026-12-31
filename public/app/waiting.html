@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Waiting for your OK | CTT Agent Portal</title>
+<meta name="robots" content="noindex, nofollow">
+<link rel="icon" href="/logo-mark.png" type="image/png">
+<link rel="stylesheet" href="/css/app.css">
+<style>
+  .w-row { display:flex; gap:1rem; align-items:center; flex-wrap:wrap; }
+  .w-row .who { flex:1 1 16rem; min-width:0; }
+  .w-row .who b { display:block; }
+  .w-row .who span { font-size:.85rem; color:var(--ink-400); }
+  .w-tag { display:inline-block; font-size:.68rem; font-weight:800; letter-spacing:.06em; text-transform:uppercase; border-radius:999px; padding:.1rem .5rem; margin-right:.4rem; background:var(--ink-100, #e8ecef); color:var(--ink-500, #4a5a66); }
+  .w-tag.quote { background:var(--green-100, #d6f0e0); color:var(--green-800, #14583f); }
+  .w-said { border-left:3px solid var(--navy-100); padding:.1rem 0 .1rem .8rem; margin:0 0 1rem; font-size:.88rem; }
+  .w-said div { margin:.15rem 0; }
+  .w-edit { margin-top:1rem; }
+  .w-edit textarea { width:100%; min-height:17rem; }
+  .w-acts { display:flex; gap:.5rem; flex-wrap:wrap; margin-top:.6rem; }
+</style>
+</head>
+<body>
+<div class="shell">
+  <aside class="sidebar" id="sidebar"></aside>
+  <div class="main">
+    <header class="topbar">
+      <div><h1>Waiting for your OK</h1>
+        <p class="sub">Replies and follow-ups that are due, already written. Read one, change anything you like, and send it.
+          Nothing goes until you press Send.</p></div>
+    </header>
+    <div class="content">
+      <div class="notice notice-error" id="err" hidden></div>
+      <div class="notice" id="said-so" hidden></div>
+      <section id="list"><p class="spinner">Loading...</p></section>
+    </div>
+  </div>
+</div>
+
+<script type="module">
+import { api, mountShell, esc, showError } from '/js/app.js';
+await mountShell();
+
+const list = document.getElementById('list');
+const err = document.getElementById('err');
+const note = document.getElementById('said-so');
+let items = [];
+let total = 0;
+
+const keyOf = (i) => `${i.kind}:${i.id}`;
+const TAGS = { quote: 'Quote', hello: 'New', followup: 'Follow-up' };
+
+function say(text) {
+  note.textContent = text;
+  note.hidden = !text;
+}
+
+function draw() {
+  if (!items.length) {
+    list.innerHTML = `<div class="card card-pad empty"><h3>You are caught up</h3>
+      <p>New inquiries, follow-ups that come due and quotes with no answer show up here.</p></div>`;
+    return;
+  }
+  list.innerHTML = items.map((i) => `<div class="card card-pad" style="margin-bottom:.7rem;" data-key="${esc(keyOf(i))}">
+      <div class="w-row">
+        <div class="who"><b>${esc(i.name)}</b>
+          <span><span class="w-tag ${i.kind === 'quote' ? 'quote' : ''}">${TAGS[i.kind]}</span>${esc(i.why)}</span></div>
+        <button class="btn btn-primary btn-sm" type="button" data-open>Read it</button>
+        <button class="btn btn-ghost btn-sm" type="button" data-later>Not today</button>
+      </div>
+      <div class="w-edit" hidden></div>
+    </div>`).join('')
+    + (total > items.length ? `<p class="field-hint">Showing ${items.length} of ${total}. More appear as you clear these.</p>` : '');
+  list.querySelectorAll('[data-key]').forEach((card) => {
+    const item = items.find((i) => keyOf(i) === card.dataset.key);
+    card.querySelector('[data-open]').addEventListener('click', () => read(item, card));
+    card.querySelector('[data-later]').addEventListener('click', () => later(item));
+  });
+}
+
+function done(item) {
+  items = items.filter((i) => keyOf(i) !== keyOf(item));
+  total -= 1;
+  draw();
+}
+
+async function later(item) {
+  err.hidden = true;
+  try {
+    await api('/api/waiting/later', { method: 'POST', body: { kind: item.kind, id: item.id } });
+    done(item);
+    say(`${item.name} will come back in a few days.`);
+  } catch (e) { showError(err, e); }
+}
+
+// Writing takes a few seconds, so the row says so and a second press while it works does nothing.
+async function read(item, card, plain) {
+  const box = card.querySelector('.w-edit');
+  if (box.dataset.busy) return;
+  // The row's own button opens and closes it; the two buttons inside say which wording to fetch.
+  if (!box.hidden && plain === undefined) { box.hidden = true; return; }
+  box.dataset.busy = '1';
+  box.hidden = false;
+  box.innerHTML = '<p class="spinner">Writing it...</p>';
+  try {
+    const d = await api(`/api/waiting/draft?kind=${encodeURIComponent(item.kind)}&id=${encodeURIComponent(item.id)}${plain ? '&plain=1' : ''}`);
+    const said = d.said.map((s) => `<div><b>${esc(s.label)}:</b> ${esc(s.value)}</div>`).join('');
+    const record = item.kind === 'quote' ? `/app/reservation?id=${encodeURIComponent(item.id)}` : `/app/client?id=${encodeURIComponent(item.id)}`;
+    box.innerHTML = `${said ? `<p class="label">What they told us</p><div class="w-said">${said}</div>` : ''}
+      <p class="field-hint">To ${esc(d.to)}${item.phone ? `, ${esc(item.phone)}` : ''}.
+        ${d.writtenFor ? 'Written from what they told us. Check it before you send.' : 'This is the standard wording.'}</p>
+      <div class="field"><label>Subject</label><input type="text" data-subject value="${esc(d.subject)}" maxlength="160"></div>
+      <div class="field"><label>Message</label><textarea data-body maxlength="4000">${esc(d.body)}</textarea></div>
+      <div class="w-acts">
+        <button class="btn btn-primary btn-sm" type="button" data-send>Send</button>
+        <button class="btn btn-secondary btn-sm" type="button" data-again>Write it again</button>
+        <button class="btn btn-ghost btn-sm" type="button" data-plain>Use the standard wording</button>
+        <a class="btn btn-ghost btn-sm" href="${record}">Open their record</a>
+      </div>`;
+    box.querySelector('[data-again]').addEventListener('click', () => read(item, card, false));
+    box.querySelector('[data-plain]').addEventListener('click', () => read(item, card, true));
+    box.querySelector('[data-send]').addEventListener('click', () => send(item, box));
+  } catch (e) {
+    box.hidden = true;
+    showError(err, e);
+  }
+  delete box.dataset.busy;
+}
+
+async function send(item, box) {
+  const button = box.querySelector('[data-send]');
+  button.disabled = true;
+  button.textContent = 'Sending...';
+  err.hidden = true;
+  try {
+    await api('/api/waiting/send', { method: 'POST', body: { kind: item.kind, id: item.id,
+      subject: box.querySelector('[data-subject]').value, body: box.querySelector('[data-body]').value } });
+    done(item);
+    say(`Sent to ${item.name}.`);
+  } catch (e) {
+    button.disabled = false;
+    button.textContent = 'Send';
+    showError(err, e);
+    err.scrollIntoView({ block: 'center' });
+  }
+}
+
+try {
+  const data = await api('/api/waiting');
+  items = data.items;
+  total = data.total;
+  draw();
+} catch (e) {
+  list.innerHTML = '';
+  showError(err, e);
+}
+</script>
+</body>
+</html>
