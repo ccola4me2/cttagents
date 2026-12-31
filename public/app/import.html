@@ -661,7 +661,7 @@ let whoseLooking = Promise.resolve();
 
 function checkWhose() {
   if (targetId || myself.role !== 'admin') return Promise.resolve();
-  const lead = (document.getElementById('cf-clientName') || {}).value || '';
+  const lead = (document.querySelector('[data-conf="clientName"]') || {}).value || '';
   const people = document.querySelectorAll('[data-gname]').length > 1 ? guestList() : [];
   const names = guestsToFile(lead, people).map((g) => g.name.trim()).filter(Boolean).slice(0, 8);
   const key = names.join('|').toLowerCase();
@@ -694,7 +694,7 @@ function checkWhose() {
   return whoseLooking;
 }
 document.getElementById('conf-result').addEventListener('change', (e) => {
-  if (e.target.id === 'cf-clientName' || e.target.hasAttribute('data-gname')) checkWhose();
+  if (e.target.dataset.conf === 'clientName' || e.target.hasAttribute('data-gname')) checkWhose();
 });
 
 async function loadInbox() {
