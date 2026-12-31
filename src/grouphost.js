@@ -62,7 +62,7 @@ export async function serveGroupHost(request, env) {
   // owns the domain, so a request for one never goes to Trip Vara.
   if (path.startsWith('/cgp/') || path.startsWith('/mgp/') || path === '/favicon.ico') {
     if (!env.ASSETS) return new Response('Not found', { status: 404 });
-    const icon = resort ? '/mgp/icon.svg' : '/cgp/favicon.ico';
+    const icon = resort ? '/mgp/favicon.ico' : '/cgp/favicon.ico';
     const asset = await env.ASSETS.fetch(new Request(new URL(path === '/favicon.ico' ? icon : path, request.url)));
     if (!asset.ok) return new Response('Not found', { status: 404 });
     const out = new Response(asset.body, asset);

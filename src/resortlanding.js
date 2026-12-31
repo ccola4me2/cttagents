@@ -18,7 +18,9 @@ export function renderResortLanding(env) {
 <meta property="og:type" content="website">
 <meta property="og:title" content="My Group Page: one page for your whole resort group">
 <meta property="og:description" content="Dates, rooms, prices and deadlines in one place, and everyone signs up right there.">
-<link rel="icon" type="image/svg+xml" href="/mgp/icon.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="/mgp/icon-32.png">
+<link rel="shortcut icon" href="/mgp/favicon.ico">
+<link rel="apple-touch-icon" href="/mgp/icon-180.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -32,7 +34,8 @@ export function renderResortLanding(env) {
   .wrap { max-width: 1040px; margin: 0 auto; padding: 0 1.5rem; }
   header { border-bottom: 1px solid var(--line); }
   .nav { display: flex; align-items: center; min-height: 92px; }
-  .nav img { display: block; width: 210px; height: auto; }
+  .nav img { display: block; width: 252px; max-width: 100%; height: auto; }
+  @media (max-width: 600px) { .nav img { width: 200px; } }
   .hero { background: linear-gradient(180deg, #e6f6f5, #ffffff); padding: 4rem 0 4.5rem; }
   .hero .wrap { display: grid; grid-template-columns: 1.1fr 0.95fr; gap: 3rem; align-items: center; }
   h1 { font-size: clamp(2.2rem, 4.6vw, 3.4rem); line-height: 1.08; margin: 0 0 1.1rem; font-weight: 800; letter-spacing: -0.025em; color: var(--sea); }
@@ -63,7 +66,7 @@ export function renderResortLanding(env) {
 </style>
 </head>
 <body>
-<header><div class="wrap nav"><a href="/" aria-label="My Group Page home"><img src="/mgp/logo.svg" alt="My Group Page" width="252" height="80"></a></div></header>
+<header><div class="wrap nav"><a href="/" aria-label="My Group Page home"><img src="/mgp/logo.png" alt="My Group Page" width="252" height="93"></a></div></header>
 <section class="hero">
   <div class="wrap">
     <div>

@@ -508,7 +508,7 @@ ${head}
   [hidden]{display:none!important}
 </style></head>
 <body>${hero ? '' : `<div class="wrap"><div class="brand">${neutral
-    ? `<a href="${esc(neutralHome(env))}"><img src="${esc(neutralAsset(env, env.RESORT_SITE ? 'logo.svg' : 'logo.png'))}" alt="${siteName(env)}" width="164" height="52" style="display:block;width:164px;height:auto;"></a>`
+    ? `<a href="${esc(neutralHome(env))}"><img src="${esc(neutralAsset(env, 'logo.png'))}" alt="${siteName(env)}" width="164" height="52" style="display:block;width:164px;height:auto;"></a>`
     : `<img src="${esc(logoOf(b, env))}" alt="">
     <span><b>${esc(b.name)}</b><small>${esc(b.tagline || '')}</small></span>`}</div>`}
   ${body}

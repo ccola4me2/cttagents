@@ -445,8 +445,8 @@ export function renderGroupPrivacy(env, { area = 'ctt' } = {}) {
   // The same page on the resort domain, under its own name and logo.
   const shown = !env.RESORT_SITE ? html : html
     .replace(/Cruise Group Page/g, 'My Group Page')
-    .replace(/\/cgp\/logo\.png/g, '/mgp/logo.svg')
-    .replace(/<link rel="icon" type="image\/png"[^>]*>\s*<link rel="shortcut icon"[^>]*>\s*<link rel="apple-touch-icon"[^>]*>/, '<link rel="icon" type="image/svg+xml" href="/mgp/icon.svg">')
+    .replace(/\/cgp\/logo\.png/g, '/mgp/logo.png')
+    .replace(/<link rel="icon" type="image\/png"[^>]*>\s*<link rel="shortcut icon"[^>]*>\s*<link rel="apple-touch-icon"[^>]*>/, '<link rel="icon" type="image/png" sizes="32x32" href="/mgp/icon-32.png">\n<link rel="shortcut icon" href="/mgp/favicon.ico">\n<link rel="apple-touch-icon" href="/mgp/icon-180.png">')
     .replace(/the cruise line or travel supplier/g, 'the resort or travel supplier')
     .replace(/where the cruise line needs them/g, 'where the resort or supplier needs them')
     .replace(/the details the cruise line or travel supplier needs/g, 'the details the resort or travel supplier needs');
