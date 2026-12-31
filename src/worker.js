@@ -265,6 +265,7 @@ import {
 import { handleGroupList } from './groupmanifest.js';
 import { handleSlugCheck, handleSetSlug, handleReleaseSlug, handlePublicSlugTaken } from './groupslug.js';
 import { handleUploadPicture, handleRemovePicture, serveGroupPicture } from './grouppicture.js';
+import { handleUploadPhoto, handleRemovePhoto, serveGroupPhoto } from './groupphotos.js';
 import { handleUploadGroupFile, handleDeleteGroupFile, serveGroupFile } from './groupfiles.js';
 import {
   handleListQuickProposals, handleCreateQuickProposal, handleGetQuickProposal, handleSaveQuickProposal,
@@ -993,6 +994,7 @@ async function routeApi(request, env, path, method) {
   const groupRepeatMatch = path.match(/^\/api\/groups\/([^/]+)\/repeat$/);
   const groupRatesMatch = path.match(/^\/api\/groups\/([^/]+)\/rates$/);
   const groupPictureMatch = path.match(/^\/api\/groups\/([^/]+)\/picture$/);
+  const groupPhotosMatch = path.match(/^\/api\/groups\/([^/]+)\/photos(?:\/([^/]+))?$/);
   const cabinsMatch = path.match(/^\/api\/groups\/([^/]+)\/cabins$/);
   const cabinsCsvMatch = path.match(/^\/api\/groups\/([^/]+)\/cabins\.csv$/);
   const cabinsImportMatch = path.match(/^\/api\/groups\/([^/]+)\/cabins\/import$/);
@@ -1419,6 +1421,8 @@ async function routeApi(request, env, path, method) {
   if (cabinOneMatch && method === 'DELETE') return handleDeleteCabin(request, env, cabinOneMatch[1], cabinOneMatch[2]);
   if (groupPictureMatch && method === 'POST') return handleUploadPicture(request, env, groupPictureMatch[1]);
   if (groupPictureMatch && method === 'DELETE') return handleRemovePicture(request, env, groupPictureMatch[1]);
+  if (groupPhotosMatch && !groupPhotosMatch[2] && method === 'POST') return handleUploadPhoto(request, env, groupPhotosMatch[1]);
+  if (groupPhotosMatch && groupPhotosMatch[2] && method === 'DELETE') return handleRemovePhoto(request, env, groupPhotosMatch[1], groupPhotosMatch[2]);
   if (path === '/api/statement-wording' && method === 'PUT') return handleSaveWording(request, env);
   if (path === '/api/statement-wording' && method === 'DELETE') return handleClearWording(request, env);
   if (path === '/api/groups' && method === 'GET') return handleListGroups(request, env);
@@ -1881,6 +1885,8 @@ async function routePage(request, env, path) {
   // An uploaded picture for a group's page, public while the page is on.
   const pictureOf = path.match(/^\/gi\/([^/]+)\/?$/);
   if (pictureOf) return serveGroupPicture(request, env, decodeURIComponent(pictureOf[1]));
+  const photoOf = path.match(/^\/gp\/([^/]+)\/([^/]+)$/);
+  if (photoOf) return serveGroupPhoto(request, env, decodeURIComponent(photoOf[1]), photoOf[2]);
   // A person's own logo on the pages they host, public because those pages are.
   const logoOf = path.match(/^\/ub\/([^/]+)\/?$/);
   if (logoOf) return serveUserLogo(request, env, decodeURIComponent(logoOf[1]));

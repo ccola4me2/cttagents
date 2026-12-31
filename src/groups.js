@@ -20,6 +20,7 @@ import { parseGroupQuote, FIELD_WORDS } from './groupquote.js';
 import { buildSchedule } from './payments.js';
 import { assignSlug, linkInfo, releaseAllFor, cleanSlug, slugProblem, slugState } from './groupslug.js';
 import { listGroupFiles, removeGroupFiles } from './groupfiles.js';
+import { listGroupPhotos, removeGroupPhotos } from './groupphotos.js';
 import { depositPerGuestFor } from './groupdeposit.js';
 import { refreshBridge } from './groupcabins.js';
 import { syncFromCtt, syncAllFor } from './deskcopy.js';
@@ -542,6 +543,7 @@ export async function handleGetGroup(request, env, id) {
     link: await linkInfo(env, group),
     // The PDFs its page offers for download.
     files: await listGroupFiles(env, id, group.user_id),
+    photos: await listGroupPhotos(env, id),
     rates: await ratesFor(env, id, group.user_id) });
 }
 
@@ -1040,6 +1042,7 @@ export async function handleDeleteGroup(request, env, id) {
   // Its short names stop meaning anything with it.
   await releaseAllFor(env, id, owner.id);
   await removeGroupFiles(env, id, owner.id);
+  await removeGroupPhotos(env, id);
   const res = await env.DB.prepare('DELETE FROM travel_groups WHERE id = ? AND user_id = ?')
     .bind(id, owner.id).run();
   if (!res.meta || res.meta.changes === 0) return notFound('Group not found.');

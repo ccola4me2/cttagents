@@ -34,6 +34,7 @@ import { seal, piiReady } from './pii.js';
 import { turnstileWidget, verifyTurnstile, TURNSTILE_FAILED } from './turnstile.js';
 import { sendSignupNoticeEmail } from './email.js';
 import { listGroupFiles } from './groupfiles.js';
+import { listGroupPhotos } from './groupphotos.js';
 import { portName } from './ports.js';
 import { recordVisit } from './groupstats.js';
 
@@ -403,6 +404,9 @@ ${head}
     .s-when,.s-act{grid-column:2;text-align:left;white-space:normal}
   }
   .perks{list-style:none;margin:0;padding:0;display:grid;gap:.55rem}
+  .photos{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:.7rem}
+  .photos a{display:block;border-radius:11px;overflow:hidden;aspect-ratio:4/3;background:#eef3f8}
+  .photos img{width:100%;height:100%;object-fit:cover;display:block}
   .files{list-style:none;margin:0;padding:0;display:grid;gap:.6rem}
   .files a{display:flex;align-items:center;gap:.8rem;border:1px solid var(--line);border-radius:11px;
            padding:.8rem 1rem;text-decoration:none;color:var(--navy);font-weight:600}
@@ -929,6 +933,13 @@ function filesBlock(files) {
   }</ul></div>`;
 }
 
+function photosBlock(photos) {
+  if (!photos.length) return '';
+  return `<div class="card"><h2>Photos</h2><div class="photos">${
+    photos.map((ph, i) => `<a href="${esc(ph.url)}" target="_blank" rel="noopener"><img src="${esc(ph.url)}" alt="Photo ${i + 1}" loading="lazy"></a>`).join('')
+  }</div></div>`;
+}
+
 function moneyBlock(g) {
   const fee = Number(g.agency_fee_cents) || 0;
   if (!fee && !g.trip_terms && !g.fee_terms) return '';
@@ -980,6 +991,7 @@ export async function renderGroupTripPage(request, env, rawRef) {
   const rates = await loadRates(env, g.id, g.user_id);
   const contact = await contactFor(env, g.user_id);
   const files = await listGroupFiles(env, g.id, g.user_id);
+  const photos = await listGroupPhotos(env, g.id);
   const state = standing(g, rates);
   const canonical = canonicalOf(env, g, ref);
   const next = state === 'departed' ? await nextSailing(env, g) : null;
@@ -1005,8 +1017,10 @@ export async function renderGroupTripPage(request, env, rawRef) {
     add: live ? extrasBlock('Enhancements and add-ons',
       'Prices and availability are subject to change. Ask us to add any of these to your booking.', g.enhancements_json) : '',
     faq: faqBlock(faqOf(g)) ? section('faq', faqBlock(faqOf(g))) : '',
+    photos: section('photos', photosBlock(photos)),
   };
   const nav = [
+    parts.photos && ['photos', 'Photos'],
     parts.group && ['group', 'What you get'],
     parts.plan && ['itinerary', 'Itinerary'],
     parts.cabins && ['cabins', w.Units],
@@ -1035,6 +1049,7 @@ export async function renderGroupTripPage(request, env, rawRef) {
       : notice ? `<div class="note warn">${esc(notice)}</div>` : '',
     glance(g, rates),
     g.registration_blurb ? `<div class="card blurb">${paragraphs(g.registration_blurb)}</div>` : '',
+    parts.photos,
     parts.group,
     perksBlock(g),
     parts.plan,

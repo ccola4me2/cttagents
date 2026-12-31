@@ -338,6 +338,13 @@
                       <button class="btn btn-ghost btn-sm" type="button" id="hero-remove" hidden>Remove the uploaded picture</button>
                     </div>
                   </div></div>
+                <div class="field"><label for="photo-files">Photos</label>
+                  <div id="photos-list"></div>
+                  <div id="photos-form" style="margin-top:.4rem;">
+                    <input type="file" id="photo-files" multiple accept="image/jpeg,image/png,image/webp,image/gif">
+                  </div>
+                  <p class="field-hint" id="photo-note">Choose one or several. Up to twelve, shown as a gallery on
+                    the group's page. Large pictures are made smaller before they are sent.</p></div>
                 <div class="field"><label>Files to download</label>
                   <div id="files-list"></div>
                   <div style="display:grid;gap:.4rem;max-width:32rem;margin-top:.4rem;" id="files-form">
@@ -998,6 +1005,7 @@ function drawOnPage() {
         esc(d.port || '')}${d.note ? ` <span class="muted">${esc(d.note)}</span>` : ''}</li>`).join('')}</ul>` : '')}
     ${row('Shore excursions link', 'excursionsUrl', g.excursions_url
       ? `<a href="${esc(g.excursions_url)}" target="_blank" rel="noopener">${esc(g.excursions_url)}</a>` : '')}
+    ${row('Photos', 'photo-files', (lastPhotos || []).length ? `${lastPhotos.length} photo${lastPhotos.length === 1 ? '' : 's'}` : '')}
     ${row('Downloads', 'file-title', (lastFiles || []).length
       ? `<ul style="margin:0;padding-left:1.1rem;">${lastFiles.map((f) => `<li><a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.title)}</a></li>`).join('')}</ul>` : '')}
     ${row('Questions answered', 'faq-add', faq.length ? `${faq.length} question${faq.length === 1 ? '' : 's'}` : '')}`;
@@ -1008,6 +1016,67 @@ function drawOnPage() {
     if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); el.focus({ preventScroll: true }); }
   }));
 }
+
+let lastPhotos = [];
+function drawPhotos(photos) {
+  lastPhotos = photos;
+  if (typeof group !== 'undefined' && group) drawOnPage();
+  const box = document.getElementById('photos-list');
+  box.innerHTML = photos.length ? `<div style="display:flex;gap:.6rem;flex-wrap:wrap;margin-bottom:.4rem;">${
+    photos.map((p) => `<figure style="margin:0;display:grid;gap:.3rem;justify-items:center;">
+      <img src="${esc(new URL(p.url).pathname)}" alt="" style="width:7rem;height:5rem;object-fit:cover;border-radius:.5rem;">
+      ${canEdit ? `<button class="btn btn-ghost btn-sm" type="button" data-drop-photo="${esc(p.name)}">Remove</button>` : ''}</figure>`).join('')
+  }</div>` : '<p class="muted" style="margin:0 0 .4rem;">None yet.</p>';
+  box.querySelectorAll('[data-drop-photo]').forEach((b) => b.addEventListener('click', async () => {
+    if (!confirm('Take this photo off the page? It is deleted.')) return;
+    b.disabled = true;
+    try {
+      const res = await api(`/api/groups/${encodeURIComponent(groupId)}/photos/${encodeURIComponent(b.dataset.dropPhoto)}`,
+        { method: 'DELETE' });
+      drawPhotos(res.photos);
+    } catch (err) { document.getElementById('photo-note').textContent = err.message; b.disabled = false; }
+  }));
+  document.getElementById('photos-form').hidden = !canEdit;
+}
+
+// A photo straight off a phone is bigger than a web page needs, so it is redrawn at 2000 across at most.
+async function smaller(file) {
+  if (file.type === 'image/gif' || file.size < 900 * 1024) return file;
+  try {
+    const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+    const scale = Math.min(1, 2000 / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(bitmap.width * scale);
+    canvas.height = Math.round(bitmap.height * scale);
+    canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise((done) => canvas.toBlob(done, 'image/jpeg', 0.85));
+    return blob && blob.size < file.size ? blob : file;
+  } catch { return file; }
+}
+
+document.getElementById('photo-files').addEventListener('change', async (e) => {
+  const input = e.target;
+  const note = document.getElementById('photo-note');
+  const chosen = [...input.files];
+  if (!chosen.length) return;
+  if (!groupId) { note.textContent = 'Save the group first, then add its photos.'; input.value = ''; return; }
+  let added = 0;
+  try {
+    for (const file of chosen) {
+      note.textContent = `Uploading photo ${added + 1} of ${chosen.length}...`;
+      const form = new FormData();
+      form.append('file', await smaller(file), file.name);
+      const res = await fetch(`/api/groups/${encodeURIComponent(groupId)}/photos`,
+        { method: 'POST', body: form, credentials: 'same-origin' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'That photo could not be uploaded.');
+      added += 1;
+      drawPhotos(data.photos);
+    }
+    note.textContent = `${added} added. ${added === 1 ? 'It shows' : 'They show'} on the group's page when the page is on.`;
+  } catch (err) { note.textContent = `${added ? `${added} added. ` : ''}${err.message}`; }
+  input.value = '';
+});
 
 function drawFiles(files) {
   lastFiles = files;
@@ -1977,6 +2046,7 @@ async function load() {
     renderLink(group, d.link, d.codeShared);
     drawCttPage(d.cttPage);
     drawFiles(d.files || []);
+    drawPhotos(d.photos || []);
     drawOnPage();
     drawSelling(group, d.others);
     // Not awaited. The roster decrypts a passport per traveller and the

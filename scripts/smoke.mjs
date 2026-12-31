@@ -8528,6 +8528,33 @@ async function main() {
         'it can be removed, and then it is not served', `${gonePic.status} ${after.status}`);
     }
 
+    // More photos, shown as a gallery.
+    const photoBytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+    const sendPhoto = async (bytes) => {
+      const body = new FormData();
+      body.append('file', new Blob([bytes], { type: 'image/png' }), 'beach.png');
+      const res = await fetch(`${BASE}/api/groups/${gid}/photos`, {
+        method: 'POST', headers: { ...(advisor.header() ? { cookie: advisor.header() } : {}) }, body,
+      });
+      return { status: res.status, data: await res.json().catch(() => null) };
+    };
+    const photo = await sendPhoto(photoBytes);
+    if (photo.status === 400 && /storage/i.test(photo.data?.error || '')) {
+      skip('photos on a group page', 'no document storage is bound here');
+    } else {
+      const name = photo.data?.photos?.[0]?.name || '';
+      check(photo.status === 200 && name.endsWith('.png'), 'a photo can be added to the page', `${photo.status} ${JSON.stringify(photo.data)}`);
+      const served = await fetch(`${BASE}/gp/${gid}/${name}`);
+      check(served.status === 200 && served.headers.get('content-type') === 'image/png', 'and anybody can see it while the page is on', `status ${served.status}`);
+      const withPhoto = await call(null, 'GET', `/gs/${slugC}`);
+      check(withPhoto.raw.includes(`/gp/${gid}/${name}`) && withPhoto.raw.includes('>Photos<'), 'the page shows it in a gallery');
+      const fake = await sendPhoto(Buffer.from('<script>alert(1)</script>'));
+      check(fake.status === 400, 'something that is not a picture is refused', `status ${fake.status}`);
+      const gone = await call(advisor, 'DELETE', `/api/groups/${gid}/photos/${name}`);
+      const after = await fetch(`${BASE}/gp/${gid}/${name}`);
+      check(gone.status === 200 && gone.data?.photos?.length === 0 && after.status === 404, 'and it can be removed', `${gone.status} ${after.status}`);
+    }
+
     // A PDF the page offers for download.
     const pdfBytes = Buffer.from('%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n');
     const added = await uploadGroupFile(advisor, gid, pdfBytes, 'Group Flyer.pdf', 'Group flyer');
