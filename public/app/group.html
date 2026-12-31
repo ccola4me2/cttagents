@@ -2077,7 +2077,7 @@ function renderBookings(rows) {
   if (me.desk) { card.hidden = true; return; }
   const host = document.getElementById('bookings');
   card.hidden = false;
-  document.getElementById('add-res').hidden = !canEdit || !groupId;
+  document.getElementById('add-res').hidden = !canEdit || !groupId || group?.user_id !== ME;
 
   if (!rows.length) {
     host.innerHTML = `<div class="empty"><h3>${u('No cabins sold yet')}</h3>
@@ -2114,8 +2114,8 @@ async function load() {
     wordFor(group.group_type);
     isMine = group.user_id === ME;
     // On the desk every member works every group: its details, rates and sign-up page as well as its cabin sheet. Elsewhere an owner
-    // reads an advisor's group and does not change it.
-    canEdit = isMine || Boolean(me.desk);
+    // may change an advisor's group, as they may an advisor's reservation. It stays the advisor's.
+    canEdit = isMine || Boolean(me.desk) || IS_OWNER;
     fill(group);
     // On a group that exists the proposal card fills in the rates and nothing else.
     if (canEdit) {
@@ -2152,10 +2152,10 @@ async function load() {
     sheetLink.href = `/app/group-sheet?id=${encodeURIComponent(group.id)}`;
     // On the desk every member works every group's cabin sheet, so the button is there on somebody else's group too.
     sheetLink.hidden = !(canEdit || me.desk);
-    // Somebody else's group on the desk is editable, so the label that said otherwise is now only a reminder of whose it is.
-    if (me.desk && !isMine) {
+    // Somebody else's group that can be changed here still says whose it is.
+    if (canEdit && !isMine && !document.getElementById('whose')) {
       document.getElementById('actions').insertAdjacentHTML('beforeend',
-        `<span class="badge badge-navy">${esc(group.advisor_name || 'Another member')}'s group</span>`);
+        `<span class="badge badge-navy" id="whose">${esc(group.advisor_name || 'Another member')}'s group</span>`);
     }
     document.getElementById('repeat-note').hidden = !(canEdit
       && new URL(location.href).searchParams.get('repeated') === '1');
