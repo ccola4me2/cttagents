@@ -85,7 +85,8 @@ if (!o.statuses) {
     || `<div class="notice notice-error">The portal did not send the lists this form needs,
         so its dropdowns are empty. Nothing typed here would save correctly.</div>`;
 }
-const ME = (await api('/api/auth/me').catch(() => ({}))).user?.id;
+const myself = (await api('/api/auth/me').catch(() => ({}))).user || {};
+const ME = myself.id;
 
 // Only the advisor's own open groups: a reservation cannot be sold out of
 // somebody else's block.
@@ -107,6 +108,9 @@ try {
 // contact id and details onto the reservation instead of just their name.
 let crmByName = new Map();
 
+// The record picked from the suggestions, or the one whose page this was started from.
+let pickedId = new URLSearchParams(location.search).get('cid');
+
 // The box itself is shared with the task form, which asks the same question
 // for the same reason. See /js/client-suggest.js.
 const suggestClients = (input) => mountClientSuggest(input, {
@@ -115,7 +119,12 @@ const suggestClients = (input) => mountClientSuggest(input, {
   // reservation is for, because the save is self-scoped and would refuse the
   // pick. The same rule the groups line above already follows.
   mineOnly: ME,
-  onChoose(row) { if (row.source === 'crm') crmByName.set(row.name, row); },
+  // An owner also finds the advisors' clients, and the form files those under the advisor.
+  others: myself.role === 'admin',
+  onChoose(row) {
+    if (row.source === 'crm') crmByName.set(row.name, row);
+    pickedId = row.id || null;
+  },
 });
 
 const text = (name, label, extra = '') => `
@@ -138,6 +147,9 @@ document.getElementById('fields').innerHTML = [
   group('Who and what'),
   row(text('clientName', 'Client', 'required autofocus'),
       select('status', 'Status', o.statuses, 'quoted')),
+
+  // Whose client this is, when it is an advisor's and not the reader's own. Only an owner ever sees it.
+  '<div id="owner-offer"></div>',
 
   // Asked rather than left to be noticed. It was a tickbox under the product
   // type, which is where somebody booking their own holiday in a hurry would
@@ -267,29 +279,6 @@ syncDepositKind();
   });
 }());
 
-
-/**
- * Started from a client's own page: fill their name in.
- *
- * Arriving here from a client and typing their name back in is retyping an
- * answer the portal already had, and it is the retyping that produces a second
- * client record spelt slightly differently.
- *
- * The name is enough. Everything downstream matches on it, and the client
- * record is found rather than made when it already exists.
- */
-(() => {
-  const name = new URLSearchParams(location.search).get('client');
-  if (!name) return;
-  form.elements.clientName.value = name;
-  // The same events typing would have fired, so the household offer and the
-  // traveller mirror see the name rather than waiting for a keystroke.
-  form.elements.clientName.dispatchEvent(new Event('input'));
-  form.elements.clientName.dispatchEvent(new Event('change'));
-  // Focus goes to the first thing still to answer, not back to the name.
-  const next = form.elements.supplier || form.elements.productName;
-  if (next) next.focus();
-})();
 
 /**
  * Started from the cruise search: fill in the sailing that was chosen.
@@ -472,11 +461,13 @@ let houseData = null;
 async function offerHousehold() {
   const name = form.elements.clientName.value.trim();
   if (!name) { houseOffer.innerHTML = ''; return; }
+  // Somebody filed under an advisor is asked for by their record, which is on that advisor's book.
+  const whose = forClient ? `client=${encodeURIComponent(forClient.id)}` : `name=${encodeURIComponent(name)}`;
   let d;
   try {
-    if (houseFor !== name) {
-      houseData = await api(`/api/households/travellers?name=${encodeURIComponent(name)}&all=1`);
-      houseFor = name;
+    if (houseFor !== whose) {
+      houseData = await api(`/api/households/travellers?${whose}&all=1`);
+      houseFor = whose;
     }
     d = houseData;
   } catch { houseOffer.innerHTML = ''; return; }
@@ -518,9 +509,80 @@ async function offerHousehold() {
   });
 }
 
-form.elements.clientName.addEventListener('change', () => { offered = new Set(); offerHousehold(); });
+/**
+ * An owner booking an advisor's client. Their own book has nobody of that name, so the form offered to make a second record,
+ * missed the household and would have filed the trip, and its commission, under the owner.
+ */
+const ownerOffer = document.getElementById('owner-offer');
+let forClient = null;
+let checkedName = null;
+let checking = Promise.resolve();
+
+function checkOwner() {
+  const name = form.elements.clientName.value.trim();
+  if (name === checkedName) return checking;
+  checkedName = name;
+  forClient = null;
+  ownerOffer.innerHTML = '';
+  if (!name || myself.role !== 'admin') { checking = Promise.resolve(); return checking; }
+  checking = (async () => {
+    let d;
+    try { d = await api(`/api/clients/same?name=${encodeURIComponent(name)}`); } catch { return; }
+    if (form.elements.clientName.value.trim() !== name) return;
+    const picked = (d.elsewhere || []).find((c) => c.id === pickedId);
+    // A record of the reader's own wins, unless it was an advisor's record they picked or came from.
+    const theirs = picked ? [picked, ...d.elsewhere.filter((c) => c !== picked)] : (d.client ? [] : d.elsewhere || []);
+    if (!theirs.length) return;
+    // Chosen for them only when there is no doubt who is meant: the record they picked, or one advisor with this exact name.
+    // Anything looser is theirs to choose, because the choice says who is paid.
+    const sure = picked || (theirs.length === 1 && theirs[0].name.trim().toLowerCase() === name.toLowerCase());
+    forClient = sure ? theirs[0] : null;
+    const choice = (value, label, on) => `<label style="display:flex;gap:.5rem;align-items:flex-start;font-weight:400;margin:.3rem 0;">
+      <input type="radio" name="fileUnder" value="${esc(value)}"${on ? ' checked' : ''} style="width:auto;"> <span>${label}</span></label>`;
+    ownerOffer.innerHTML = `<div class="notice notice-info" style="margin:0 0 .9rem;">
+      <div>${theirs.map((c) => `<strong>${esc(c.name)}</strong> is <strong>${esc(c.advisor)}</strong>'s client.`).join(' ')}</div>
+      ${theirs.map((c, i) => choice(c.id, `File this reservation under ${esc(c.advisor)}: their client, their commission`, Boolean(sure) && i === 0)).join('')}
+      ${choice('', d.client ? 'File it under me' : 'File it under me, as a new client of mine', !sure)}
+    </div>`;
+    ownerOffer.querySelectorAll('input').forEach((radio) => radio.addEventListener('change', () => {
+      forClient = theirs.find((c) => c.id === radio.value) || null;
+      offered = new Set();
+      offerHousehold();
+    }));
+  })();
+  return checking;
+}
+
+form.elements.clientName.addEventListener('change', async () => {
+  offered = new Set();
+  await checkOwner();
+  offerHousehold();
+});
 // Who is in the rows decides who is still on offer, so editing a row refreshes it.
 document.getElementById('traveller-rows').addEventListener('change', () => offerHousehold());
+
+/**
+ * Started from a client's own page: fill their name in.
+ *
+ * Arriving here from a client and typing their name back in is retyping an
+ * answer the portal already had, and it is the retyping that produces a second
+ * client record spelt slightly differently.
+ *
+ * The name is enough. Everything downstream matches on it, and the client
+ * record is found rather than made when it already exists.
+ */
+(() => {
+  const name = new URLSearchParams(location.search).get('client');
+  if (!name) return;
+  form.elements.clientName.value = name;
+  // The same events typing would have fired, so the household offer and the
+  // traveller mirror see the name rather than waiting for a keystroke.
+  form.elements.clientName.dispatchEvent(new Event('input'));
+  form.elements.clientName.dispatchEvent(new Event('change'));
+  // Focus goes to the first thing still to answer, not back to the name.
+  const next = form.elements.supplier || form.elements.productName;
+  if (next) next.focus();
+})();
 
 
 // Straight to the reservation, which is where the pricing, the travellers and
@@ -543,11 +605,18 @@ onSubmit(form, async (values) => {
   const known = crmByName.get(values.clientName?.trim());
   if (known?.contactId) values.ghlContactId = known.contactId;
 
-  // A name that is not on the books is asked about before the reservation is made.
-  const who = await confirmNewClient(values.clientName, { known: (n) => crmByName.has(n) });
-  if (!who) return;
-  values.clientName = who.name;
-  if (who.separate) values.separateClient = true;
+  // Somebody's own travel is theirs. Otherwise an advisor's client is filed under that advisor, as chosen above.
+  if (!values.personal) await checkOwner();
+  if (!values.personal && forClient) {
+    values.forClientId = forClient.id;
+    values.clientName = forClient.name;
+  } else {
+    // A name that is not on the books is asked about before the reservation is made.
+    const who = await confirmNewClient(values.clientName, { known: (n) => crmByName.has(n) });
+    if (!who) return;
+    values.clientName = who.name;
+    if (who.separate) values.separateClient = true;
+  }
 
   const res = await api('/api/bookings', { method: 'POST', body: values });
   const id = res.booking.id;

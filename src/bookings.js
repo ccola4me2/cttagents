@@ -830,9 +830,23 @@ export async function handleCreateBooking(request, env) {
   // booking with one attached, which is the same hole as editing it after.
   fields.advisorSplitPct = null;
 
+  // An owner booking an advisor's client files it under that advisor. Filed under the owner it took the commission with it and
+  // made a second copy of the client. Whose book it lands on is `owner` from here on; `user` is still who is doing it.
+  let owner = user;
+  let chosen = null;
+  if (raw.forClientId) {
+    const id = clean(raw.forClientId, 64);
+    owner = await db.writerFor(env, user, 'clients', id);
+    if (!owner) return notFound('Client not found.');
+    if (owner.id !== user.id) {
+      if (owner.status !== 'active') return badRequest('That account is not active, so nothing can be filed under it.');
+      chosen = await env.DB.prepare('SELECT id, name FROM clients WHERE id = ? AND user_id = ?').bind(id, owner.id).first();
+    }
+  }
+
   // A group number typed in with no group chosen finds its group.
   if (!fields.groupId && fields.groupNumber) {
-    const found = await groupForNumber(env, user, fields.groupNumber);
+    const found = await groupForNumber(env, owner, fields.groupNumber);
     if (found) {
       fields.groupId = found.id;
       if (!fields.groupLabel) fields.groupLabel = found.name;
@@ -840,8 +854,9 @@ export async function handleCreateBooking(request, env) {
   }
 
   // A group has to be one this advisor may sell from.
-  if (fields.groupId && !await groupGrant(env, user.id, fields.groupId)) {
-    return badRequest('You cannot sell from that group, or it has been cancelled.');
+  if (fields.groupId && !await groupGrant(env, owner.id, fields.groupId)) {
+    return badRequest(owner.id === user.id ? 'You cannot sell from that group, or it has been cancelled.'
+      : 'The advisor this is filed under cannot sell from that group, or it has been cancelled.');
   }
 
   // Whether commission has arrived is recorded by the agency, with the money.
@@ -852,23 +867,23 @@ export async function handleCreateBooking(request, env) {
   // The client record is created as a side effect of booking, so nobody has
   // to maintain a separate list of people before they can take a reservation.
   // Looked for before it is made, so a middle initial on a confirmation does not become a second person.
-  const who = await db.resolveBookingClient(env, user.id, fields.clientName,
+  const who = chosen || await db.resolveBookingClient(env, owner.id, fields.clientName,
     { ghlContactId: fields.ghlContactId, separate: raw.separateClient === true });
   fields.clientId = who.id;
   fields.clientName = who.name;
-  fields.vendorId = await resolveVendor(env, user.id, fields.supplier);
-  let booking = await db.createBooking(env, user.id, fields);
-  if (raw.cruiseCompete === true && offersCruiseCompete(user.agency_id)) {
-    await db.setCruiseCompete(env, booking.id, user.id, true);
-    booking = await db.getBooking(env, booking.id, user.id) || booking;
+  fields.vendorId = await resolveVendor(env, owner.id, fields.supplier);
+  let booking = await db.createBooking(env, owner.id, fields);
+  if (raw.cruiseCompete === true && offersCruiseCompete(owner.agency_id)) {
+    await db.setCruiseCompete(env, booking.id, owner.id, true);
+    booking = await db.getBooking(env, booking.id, owner.id) || booking;
   }
   if (booking.group_id) {
-    await applyGroupTerms(env, user.id, booking.id, booking.group_id, null);
-    booking = await db.getBooking(env, booking.id, user.id) || booking;
+    await applyGroupTerms(env, owner.id, booking.id, booking.group_id, null);
+    booking = await db.getBooking(env, booking.id, owner.id) || booking;
   }
-  await db.logActivity(env, user.id, 'booking.create',
-    `Added booking for ${booking.client_name}`, { id: booking.id });
-  await fireTrigger(env, tenantFor(env, user), 'booking.created', {
+  await db.logActivity(env, owner.id, 'booking.create',
+    db.byHand(`Added booking for ${booking.client_name}`, user, owner), { id: booking.id });
+  await fireTrigger(env, tenantFor(env, owner), 'booking.created', {
     bookingId: booking.id,
     contactId: booking.ghl_contact_id || null,
     name: booking.client_name,
@@ -880,12 +895,12 @@ export async function handleCreateBooking(request, env) {
   // The standard tasks that follow this kind of trip. Best effort: a template
   // that cannot work out its date is skipped, and a failure here does not cost
   // the reservation, which would be entirely the wrong way round.
-  const tasks = await applyTemplates(env, user, booking);
+  const tasks = await applyTemplates(env, owner, booking);
 
   // And its payment schedule, if the form carried enough to build one. The
   // reservation form asks for the cost and both dates now, so the commonest
   // booking arrives complete and never needed a second visit to be chased.
-  const built = await buildSchedule(env, user, booking);
+  const built = await buildSchedule(env, owner, booking);
   // The chase date is read straight off the body rather than through the
   // field table or the parser, so it needs the check saying so. A typo here
   // does not store a wrong date: it passes null and takes the reminder off,
@@ -894,7 +909,7 @@ export async function handleCreateBooking(request, env) {
     return badRequest('That chase date is not a real date. Check the year.');
   }
   if (Object.prototype.hasOwnProperty.call(raw, 'softPaymentDue')) {
-    await setChaseDate(env, user, booking, cleanDate(raw.softPaymentDue));
+    await setChaseDate(env, owner, booking, cleanDate(raw.softPaymentDue));
   }
 
   return json({

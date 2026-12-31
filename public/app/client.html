@@ -517,7 +517,7 @@ function render(d) {
   // is how a second client record spelt slightly differently gets made.
   document.getElementById('trips-actions').innerHTML = d.editable
     ? `<a class="btn btn-primary btn-sm"
-        href="/app/new?client=${encodeURIComponent(c.name)}">Add a reservation</a>` : '';
+        href="/app/new?client=${encodeURIComponent(c.name)}&cid=${encodeURIComponent(c.id)}">Add a reservation</a>` : '';
 
   // One table for each stage, so what is coming up is not buried under what is over. The reservation number comes first and is the
   // link: it is what an advisor reads off a vendor's email, and a date was a poor thing to click.

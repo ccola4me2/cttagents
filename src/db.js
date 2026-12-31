@@ -2696,6 +2696,30 @@ export async function findSameClient(env, userId, name, { except = [], ask = fal
 }
 
 /**
+ * The advisors in an owner's agency who have this person as a client. An owner about to book one has no record of them on their own
+ * book, and was told they were new: the booking then landed on the owner's book with a second copy of the client.
+ */
+export async function findAdvisorsClients(env, admin, name) {
+  const typed = String(name || '').trim().slice(0, 120);
+  const want = nameParts(typed);
+  if (!want.last || admin.role !== 'admin' || !admin.agency_id) return [];
+  const part = (word) => `%${word.slice(0, 16)}%`;
+  const { results } = await env.DB.prepare(
+    `SELECT c.id, c.name, c.legal_first, c.legal_middle, c.legal_last,
+            COALESCE(NULLIF(TRIM(COALESCE(u.first_name,'') || ' ' || COALESCE(u.last_name,'')), ''), u.email) AS advisor
+       FROM clients c JOIN users u ON u.id = c.user_id
+      WHERE u.agency_id = ? AND u.status = 'active' AND c.user_id <> ?
+        AND ((REPLACE(REPLACE(LOWER(c.name), '.', ''), '''', '') LIKE ? AND REPLACE(REPLACE(LOWER(c.name), '.', ''), '''', '') LIKE ?)
+          OR LOWER(TRIM(c.legal_last)) = ?)
+      LIMIT 50`
+  ).bind(admin.agency_id, admin.id, part(want.first), part(want.last), want.last).all();
+  return (results || [])
+    .filter((c) => couldBeSame(typed, c.name)
+      || (c.legal_first && c.legal_last && couldBeSame(typed, [c.legal_first, c.legal_middle, c.legal_last].filter(Boolean).join(' '))))
+    .map((c) => ({ id: c.id, name: c.name, advisor: c.advisor }));
+}
+
+/**
  * The client a reservation is filed under, looked for before one is made. Answers with the name too: the reservation has to
  * carry the name on the client's record, or saving it again would make the second record after all. `separate` is the advisor
  * having said this is somebody else.

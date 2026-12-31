@@ -449,11 +449,13 @@ export async function handleHouseholdTravellers(request, env) {
   const everyone = url.searchParams.get('all') === '1';
   if (!clientId && !name) return json({ household: null, travellers: [], companions: [] });
 
-  const scope = db.selfScope(user);
+  // An owner writing a reservation for an advisor's client is offered that client's house, from that advisor's book.
+  const owner = (clientId && await db.writerFor(env, user, 'clients', clientId)) || user;
+  const scope = db.selfScope(owner);
   const client = clientId
     ? await env.DB.prepare(
       'SELECT id, name, household_id FROM clients WHERE id = ? AND user_id = ?'
-    ).bind(clientId, user.id).first()
+    ).bind(clientId, owner.id).first()
     : await env.DB.prepare(
       'SELECT id, name, household_id FROM clients WHERE name = ? AND user_id = ?'
     ).bind(name, user.id).first();

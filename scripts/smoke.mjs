@@ -8873,6 +8873,37 @@ async function main() {
       `status ${goneCheck.status}`);
   }
 
+  // An owner booking an advisor's client. The owner has no record of them, so the form offered to make a second one, missed the
+  // household and filed the trip, with its commission, on the owner's book.
+  {
+    const ollie = `Ollie Theirs${stamp}`;
+    const first = (await call(advisor, 'POST', '/api/clients', { name: ollie })).data?.client?.id;
+    const mate = (await call(advisor, 'POST', '/api/clients', { name: `Pia Theirs${stamp}` })).data?.client?.id;
+    if (first) cleanup('the advisor client', () => call(advisor, 'DELETE', `/api/clients/${first}`));
+    if (mate) cleanup('the advisor client\'s partner', () => call(advisor, 'DELETE', `/api/clients/${mate}`));
+    const house = await call(advisor, 'POST', '/api/households', { clientIds: [first, mate] });
+    if (house.data?.id) cleanup('the advisor household', () => call(advisor, 'DELETE', `/api/households/${house.data.id}`));
+
+    const seen = await call(admin, 'GET', `/api/clients/same?name=${encodeURIComponent(ollie)}`);
+    check(!seen.data?.client && seen.data?.elsewhere?.length === 1 && seen.data.elsewhere[0].id === first,
+      'an owner is told whose client a name is', JSON.stringify(seen.data));
+    const ownView = await call(advisor, 'GET', `/api/clients/same?name=${encodeURIComponent(ollie)}`);
+    check(ownView.data?.client?.id === first && (ownView.data?.elsewhere || []).length === 0,
+      'and an advisor is told of nobody else\'s', JSON.stringify(ownView.data));
+    const offered = await call(admin, 'GET', `/api/households/travellers?client=${first}&all=1`);
+    check((offered.data?.travellers || []).some((t) => t.clientId === mate), 'and is offered their household',
+      JSON.stringify(offered.data));
+
+    const filed = await call(admin, 'POST', '/api/bookings', {
+      clientName: ollie, forClientId: first, supplier: `Owner Line ${stamp}`, departDate: isoDay(260), gross: '1000', commission: '100', status: 'booked',
+    });
+    const theirs = filed.data?.booking;
+    if (theirs?.id) cleanup('the reservation filed for them', () => dropBooking(theirs.id));
+    check(filed.status === 201 && theirs?.user_id === advisorId && theirs?.client_id === first,
+      'the reservation lands on the advisor\'s book, under the record they already have',
+      JSON.stringify([filed.status, theirs?.user_id, theirs?.client_id]));
+  }
+
   // Near spellings are offered too. A plain name that fits two different middle initials is two questions, not one card of
   // three, because the card's Merge button would make all three one client.
   {

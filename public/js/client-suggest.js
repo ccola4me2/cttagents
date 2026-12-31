@@ -65,7 +65,7 @@ function ensureStyles() {
  * that refuses one is a box people work around.
  */
 export function mountClientSuggest(input, {
-  onChoose, emptyText, mineOnly, agencyWide = false,
+  onChoose, emptyText, mineOnly, agencyWide = false, others = false,
 } = {}) {
   if (!input) return;
   ensureStyles();
@@ -111,6 +111,7 @@ export function mountClientSuggest(input, {
     box.innerHTML = rows.map((c, i) => {
       // What is shown beside the name is what tells two Smiths apart.
       const hint = [
+        c.advisor ? `${c.advisor}'s client` : '',
         c.email,
         c.trips ? `${c.trips} trip${c.trips === 1 ? '' : 's'}` : '',
         c.source === 'crm' ? 'from the old CRM, never booked' : '',
@@ -139,6 +140,7 @@ export function mountClientSuggest(input, {
     if (q.length < 2) { close(); return; }
     timer = setTimeout(async () => {
       let found;
+      let theirs = [];
       try {
         // An owner sees the agency's clients, which is right for reading and
         // wrong for a box whose whole job is to pick one to attach something
@@ -154,6 +156,14 @@ export function mountClientSuggest(input, {
         const only = agencyWide ? null : (mineOnly || await whoAmI());
         found = await api(`/api/clients?q=${encodeURIComponent(q)}&limit=8`
           + (only ? `&advisor=${encodeURIComponent(only)}` : ''));
+        // For a box that can file under an advisor: an owner is shown their clients too, each said to be whose.
+        if (others && only) {
+          const all = await api(`/api/clients?q=${encodeURIComponent(q)}&limit=8&advisor=all`).catch(() => ({}));
+          const names = new Map((all.advisors || []).map((a) => [a.id, a.name]));
+          const have = new Set((found.clients || []).map((c) => c.name.trim().toLowerCase()));
+          theirs = (all.clients || []).filter((c) => c.user_id !== only && !have.has(c.name.trim().toLowerCase()))
+            .map((c) => ({ ...c, advisor: names.get(c.user_id) || 'another advisor' }));
+        }
       } catch {
         note('Could not check just now. Type the name if you are sure they are new.');
         return;
@@ -162,7 +172,7 @@ export function mountClientSuggest(input, {
       // never been booked. Without the second group the first booking for an
       // existing contact means typing a name the system already holds, and
       // creating a second version of them.
-      rows = [...(found.clients || []).slice(0, 8), ...(found.fromCrm || [])].slice(0, 10);
+      rows = [...(found.clients || []).slice(0, 8), ...theirs, ...(found.fromCrm || [])].slice(0, 10);
       cursor = -1;
       draw();
     }, 200);

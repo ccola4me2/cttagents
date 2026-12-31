@@ -516,13 +516,20 @@ export async function upsertClient(env, user, body) {
   return { id: existingId, existed };
 }
 
-/** Is a name about to be booked somebody already on the books? Asked by the reservation form before it makes a new client. */
+/**
+ * Is a name about to be booked somebody already on the books? Asked by the reservation form before it makes a new client.
+ *
+ * `client` is the reader's own record. `elsewhere` is for an owner only: the advisors whose client this is.
+ */
 export async function handleSameClient(request, env) {
   const { user, response } = await requireUser(request, env);
   if (response) return response;
   const name = clean(new URL(request.url).searchParams.get('name'), 120);
   const found = name ? await db.findSameClient(env, user.id, name, { ask: true }) : null;
-  return json({ client: found ? { id: found.id, name: found.name, email: found.email, phone: found.phone } : null });
+  return json({
+    client: found ? { id: found.id, name: found.name, email: found.email, phone: found.phone } : null,
+    elsewhere: name ? await db.findAdvisorsClients(env, user, name) : [],
+  });
 }
 
 export async function handleCreateClient(request, env) {
