@@ -73,7 +73,7 @@ function render(d) {
       <th class="num">Sign-ups</th><th class="num">Booked</th><th class="num">Rate</th></tr></thead>
     <tbody>${shown.map((g) => `<tr>
       <td><a class="name" href="/app/group?id=${encodeURIComponent(g.id)}">${esc(g.name)}</a>
-        <div class="muted" style="font-size:.82rem;">${g.slug ? esc(`cruisegrouppage.com/${g.slug}`) : 'no short name yet'}</div></td>
+        <div class="muted" style="font-size:.82rem;">${g.slug ? esc(`${g.host || 'cruisegrouppage.com'}/${g.slug}`) : 'no short name yet'}</div></td>
       <td>${esc(g.advisor)}</td>
       <td>${g.departs ? esc(dateFmt(g.departs)) : '-'}</td>
       <td><span class="badge ${g.selling === 'open' ? 'badge-green' : g.selling === 'request' ? 'badge-amber' : 'badge-navy'}">${

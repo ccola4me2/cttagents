@@ -11,6 +11,7 @@
 import { json, now, sha256Hex } from './util.js';
 import { requireAdmin } from './auth.js';
 import * as db from './db.js';
+import { hostFor } from './groupsite.js';
 
 const NOT_A_PERSON = /bot|crawl|spider|slurp|preview|facebookexternalhit|whatsapp|telegram|curl|wget|python|monitor|uptime|headless|lighthouse/i;
 
@@ -53,7 +54,7 @@ export async function handleGroupStats(request, env) {
   const scoped = db.scopeWhere(scope, 'g.user_id');
   const { results: groups } = await env.DB.prepare(
     `SELECT g.id, g.user_id, g.name, g.page_slug, g.group_code, g.status, g.registration_open,
-            g.depart_date, g.cabins_held, g.selling, g.selling_changed_at,
+            g.depart_date, g.cabins_held, g.selling, g.selling_changed_at, g.group_type,
             COALESCE(NULLIF(TRIM(COALESCE(u.first_name,'') || ' ' || COALESCE(u.last_name,'')), ''), u.email) AS advisor
        FROM travel_groups g JOIN users u ON u.id = g.user_id
       WHERE ${scoped.sql} AND g.status <> 'cancelled'
@@ -98,6 +99,7 @@ export async function handleGroupStats(request, env) {
     const enquiries = r.enquiries || 0;
     return {
       id: g.id, name: g.name, slug: g.page_slug || '', code: g.group_code || '', advisor: g.advisor,
+      host: hostFor(env, g),
       status: g.status, pageOn: Boolean(g.registration_open), departs: g.depart_date || '',
       selling: g.selling || 'private', sellingChangedAt: g.selling_changed_at || null,
       cabins: g.cabins_held || 0,

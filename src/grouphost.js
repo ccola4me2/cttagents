@@ -19,6 +19,8 @@
 
 import { cleanSlug, findSlug, withTimeout } from './groupslug.js';
 import { hostOf } from './hostname.js';
+import { isResort, resortHost, resortSite, hostFor } from './groupsite.js';
+import { renderResortLanding } from './resortlanding.js';
 import { renderGroupPage, handleGroupRegistration } from './publicform.js';
 import { renderRegisterPage, handleRegister, noGroupPage } from './grouppage.js';
 import { renderGroupLanding, renderGroupPrivacy } from './grouplanding.js';
@@ -27,11 +29,17 @@ import { renderGroupLanding, renderGroupPrivacy } from './grouplanding.js';
 // bounce one between them.
 const HOP = 'x-group-hop';
 
-/** Is this request for the shared group domain? */
+/** Is this request for one of the group domains: the cruise one, or the resort one? */
 export function isGroupHost(request, env) {
+  const asked = hostOf(request, env);
   const host = String(env.GROUP_HOST || '').trim().toLowerCase();
-  if (!host) return false;
-  return hostOf(request, env) === host;
+  return Boolean((host && asked === host) || isResortSite(request, env));
+}
+
+/** Is this request for the resort group domain, mygrouppage.com? */
+export function isResortSite(request, env) {
+  const host = resortHost(env);
+  return Boolean(host) && hostOf(request, env) === host;
 }
 
 /** What this portal's links on the shared domain start with: nothing for CTT, /tv for Trip Vara. */
@@ -47,17 +55,23 @@ export async function serveGroupHost(request, env) {
   const path = url.pathname.replace(/\/{2,}/g, '/');
   const mine = groupPrefix(env);
   const inTv = path === '/tv' || path.startsWith('/tv/');
+  const resort = isResortSite(request, env);
+  const site = resort ? resortSite(env) : env;
 
   // The service's own logo and icons, for both areas. They are files shipped with the CTT Worker, which
   // owns the domain, so a request for one never goes to Trip Vara.
-  if (path.startsWith('/cgp/') || path === '/favicon.ico') {
+  if (path.startsWith('/cgp/') || path.startsWith('/mgp/') || path === '/favicon.ico') {
     if (!env.ASSETS) return new Response('Not found', { status: 404 });
-    const asset = await env.ASSETS.fetch(new Request(new URL(path === '/favicon.ico' ? '/cgp/favicon.ico' : path, request.url)));
+    const icon = resort ? '/mgp/icon.svg' : '/cgp/favicon.ico';
+    const asset = await env.ASSETS.fetch(new Request(new URL(path === '/favicon.ico' ? icon : path, request.url)));
     if (!asset.ok) return new Response('Not found', { status: 404 });
     const out = new Response(asset.body, asset);
     out.headers.set('Cache-Control', 'public, max-age=86400');
     return out;
   }
+
+  // The resort domain has this portal's groups and no second area.
+  if (resort && inTv) return noGroupPage(site);
 
   if (inTv && !mine) {
     // Not this portal's area: Trip Vara answers it, and if it cannot there is nobody else to ask.
@@ -73,14 +87,14 @@ export async function serveGroupHost(request, env) {
     return noGroupPage(env);
   }
   // Trip Vara answers nothing outside its own area.
-  if (mine && !inTv) return noGroupPage(env);
+  if (mine && !inTv) return noGroupPage(site);
 
   const rest = inTv ? (path.slice(3) || '/') : path;
-  if (rest === '/') return renderGroupLanding(env, { area: inTv ? 'tv' : 'ctt' });
+  if (rest === '/') return resort ? renderResortLanding(site) : renderGroupLanding(env, { area: inTv ? 'tv' : 'ctt' });
   // The service's own privacy page, which the foot of a group page links to.
-  if (rest === '/privacy' || rest === '/privacy/') return renderGroupPrivacy(env, { area: inTv ? 'tv' : 'ctt' });
+  if (rest === '/privacy' || rest === '/privacy/') return renderGroupPrivacy(site, { area: inTv ? 'tv' : 'ctt' });
   const m = rest.match(/^\/([^/]+)(?:\/(register))?\/?$/);
-  if (!m) return noGroupPage(env);
+  if (!m) return noGroupPage(site);
   return serveSlug(request, env, m[1], m[2] || '', 'host');
 }
 
@@ -102,7 +116,21 @@ export async function serveSlug(request, env, rawName, tail, mode) {
   // A name nobody holds in this area. The two areas do not share names, so nobody else is asked.
   const hit = slug ? await findSlug(env, slug) : null;
   if (!hit) {
-    return noGroupPage(env);
+    return noGroupPage(mode === 'host' && isResortSite(request, env) ? resortSite(env) : env);
+  }
+
+  // A resort group opened on the cruise domain, or the other way about, is sent to its own. A form is taken where it is.
+  if (mode === 'host' && resortHost(env) && method !== 'POST') {
+    const row = await env.DB.prepare('SELECT group_type FROM travel_groups WHERE id = ? AND user_id = ?')
+      .bind(hit.group_id, hit.user_id).first();
+    if (row && isResort(row) !== isResortSite(request, env)) {
+      const host = isResort(row) ? resortHost(env) : String(env.GROUP_HOST || '').trim();
+      const { search } = new URL(request.url);
+      return new Response(null, {
+        status: 301,
+        headers: { Location: `https://${host}${groupPrefix(env)}/${slug}${tail ? `/${tail}` : ''}${search}` },
+      });
+    }
   }
 
   const start = mode === 'host' ? groupPrefix(env) : '/gs';
@@ -157,12 +185,12 @@ export async function redirectForCode(request, env, code, tail) {
   if (!host || env.GROUP_REDIRECT !== '1') return null;
   if (request.method.toUpperCase() !== 'GET') return null;
   const row = await env.DB.prepare(
-    'SELECT page_slug FROM travel_groups WHERE group_code = ? AND registration_open = 1'
+    'SELECT page_slug, group_type FROM travel_groups WHERE group_code = ? AND registration_open = 1'
   ).bind(code).first();
   if (!row || !row.page_slug) return null;
   const search = new URL(request.url).search;
   return new Response(null, {
     status: 301,
-    headers: { Location: `https://${host}${groupPrefix(env)}/${row.page_slug}${tail}${search}` },
+    headers: { Location: `https://${hostFor(env, row)}${groupPrefix(env)}/${row.page_slug}${tail}${search}` },
   });
 }

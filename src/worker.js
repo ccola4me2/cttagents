@@ -293,7 +293,7 @@ import {
   handleTestTripEmail, runTripEmails, handlePreviewBookingTripEmail, handleHeldTripEmail,
 } from './tripemails.js';
 import { handleSaveWording, handleClearWording } from './wording.js';
-import { isGroupHost, serveGroupHost, serveSlug, redirectForCode } from './grouphost.js';
+import { isGroupHost, isResortSite, serveGroupHost, serveSlug, redirectForCode } from './grouphost.js';
 import { handleRunGroupReminders } from './groupremind.js';
 import {
   handleListCredits,
@@ -843,7 +843,8 @@ async function routeRequest(request, env, ctx) {
   // The shared group domain serves group pages and nothing else: no portal, and no sign in except the one door
   // for the Group Desk, which opens for its own members only.
   if (isGroupHost(request, env)) {
-    const desk = await serveDeskHost(request, env, path, method);
+    // The Group Desk's door is on the cruise domain only.
+    const desk = isResortSite(request, env) ? null : await serveDeskHost(request, env, path, method);
     return desk || serveGroupHost(request, env);
   }
 

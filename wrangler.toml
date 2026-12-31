@@ -86,6 +86,8 @@ APP_URL = "https://cttagents.com"
 # and the same value has to be set on both Workers or the desk simply shows no Trip Vara cabins.
 PEER_APP_URL = "https://tripvaratravel.com"
 GROUP_HOST = "cruisegrouppage.com"
+# Resort and hotel groups have their own front door and words: mygrouppage.com/<short name>. Attached to this Worker only.
+RESORT_HOST = "mygrouppage.com"
 # What this portal's links on that domain start with. Cruises Tours and Travel's groups are at the
 # root, cruisegrouppage.com/<name>. Trip Vara's are under /tv, because it is many agencies.
 GROUP_PREFIX = ""

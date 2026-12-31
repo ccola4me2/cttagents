@@ -20,6 +20,7 @@
 //   archived  a name it used to have; still redirects to the group
 //   released  a name it had and no longer has; resolves to nothing
 
+import { hostFor } from './groupsite.js';
 import { json, badRequest, notFound, uid, now, readJson } from './util.js';
 import { requireUser } from './auth.js';
 import * as db from './db.js';
@@ -201,7 +202,7 @@ export async function linkInfo(env, group) {
     `SELECT slug, status, created_at, retired_at FROM group_slugs
       WHERE group_id = ? AND user_id = ? ORDER BY created_at DESC`
   ).bind(group.id, group.user_id).all().catch(() => ({ results: [] }));
-  const host = env.GROUP_HOST || '';
+  const host = hostFor(env, group);
   const prefix = String(env.GROUP_PREFIX || '').replace(/\/+$/, '');
   const slug = group.page_slug || null;
   return {

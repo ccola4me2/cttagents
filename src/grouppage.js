@@ -24,6 +24,7 @@
 // field, no checkout and no payment provider: the agency tells them how to pay
 // in their own words, through the link on the agency record.
 
+import { siteFor, siteName, hostFor, isResort, wordsFor } from './groupsite.js';
 import {
   json, badRequest, notFound, clean, cleanText, cleanDate, uid, now,
   sha256Hex, isValidEmail, normalizeEmail, readJson, escapeHtml as esc, usDate,
@@ -207,7 +208,7 @@ async function contactFor(env, userId) {
  * the group has a name; otherwise the portal's own address for this page.
  */
 function canonicalOf(env, g, ref, tail = '') {
-  const host = String(env.GROUP_HOST || '').trim();
+  const host = hostFor(env, g);
   if (host && g.page_slug) return `https://${host}${prefixOf(env)}/${g.page_slug}${tail}`;
   return `${appUrl(env)}${ref.base}${tail}`;
 }
@@ -502,7 +503,7 @@ ${head}
   [hidden]{display:none!important}
 </style></head>
 <body>${hero ? '' : `<div class="wrap"><div class="brand">${neutral
-    ? `<a href="${esc(neutralHome(env))}"><img src="${esc(neutralAsset(env, 'logo.png'))}" alt="Cruise Group Page" width="164" height="52" style="display:block;width:164px;height:auto;"></a>`
+    ? `<a href="${esc(neutralHome(env))}"><img src="${esc(neutralAsset(env, env.RESORT_SITE ? 'logo.svg' : 'logo.png'))}" alt="${siteName(env)}" width="164" height="52" style="display:block;width:164px;height:auto;"></a>`
     : `<img src="${esc(logoOf(b, env))}" alt="">
     <span><b>${esc(b.name)}</b><small>${esc(b.tagline || '')}</small></span>`}</div>`}
   ${body}
@@ -514,7 +515,7 @@ ${hero ? '' : '</div>'}</body></html>`;
 /** The service's own files, from the shared domain when there is one, so a page on any address finds them. */
 function neutralAsset(env, file) {
   const host = String(env.GROUP_HOST || '').trim();
-  return host ? `https://${host}/cgp/${file}` : `${appUrl(env)}/logo-mark.png`;
+  return host ? `https://${host}/${env.RESORT_SITE ? 'mgp' : 'cgp'}/${file}` : `${appUrl(env)}/logo-mark.png`;
 }
 
 /**
@@ -553,7 +554,7 @@ export function noGroupPage(env, message) {
     `<div class="card"><h1>We could not find that group</h1><p>${esc(message
       || 'The link may be mistyped or out of date. Ask whoever sent it for the current one.')}</p>${
   home ? `<p><a class="cta" href="https://${esc(home)}/">Look for it by name</a></p>` : ''}</div>`,
-    { name: 'Cruise Group Page', tagline: '', logoUrl: null, color: '#0f2747' },
+    { name: siteName(env), tagline: '', logoUrl: null, color: '#0f2747' },
     { env, neutral: true }),
   { status: 404, headers: { 'Content-Type': 'text/html; charset=utf-8' } });
 }
@@ -561,7 +562,7 @@ export function noGroupPage(env, message) {
 // ------------------------------------------------------- the landing page --
 
 const TYPE_WORDS = {
-  cruise: 'Group cruise', package: 'Group package', lodging: 'Group stay',
+  cruise: 'Group cruise', package: 'Group package', lodging: 'Group resort stay',
   tour: 'Group tour', other: 'Group trip',
 };
 
@@ -641,16 +642,17 @@ function heroBlock(g, brand, contact, state, base, env, next, rates = []) {
   const lowest = fromPrice(rates);
   const hasPhoto = Boolean(g.hero_image_url);
   const by = contact.advisor ? `<span class="hero-by">Hosted by ${esc(contact.advisor)}</span>` : '';
+  const w = wordsFor(g);
   const buttons = state === 'open'
-    ? `<a class="cta" href="${base}/register">Reserve your cabin</a>
+    ? `<a class="cta" href="${base}/register">Reserve your ${w.unit}</a>
        <a class="ghost" href="#ask">Ask a question</a>`
     : state === 'full'
       ? `<a class="cta" href="${base}/register">Join the waitlist</a>
          <a class="ghost" href="#ask">Ask a question</a>`
       : next
-        ? `<a class="cta" href="${esc(pageUrlFor(env, next.page_slug))}">See the next sailing</a>
+        ? `<a class="cta" href="${esc(pageUrlFor(env, next.page_slug))}">${w.next}</a>
            <a class="ghost" href="#ask">Ask a question</a>`
-        : '<a class="ghost" href="#ask">Ask about the next sailing</a>';
+        : `<a class="ghost" href="#ask">${w.askNext}</a>`;
   return `<header class="hero${hasPhoto ? ' photo' : ''}"${
     hasPhoto ? ` style="--hero:url('${esc(g.hero_image_url)}')"` : ''}>
     <div class="hero-in">
@@ -677,10 +679,10 @@ export function glance(g, rates) {
   const nights = nightsOf(g);
   // How many cabins are left is for the desk, not for a client.
   const tiles = [
-    g.depart_date ? ['Sails', sayDate(g.depart_date), ''] : null,
-    g.return_date ? ['Returns', sayDate(g.return_date), ''] : null,
+    g.depart_date ? [isResort(g) ? 'Arrive' : 'Sails', sayDate(g.depart_date), ''] : null,
+    g.return_date ? [isResort(g) ? 'Leave' : 'Returns', sayDate(g.return_date), ''] : null,
     nights ? ['Nights', String(nights), ''] : null,
-    g.departure_port ? ['Sailing from', portName(g.departure_port), ''] : null,
+    g.departure_port && !isResort(g) ? ['Sailing from', portName(g.departure_port), ''] : null,
   ].filter(Boolean).slice(0, 4);
   if (!tiles.length) return '';
   return `<div class="tiles">${tiles.map(([label, value, tone]) =>
@@ -751,18 +753,20 @@ export function cabinPrice(r) {
 
 const ordinalOf = (n) => `${n}${({ 1: 'st', 2: 'nd', 3: 'rd' })[n] || 'th'}`;
 
-export function rateCards(rates, base, state, contact = {}) {
+export function rateCards(rates, base, state, contact = {}, g = null) {
   if (!rates.length) return '';
+  const w = wordsFor(g);
   // A client is never told how many cabins are left. A cabin that has none stays on the page with no price, and the way to ask is a call.
   const phone = String((contact && contact.phone) || '').trim();
   const dial = phone.replace(/[^\d+]/g, '');
   const open = state === 'open' || state === 'full';
-  return `<div class="card"><h2>Cabins and rates</h2>
+  return `<div class="card"><h2>${w.Units} and rates</h2>
     <p class="muted" style="margin:-.4rem 0 .7rem;">Prices are per guest and include taxes and
-      fees, and each cabin shows what the whole cabin comes to. Gratuities are not included, and neither is anything bought separately. The trip is
+      fees, and each ${w.unit} shows what the whole ${w.unit} comes to. ${isResort(g) ? 'Anything bought separately is not included.'
+    : 'Gratuities are not included, and neither is anything bought separately.'} The trip is
       paid to the travel supplier through us, and never on this page.</p>${
   // Said only when it is true of every cabin on offer: a group that does sell a solo rate must not be told it has none.
-  rates.some((r) => /single/i.test(String(r.occupancy || ''))) ? '' : `<p class="occ-note"><b>Occupancy.</b> Every stateroom is offered at a minimum
+  rates.some((r) => /single/i.test(String(r.occupancy || ''))) ? '' : `<p class="occ-note"><b>Occupancy.</b> Every ${isResort(g) ? 'room' : 'stateroom'} is offered at a minimum
       of double occupancy. Solo (single occupancy) rates are not available for this group.</p>`}<div class="rates">${
   rates.map((r) => {
     const out = r.metered && r.left === 0;
@@ -775,15 +779,15 @@ export function rateCards(rates, base, state, contact = {}) {
       : '';
     const cabin = out ? { cents: 0 } : cabinPrice(r);
     const wholeCabin = cabin.cents
-      ? `<div class="cabin-price"><span>Whole cabin</span><b>${esc(money(cabin.cents))}</b></div>` : '';
+      ? `<div class="cabin-price"><span>Whole ${w.unit}</span><b>${esc(money(cabin.cents))}</b></div>` : '';
     const price = !out && r.per_guest_cents
       ? `<span class="price">${money(r.per_guest_cents + (Number(r.taxes_cents) || 0))}<span class="unit">per guest</span><span class="per">guests 1 and 2</span></span>`
       : '<span class="price call">Call for pricing</span>';
     const action = !open ? '' : out
       ? (dial
         ? `<a class="pick-btn wait" href="tel:${esc(dial)}">Call ${esc(phone)}</a>`
-        : '<a class="pick-btn wait" href="#ask">Ask us about this cabin</a>')
-      : `<a class="pick-btn" href="${base}/register?rate=${encodeURIComponent(r.id)}">Book this cabin</a>`;
+        : `<a class="pick-btn wait" href="#ask">Ask us about this ${w.unit}</a>`)
+      : `<a class="pick-btn" href="${base}/register?rate=${encodeURIComponent(r.id)}">Book this ${w.unit}</a>`;
     return `<div class="rate${out ? ' gone' : ''}">
       <div class="rate-top"><div class="rate-name"><b>${esc(r.room_type)}</b>${occupancy ? `<span class="occ">${esc(occupancy)}</span>` : ''}</div>
         ${price}</div>
@@ -802,12 +806,13 @@ export function rateCards(rates, base, state, contact = {}) {
 export function depositWords(g) {
   const standard = Number(g.deposit_per_guest_cents) || 0;
   const suite = Number(g.suite_deposit_per_guest_cents) || 0;
+  const { unit } = wordsFor(g);
   if (standard && suite && suite !== standard) {
-    return `Staterooms ${money(standard)} per guest. Suites ${money(suite)} per guest. This holds your cabin.`;
+    return `${isResort(g) ? 'Rooms' : 'Staterooms'} ${money(standard)} per guest. Suites ${money(suite)} per guest. This holds your ${unit}.`;
   }
-  if (!standard && suite) return `Suites ${money(suite)} per guest holds your cabin. We will tell you about the rest.`;
-  if (standard) return `${money(standard)} per guest holds your cabin.`;
-  return 'A small deposit holds your cabin. We will tell you how much.';
+  if (!standard && suite) return `Suites ${money(suite)} per guest holds your ${unit}. We will tell you about the rest.`;
+  if (standard) return `${money(standard)} per guest holds your ${unit}.`;
+  return `A small deposit holds your ${unit}. We will tell you how much.`;
 }
 
 /**
@@ -817,11 +822,12 @@ export function depositWords(g) {
 export function bookingBlock(g, base, state) {
   const open = state === 'open' || state === 'full';
   const steps = [];
+  const w = wordsFor(g);
   if (open) {
     steps.push({
-      title: 'Choose your cabin',
-      text: 'Pick the cabin you like above, then tell us who is travelling. You pay nothing on this page.',
-      action: `<a class="pick-btn" href="${base}/register">${state === 'full' ? 'Join the waitlist' : 'Reserve your cabin'}</a>`,
+      title: `Choose your ${w.unit}`,
+      text: `Pick the ${w.unit} you like above, then tell us who is travelling. You pay nothing on this page.`,
+      action: `<a class="pick-btn" href="${base}/register">${state === 'full' ? 'Join the waitlist' : `Reserve your ${w.unit}`}</a>`,
     });
   }
   steps.push({
@@ -903,9 +909,10 @@ function itineraryBlock(g) {
   const link = /^https:\/\/[^\s<>"'\\]+$/i.test(g.excursions_url || '') ? g.excursions_url : '';
   if (!days.length && !link) return '';
   const trips = link
-    ? `<div class="excursions"><div><b>Plan your days ashore</b>
-        <p>See the shore excursions on offer in each port, and choose the ones that suit your group.</p></div>
-        <a class="exc-btn" href="${esc(link)}" target="_blank" rel="noopener noreferrer">Browse shore excursions</a></div>`
+    ? `<div class="excursions"><div><b>${isResort(g) ? 'Plan your days' : 'Plan your days ashore'}</b>
+        <p>${isResort(g) ? 'See the excursions on offer, and choose the ones that suit your group.'
+    : 'See the shore excursions on offer in each port, and choose the ones that suit your group.'}</p></div>
+        <a class="exc-btn" href="${esc(link)}" target="_blank" rel="noopener noreferrer">${isResort(g) ? 'Browse excursions' : 'Browse shore excursions'}</a></div>`
     : '';
   return `<div class="card"><h2>Your itinerary</h2>${days.length ? `<div class="itin">${
     days.map((d) => `<div class="day"><span class="d">${esc(d.day || '')}</span>
@@ -961,6 +968,7 @@ function contactBlock(contact, brand) {
 export async function renderGroupTripPage(request, env, rawRef) {
   const ref = refOf(rawRef);
   const g = await loadGroup(env, ref);
+  env = siteFor(env, g);
   const brand = g ? await brandForUser(env, g.user_id) : null;
   if (!g || g.status === 'cancelled') {
     return gone(brand, env, 'The link may be out of date. Get in touch and we will tell you what is '
@@ -976,18 +984,19 @@ export async function renderGroupTripPage(request, env, rawRef) {
   const canonical = canonicalOf(env, g, ref);
   const next = state === 'departed' ? await nextSailing(env, g) : null;
 
+  const w = wordsFor(g);
   const notice = state === 'departed'
-    ? 'This sailing has departed. Get in touch about the next one.'
+    ? `${w.past}. Get in touch about the next one.`
     : state === 'closed'
       ? 'Booking on this group has closed. Get in touch and we will tell you what is open.'
       : state === 'full'
-        ? 'Call us for pricing and availability, or join the waitlist and we will tell you if a cabin opens up.'
+        ? `Call us for pricing and availability, or join the waitlist and we will tell you if a ${w.unit} opens up.`
         : '';
 
   const live = state !== 'departed';
   const section = (id, html) => (html ? html.replace('<div class="card', `<div id="${id}" class="card`) : '');
   const parts = {
-    cabins: live ? section('cabins', rateCards(rates, base, state, contact)) : '',
+    cabins: live ? section('cabins', rateCards(rates, base, state, contact, g)) : '',
     group: live ? section('group', amenitiesBlock(g)) : '',
     pay: live ? bookingBlock(g, base, state) : '',
     plan: itineraryBlock(g) ? section('itinerary', itineraryBlock(g)) : '',
@@ -1000,7 +1009,7 @@ export async function renderGroupTripPage(request, env, rawRef) {
   const nav = [
     parts.group && ['group', 'What you get'],
     parts.plan && ['itinerary', 'Itinerary'],
-    parts.cabins && ['cabins', 'Cabins'],
+    parts.cabins && ['cabins', w.Units],
     parts.pay && ['book', 'How to book'],
     (parts.drinks || parts.add) && ['extras', 'Extras'],
     parts.faq && ['faq', 'Questions'],
@@ -1009,7 +1018,7 @@ export async function renderGroupTripPage(request, env, rawRef) {
   const reserve = state === 'open' || state === 'full';
   const subnav = `<nav class="subnav" aria-label="On this page"><div class="subnav-in">
     <div class="links">${nav.map(([id, label]) => `<a href="#${id}">${esc(label)}</a>`).join('')}</div>${
-  reserve ? `<a class="nav-cta" href="${base}/register">${state === 'full' ? 'Join the waitlist' : 'Reserve your cabin'}</a>` : ''}
+  reserve ? `<a class="nav-cta" href="${base}/register">${state === 'full' ? 'Join the waitlist' : `Reserve your ${w.unit}`}</a>` : ''}
     </div></nav>`;
   const lowest = fromPrice(rates);
   const mbar = reserve ? `<div class="mbar"><span>${lowest
@@ -1021,7 +1030,7 @@ export async function renderGroupTripPage(request, env, rawRef) {
     subnav,
     '<main class="wrap">',
     next
-      ? `<div class="note warn">This sailing has departed. The next one is
+      ? `<div class="note warn">${w.past}. ${w.nextIs}
          <a href="${esc(pageUrlFor(env, next.page_slug))}">${esc(next.name)}</a>.</div>`
       : notice ? `<div class="note warn">${esc(notice)}</div>` : '',
     glance(g, rates),
@@ -1071,7 +1080,7 @@ export async function renderGroupTripPage(request, env, rawRef) {
     shareScript(canonical),
   ].filter(Boolean).join('\n');
 
-  const description = [g.headline, g.depart_date ? `Sailing ${sayDate(g.depart_date)}` : '',
+  const description = [g.headline, g.depart_date ? `${w.Starts} ${sayDate(g.depart_date)}` : '',
     'See what is available and how to book.'].filter(Boolean).join('. ').slice(0, 200);
   return new Response(page(g.name, body, brand, {
     env, hero: true,
@@ -1156,9 +1165,10 @@ function travellerBlock(i, withPassport) {
   </fieldset>`;
 }
 
-export function ratePicker(rates, wanted = '') {
+export function ratePicker(rates, wanted = '', g = null) {
+  const w = wordsFor(g);
   if (!rates.length) {
-    return '<p class="muted">No cabin grades have been loaded for this trip yet. Register '
+    return `<p class="muted">No ${w.grade}s have been loaded for this trip yet. Register `
       + 'anyway and we will come back to you with what is available.</p>';
   }
   return rates.map((r) => {
@@ -1168,7 +1178,7 @@ export function ratePicker(rates, wanted = '') {
     const all = !out && r.per_guest_cents ? r.per_guest_cents + (Number(r.taxes_cents) || 0) : 0;
     const cabin = out ? { cents: 0 } : cabinPrice(r);
     const priceLine = all ? `${money(all)} per guest, taxes and fees included${
-      cabin.cents ? `<br>Whole cabin: <b>${money(cabin.cents)}</b>` : ''}` : 'Call for pricing';
+      cabin.cents ? `<br>Whole ${w.unit}: <b>${money(cabin.cents)}</b>` : ''}` : 'Call for pricing';
     const occupancy = occupancyWords(r.occupancy);
     return `<label class="pick${out ? ' gone' : ''}">
       <input type="radio" name="rate" value="${esc(r.id)}"${out ? ' disabled' : ''}${
@@ -1185,6 +1195,7 @@ export function ratePicker(rates, wanted = '') {
 export async function renderRegisterPage(request, env, rawRef) {
   const ref = refOf(rawRef);
   const g = await loadGroup(env, ref);
+  env = siteFor(env, g);
   const brand = g ? await brandForUser(env, g.user_id) : null;
   if (!g || g.status === 'cancelled' || closedTo(g)) {
     return gone(brand, env, 'Registration for this trip has closed.');
@@ -1192,6 +1203,7 @@ export async function renderRegisterPage(request, env, rawRef) {
   const wanted = new URL(request.url).searchParams.get('rate') || '';
   await recordVisit(env, request, g, 'register');
 
+  const w = wordsFor(g);
   const rates = await loadRates(env, g.id, g.user_id);
   // No key, no boxes. A form that takes a passport number it cannot encrypt
   // has to either write it in the clear or throw it away, and both are worse
@@ -1210,12 +1222,12 @@ export async function renderRegisterPage(request, env, rawRef) {
     `<div class="card"><p class="muted" style="margin:0 0 .6rem;"><a href="${ref.base}">Back to the trip page</a></p>
     <h1>Register for ${esc(g.name)}</h1>`,
     `<p class="muted">${esc([g.vendor, g.product_name].filter(Boolean).join(' · '))}${
-      g.depart_date ? `, sailing ${esc(sayDate(g.depart_date))}` : ''}</p></div>`,
+      g.depart_date ? `, ${w.starts} ${esc(sayDate(g.depart_date))}` : ''}</p></div>`,
 
     '<form id="reg" novalidate><div class="card">',
     '<div class="note error" id="err" hidden></div>',
-    '<h2>Which cabin</h2>',
-    ratePicker(rates, wanted),
+    `<h2>Which ${w.unit}</h2>`,
+    ratePicker(rates, wanted, g),
     '</div>',
 
     '<div class="card"><h2>Who to contact</h2>',
@@ -1255,15 +1267,15 @@ export async function renderRegisterPage(request, env, rawRef) {
 
     '<div class="card"><h2>What this costs</h2>',
     '<div class="totals" id="totals">',
-    '<div class="row"><span>Trip cost, per guest</span><b id="t-trip">Pick a cabin</b></div>',
-    '<p class="terms">Taxes and fees are included. Gratuities are not included.</p>',
+    `<div class="row"><span>Trip cost, per guest</span><b id="t-trip">Pick a ${w.unit}</b></div>`,
+    `<p class="terms">Taxes and fees are included.${isResort(g) ? '' : ' Gratuities are not included.'}</p>`,
     g.trip_terms ? `<p class="terms">${esc(g.trip_terms)}</p>` : '',
     fee ? `<div class="row"><span>Our fee, per guest</span><b>${money(fee)}</b></div>` : '',
     fee && g.fee_terms ? `<p class="terms">${esc(g.fee_terms)}</p>` : '',
     '</div>',
     '<div class="note pay"><b>How you pay.</b> Nothing is charged on this page and we do not '
       + 'take card details here. The trip is paid to the travel supplier through us, and we will '
-      + 'send you the instructions once your cabin is held.</div>',
+      + `send you the instructions once your ${w.unit} is held.</div>`,
     g.terms ? `<div class="check"><input type="checkbox" id="agree" name="agree" required>
       <label for="agree" style="font-weight:400;margin:0;">${esc(g.terms)}</label></div>` : '',
     '<div class="hp" aria-hidden="true"><label>Company website',
@@ -1276,7 +1288,7 @@ export async function renderRegisterPage(request, env, rawRef) {
 
   return new Response(page(`Register for ${g.name}`, body, brand, {
     wide: false, env,
-    head: shareTags({ title: `Register for ${g.name}`, description: 'Reserve your cabin.',
+    head: shareTags({ title: `Register for ${g.name}`, description: `Reserve your ${w.unit}.`,
       url: canonicalOf(env, g, ref, '/register'), image: g.hero_image_url }),
   }), { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
 }
@@ -1471,7 +1483,7 @@ export async function handleRegister(request, env, rawRef) {
     rate = rates.find((r) => r.id === body.rate) || null;
     // A rate id that is not one of this group's is not a validation message, it
     // is somebody poking. The same answer either way, and no row is written.
-    if (!rate) return badRequest('That cabin grade is not on this trip.');
+    if (!rate) return badRequest(`That ${wordsFor(g).grade} is not on this trip.`);
     if (rate.metered && rate.left <= 0) {
       return badRequest(`${rate.room_type} has gone. Pick another grade and we will see what we can do.`);
     }
@@ -1546,7 +1558,7 @@ export async function handleRegister(request, env, rawRef) {
     email: leadEmail,
     phone: clean(body.leadPhone, 40) || null,
     partySize: named.length,
-    notes: rate ? `Wants ${rate.room_type}` : 'No cabin grade chosen',
+    notes: rate ? `Wants ${rate.room_type}` : `No ${wordsFor(g).grade} chosen`,
   });
 
   return json({

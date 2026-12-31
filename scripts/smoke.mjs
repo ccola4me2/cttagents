@@ -8118,6 +8118,38 @@ async function main() {
   }
 
   // ------------------------------------------------ a group's short name --
+  step('A resort group, on its own site');
+  {
+    const slug = `resort-${stamp}`;
+    const made = await call(advisor, 'POST', '/api/groups', {
+      name: `Beach Week ${stamp}`, vendor: 'Test Resort', destination: 'Punta Cana', departDate: isoDay(150), returnDate: isoDay(154),
+      cabinsHeld: 5, groupType: 'lodging', registrationOpen: true, pageSlug: slug, depositPerGuest: '100', departurePort: 'TPA',
+      rates: [{ roomType: 'Ocean View', occupancy: 'Double', cabins: 5, guests: 2, perGuestCents: 50000, taxesCents: 5000 }],
+    });
+    const gid = made.data?.group?.id;
+    if (gid) cleanup('the resort group', () => call(advisor, 'DELETE', `/api/groups/${gid}`));
+    check(made.status === 201, 'a resort group can be made', `status ${made.status} ${made.data?.error || ''}`);
+    const onResort = { 'x-test-host': 'mygrouppage.com' };
+    const onCruise = { 'x-test-host': 'cruisegrouppage.com' };
+    const trip = await call(null, 'GET', `/${slug}`, undefined, onResort);
+    check(trip.status === 200 && trip.raw.includes('Rooms and rates') && trip.raw.includes('Reserve your room') && !trip.raw.includes('Reserve your cabin'),
+      'its page is on the resort site and talks about rooms', `status ${trip.status}`);
+    check(trip.raw.includes(`https://mygrouppage.com/${slug}`) && !trip.raw.includes('Sailing'), 'and shares the resort link, with nothing about sailing');
+    const reg = await call(null, 'GET', `/${slug}/register`, undefined, onResort);
+    check(reg.status === 200 && reg.raw.includes('Which room'), 'its sign up asks which room', `status ${reg.status}`);
+    const wrong = await call(null, 'GET', `/${slug}`, undefined, onCruise);
+    check(wrong.status === 301 && wrong.location === `https://mygrouppage.com/${slug}`, 'typed on the cruise site it is sent across', `${wrong.status} ${wrong.location}`);
+    const front = await call(null, 'GET', '/', undefined, onResort);
+    check(front.status === 200 && front.raw.includes('My Group Page'), 'the resort site has its own front page', `status ${front.status}`);
+    const privacy = await call(null, 'GET', '/privacy', undefined, onResort);
+    check(privacy.status === 200 && privacy.raw.includes('My Group Page') && !privacy.raw.includes('Cruise Group Page'), 'and its own privacy page', `status ${privacy.status}`);
+    const missing = await call(null, 'GET', `/nobody-${stamp}`, undefined, onResort);
+    check(missing.status === 404 && missing.raw.includes('My Group Page'), 'a name nobody has says so under its own name', `status ${missing.status}`);
+    const shut = await call(null, 'GET', '/desk', undefined, onResort);
+    const portal = await call(null, 'GET', '/app/reservations', undefined, onResort);
+    check(shut.status === 404 && portal.status === 404, 'and neither the desk nor the portal answers there', `${shut.status}/${portal.status}`);
+  }
+
   step('A group page by its short name');
   {
     const slugA = `sm-${stamp}`;
