@@ -47,7 +47,7 @@ const COLUMNS = `
   g.page_slug, g.headline, g.hero_image_url, g.perks_json, g.itinerary_json, g.repeated_from,
   g.amenities_json, g.drinks_json, g.enhancements_json, g.excursions_url,
   g.selling, g.advisor_notes, g.outside_advisor_pct, g.selling_changed_by, g.selling_changed_at,
-  g.hero_image_key, g.ctt_group_id, g.ctt_owner_id,
+  g.hero_image_key, g.ctt_group_id, g.ctt_owner_id, g.signup_json,
   g.created_at, g.updated_at
 `;
 
