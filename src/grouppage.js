@@ -669,7 +669,7 @@ function heroBlock(g, brand, contact, state, base, env, next, rates = []) {
       ${g.headline && where ? `<p class="hero-where">${esc(where)}</p>` : ''}
       ${lowest && state !== 'departed' ? `<p class="hero-price">From <b>${esc(money(lowest))}</b> per guest
         <span>taxes and fees included</span></p>` : ''}
-      ${!lowest && fromRoom(rates) && state !== 'departed' ? `<p class="hero-price">From <b>${esc(money(fromRoom(rates)))}</b> per room</p>` : ''}
+      ${!lowest && fromRoom(rates) && state !== 'departed' ? `<p class="hero-price">From <b>${esc(money(fromRoom(rates)))}</b> per ${w.unit}</p>` : ''}
       <div class="hero-cta">${buttons}</div>
     </div></header>`;
 }
@@ -782,7 +782,7 @@ export function rateCards(rates, base, state, contact = {}, g = null, signup = n
   // Said only when it is true of every cabin on offer: a group that does sell a solo rate must not be told it has none.
   rates.some((r) => /single/i.test(String(r.occupancy || ''))) ? '' : `<p class="occ-note"><b>Occupancy.</b> Every ${isResort(g) ? 'room' : 'stateroom'} is offered at a minimum
       of double occupancy. Solo (single occupancy) rates are not available for this group.</p>`}`;
-  const roomIntro = `<p class="muted" style="margin:-.4rem 0 .7rem;">Each price is for the room, for the dates shown. The trip is paid
+  const roomIntro = `<p class="muted" style="margin:-.4rem 0 .7rem;">Each price is for the ${w.unit}, for the dates shown. The trip is paid
     to the travel supplier through us, and never on this page.</p>`;
   return `<div class="card"><h2>${w.Units} and rates</h2>
     ${byRoom ? roomIntro : perGuestIntro}<div class="rates">${
@@ -1060,7 +1060,7 @@ export async function renderGroupTripPage(request, env, rawRef) {
     </div></nav>`;
   const lowest = fromPrice(rates);
   const mbar = reserve ? `<div class="mbar"><span>${lowest
-    ? `From <b>${esc(money(lowest))}</b> per guest` : fromRoom(rates) ? `From <b>${esc(money(fromRoom(rates)))}</b> per room` : 'Call for pricing'}</span>
+    ? `From <b>${esc(money(lowest))}</b> per guest` : fromRoom(rates) ? `From <b>${esc(money(fromRoom(rates)))}</b> per ${w.unit}` : 'Call for pricing'}</span>
     <a href="${base}/register">${state === 'full' ? 'Waitlist' : 'Reserve'}</a></div>` : '';
 
   const body = [
@@ -1578,7 +1578,7 @@ export async function handleRegister(request, env, rawRef) {
 
   const signup = await loadSignup(env, g.id, g.user_id);
   if (rate && roomPrice(rate) && named.length < 2) {
-    return badRequest('A room is priced for two. Add the second guest, or ask your advisor about single occupancy.');
+    return badRequest(`A ${wordsFor(g).unit} is priced for two. Add the second guest, or ask your advisor about single occupancy.`);
   }
   if (signup && signup.namesOnly && piiReady(env) && named.some((t) => !cleanDate(t.dob))) {
     return badRequest('Give the date of birth for each guest, as it is on the passport.');

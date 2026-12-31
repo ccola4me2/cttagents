@@ -1101,8 +1101,8 @@ function drawDetail() {
       ${b.group_id && !g0 ? `<option value="${esc(b.group_id)}" selected>Its current group</option>` : ''}
       ${groupChoices.map((g) => `<option value="${esc(g.id)}"${g.id === b.group_id ? ' selected' : ''}>${
         esc([g.number || g.code, g.name].filter(Boolean).join(' / '))}${g.mine ? '' : esc(` (${g.advisor}'s group)`)}${
-        g.departs ? esc(` - sails ${dateFmt(g.departs)}`) : ''}</option>`).join('')}</select>
-      <p class="field-hint">${g0 ? `In ${esc(g0.name)}, and counted in its cabins.` : 'Pick one to count this reservation in its cabins, or type a group number below.'}</p></div>`,
+        g.departs ? esc(` - ${g.type === 'lodging' ? 'arrives' : 'sails'} ${dateFmt(g.departs)}`) : ''}</option>`).join('')}</select>
+      <p class="field-hint">${g0 ? `In ${esc(g0.name)}, and counted in its ${g0.type === 'lodging' ? 'rooms' : 'cabins'}.` : 'Pick one to count this reservation in the group, or type a group number below.'}</p></div>`,
     // A group the agency does not run itself, such as a TLN group.
     row(text('groupLabel', 'Group name', b.group_label),
         text('groupNumber', 'Group number', b.group_number)),

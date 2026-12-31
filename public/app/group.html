@@ -19,7 +19,7 @@
         <p class="sub" id="sub">A vendor is holding cabins for you. This is where you track them.</p>
       </div>
       <div class="toolbar" style="margin:0;" id="actions">
-        <a class="btn btn-primary" id="sheet-link" href="#" hidden>Cabin sheet</a>
+        <a class="btn btn-primary" id="sheet-link" href="#" hidden data-units>Cabin sheet</a>
         <button class="btn btn-ghost" type="button" id="repeat-btn" hidden>Repeat this group</button>
       </div>
     </header>
@@ -28,13 +28,13 @@
       <div class="notice notice-ok" id="saved-note" role="status" hidden>Group saved.</div>
       <section id="stats" class="stat-grid" hidden></section>
 
-      <div class="notice notice-ok" id="repeat-note" role="status" hidden>This is a copy of an earlier
+      <div class="notice notice-ok" id="repeat-note" data-units role="status" hidden>This is a copy of an earlier
         group. The wording, picture, itinerary, questions, terms and cabin types came across.
         Prices, cabin counts and the supplier's dates are blank, and the sign-up page is off.
         Fill those in from the new proposal, read the wording for last year's dates, then turn
         the page on.</div>
 
-      <section class="card" id="repeat-card" hidden style="margin-top:1.5rem;">
+      <section class="card" id="repeat-card" data-units hidden style="margin-top:1.5rem;">
         <div class="card-head"><h2>Repeat this group</h2></div>
         <div class="card-pad">
           <p class="field-hint" style="margin-top:0;">Makes a new group for the next sailing from this
@@ -161,8 +161,8 @@
                 <div class="field-row">
                   <div class="field"><label for="optionDate">Option date</label>
                     <input id="optionDate" name="optionDate" type="date">
-                    <p class="field-hint">Unsold cabins go back to the vendor on this day.</p></div>
-                  <div class="field"><label for="cabinsHeld">Cabins held</label>
+                    <p class="field-hint" data-units>Unsold cabins go back to the vendor on this day.</p></div>
+                  <div class="field"><label for="cabinsHeld" data-units>Cabins held</label>
                     <input id="cabinsHeld" name="cabinsHeld" type="number" min="0" max="9999"
                       value="0"></div>
                 </div>
@@ -203,7 +203,7 @@
                       placeholder="0"></div>
                   <div class="field"><label for="proposalExpires">Proposal expires</label>
                     <input id="proposalExpires" name="proposalExpires" type="date">
-                    <p class="field-hint">The terms and pricing lapse on this date, which is
+                    <p class="field-hint" data-units>The terms and pricing lapse on this date, which is
                       usually well before the cabins do.</p></div>
                 </div>
                 <p class="label" style="margin:1.4rem 0 .5rem;">Dates the travellers are held
@@ -220,7 +220,7 @@
                   <div class="field"><label for="depositPerGuest">Standard deposit, per guest</label>
                     <input id="depositPerGuest" name="depositPerGuest" class="money"
                       inputmode="decimal" placeholder="0.00">
-                    <p class="field-hint">What the supplier wants down per person to hold a stateroom. Without an
+                    <p class="field-hint" data-units>What the supplier wants down per person to hold a stateroom. Without an
                       amount a booking made from this group has nothing to chase before the
                       balance falls due.</p></div>
                   <div class="field"><label for="suiteDepositPerGuest">Suite deposit, per guest</label>
@@ -283,7 +283,7 @@
 
           <section class="card" id="ask-card" hidden style="margin-top:1.5rem;">
             <div class="card-head"><h2>Sign-up questions and payments</h2></div>
-            <div class="card-pad">
+            <div class="card-pad" data-units>
               <p class="field-hint" style="margin-top:0;">For a group that needs more than the usual form. Leave it all empty for the usual one.</p>
               <div class="field"><label style="display:flex;gap:.5rem;font-weight:400;"><input type="checkbox" id="su-address"> Ask for a mailing address</label>
                 <label style="display:flex;gap:.5rem;font-weight:400;"><input type="checkbox" id="su-service"> Ask if a guest is military or law enforcement</label>
@@ -293,13 +293,13 @@
               <div class="field"><label for="su-insurance">Trip insurance price per person</label>
                 <input id="su-insurance" inputmode="decimal" placeholder="140.00">
                 <p class="field-hint">When set, each sign-up has to add it or waive it.</p></div>
-              <div class="field"><label for="su-note">Note under the rooms and on the form</label>
+              <div class="field"><label for="su-note">Note under the cabins and on the form</label>
                 <textarea id="su-note" rows="3" maxlength="1500"></textarea></div>
               <div class="field"><label for="su-thanks">Message after somebody signs up</label>
                 <input id="su-thanks" maxlength="300"></div>
-              <p style="margin:1rem 0 .4rem;font-weight:600;">Payments, when a room has one price</p>
-              <p class="field-hint" style="margin-top:0;">In Rates by hand, leave Price per guest empty, type the room price under Total, and name each stay with its dates, such as 7 Nights, Apr 19 to Apr 26, 2028.</p>
-              <div class="field"><label for="su-deposit">Deposit per room, due at booking</label><input id="su-deposit" inputmode="decimal" placeholder="400.00"></div>
+              <p style="margin:1rem 0 .4rem;font-weight:600;">Payments, when a cabin has one price</p>
+              <p class="field-hint" style="margin-top:0;">In Rates by hand, leave Price per guest empty, type the cabin price under Total, and name each stay with its dates, such as 7 Nights, Apr 19 to Apr 26, 2028.</p>
+              <div class="field"><label for="su-deposit">Deposit per cabin, due at booking</label><input id="su-deposit" inputmode="decimal" placeholder="400.00"></div>
               <div class="field"><label for="su-mid">Second payment due</label><input id="su-mid" type="date"></div>
               <div class="field"><label for="su-pct">Percent paid by then</label><input id="su-pct" inputmode="numeric" placeholder="50"></div>
               <div class="field"><label for="su-final">Final balance due</label><input id="su-final" type="date"></div>
@@ -341,7 +341,7 @@
                   <p class="field-hint" id="reg-link-hint">Gives the group a public link people can
                     sign up on, so who is interested is a list rather than a pile of replies.</p>
                 </div>
-                <div class="field"><label for="registrationBlurb">What that page should say</label>
+                <div class="field" data-units><label for="registrationBlurb">What that page should say</label>
                   <textarea id="registrationBlurb" name="registrationBlurb" maxlength="1500"
                     rows="6"
                     placeholder="Seven nights out of Miami in March. Put your name down and we will send the cabin options."></textarea>
@@ -381,7 +381,7 @@
                   </div>
                   <p class="field-hint" id="file-note">PDF only, up to 10 MB each and six to a group. They show as
                     download buttons on the group's page.</p></div>
-                <div class="field"><label for="amenities">Amenities and onboard credit</label>
+                <div class="field" data-units><label for="amenities">Amenities and onboard credit</label>
                   <textarea id="amenities" name="amenities" rows="4" maxlength="2400"
                     placeholder="Onboard credit | $100 per cabin | Spend it on anything onboard"></textarea>
                   <p class="field-hint">One per line: what it is, what it is worth, and a note, with a bar
@@ -401,10 +401,10 @@
                     placeholder="Group cocktail party"></textarea>
                   <p class="field-hint">One per line. A plain checklist further down the page, for the smaller
                     things.</p></div>
-                <div class="field"><label for="excursionsUrl">Shore excursions link</label>
+                <div class="field"><label for="excursionsUrl" data-units>Shore excursions link</label>
                   <input id="excursionsUrl" name="excursionsUrl" type="url" maxlength="500"
                     placeholder="https://">
-                  <p class="field-hint">Your own booking site, or the cruise line's page for this sailing. It
+                  <p class="field-hint" data-units>Your own booking site, or the cruise line's page for this sailing. It
                     shows under the itinerary as a Browse shore excursions button. Starts with https://.</p></div>
                 <div class="field"><label for="itinerary">Itinerary</label>
                   <textarea id="itinerary" name="itinerary" rows="6" maxlength="4000"
@@ -435,6 +435,7 @@
 import { api, mountShell, esc, money, dateFmt, daysUntil, showError, onSubmit }
   from '/js/app.js';
 import { mountSupplierPicker } from '/js/supplier-picker.js';
+import { u, unitsFor } from '/js/unit.js';
 const me = await mountShell();
 const ME = me.id;
 const IS_OWNER = me.role === 'admin';
@@ -545,25 +546,37 @@ function drawRates(rates) {
   };
   const sum = rates.reduce((a, r) => ({ cabins: a.cabins + (Number(r.cabins) || 0), guests: a.guests + (Number(r.guests) || 0), total: a.total + totalOf(r) }),
     { cabins: 0, guests: 0, total: 0 });
+  // Priced by the room for the whole stay: one figure a row, and nothing per guest to show.
+  if (rates.every((r) => !get(r, 'per_guest_cents', 'perGuestCents') && totalOf(r))) {
+    host.innerHTML = `<p class="label" style="margin:1.2rem 0 .5rem;">${u('Prices by the cabin')}</p>
+      <div class="rates-wrap"><table class="rates-grid">
+        <thead><tr><th>${u('Cabin type')}</th><th class="num">Guests</th><th class="num">${u('Price per cabin')}</th></tr></thead>
+        <tbody>${rates.map((r) => `<tr>
+          <td class="room">${esc(r.room_type || r.roomType || '')}${r.occupancy ? `<span class="muted">${esc(r.occupancy)}</span>` : ''}</td>
+          <td class="num" data-label="Guests">${r.guests || 0}</td>
+          <td class="num total" data-label="${u('Price per cabin')}">${cash(totalOf(r))}</td></tr>`).join('')}</tbody>
+      </table></div>`;
+    return;
+  }
   host.innerHTML = `<p class="label" style="margin:1.2rem 0 .5rem;">Rates the vendor quoted</p>
     <div class="rates-wrap"><table class="rates-grid">
-      <thead><tr><th>Room type</th><th class="num">Cabins</th><th class="num">Guests</th><th class="num">Price</th><th class="num">Tax</th><th class="num">Per cabin</th><th class="num">Total, all cabins</th></tr></thead>
+      <thead><tr><th>${u('Cabin type')}</th><th class="num">${u('Cabins')}</th><th class="num">Guests</th><th class="num">Price</th><th class="num">Tax</th><th class="num">${u('Per cabin')}</th><th class="num">${u('Total, all cabins')}</th></tr></thead>
       <tbody>${rates.map((r) => `<tr>
         <td class="room">${esc(r.room_type || r.roomType || '')}${
           (r.occupancy) ? `<span class="muted">${esc(r.occupancy)}</span>` : ''}</td>
-        <td class="num" data-label="Cabins">${r.cabins || 0}</td><td class="num" data-label="Guests">${r.guests || 0}</td>
+        <td class="num" data-label="${u('Cabins')}">${r.cabins || 0}</td><td class="num" data-label="Guests">${r.guests || 0}</td>
         <td class="num perguest${extraGuestsOf(r).length ? ' has-extra' : ''}" data-label="Price">${perGuest(r)}</td>
         <td class="num" data-label="Tax">${cash(get(r, 'taxes_cents', 'taxesCents'))}</td>
-        <td class="num" data-label="Per cabin"><strong>${perCabin(r)}</strong></td>
-        <td class="num total" data-label="Total, all cabins">${cash(totalOf(r))}${
+        <td class="num" data-label="${u('Per cabin')}"><strong>${perCabin(r)}</strong></td>
+        <td class="num total" data-label="${u('Total, all cabins')}">${cash(totalOf(r))}${
           r.reconciles === false
             ? '<span class="muted" style="color:#b3382a;display:block;">does not add up</span>' : ''}</td></tr>`).join('')}</tbody>
       <tfoot><tr><td class="room"><strong>Whole group</strong></td>
-        <td class="num" data-label="Cabins"><strong>${sum.cabins}</strong></td><td class="num" data-label="Guests"><strong>${sum.guests}</strong></td>
+        <td class="num" data-label="${u('Cabins')}"><strong>${sum.cabins}</strong></td><td class="num" data-label="Guests"><strong>${sum.guests}</strong></td>
         <td></td><td></td><td></td>
-        <td class="num total" data-label="Total, all cabins"><strong>${cash(sum.total)}</strong></td></tr></tfoot>
+        <td class="num total" data-label="${u('Total, all cabins')}"><strong>${cash(sum.total)}</strong></td></tr></tfoot>
     </table></div>
-    <p class="field-hint" style="margin:.4rem 0 0;">Per cabin is what one cabin on that row costs, tax included. Gratuities and any other add-ons on the proposal are not in these figures.</p>`;
+    <p class="field-hint" style="margin:.4rem 0 0;">${u('Per cabin is what one cabin on that row costs, tax included. Gratuities and any other add-ons on the proposal are not in these figures.')}</p>`;
 }
 
 /**
@@ -744,7 +757,7 @@ if (quoteFile) quoteFile.addEventListener('change', async () => {
           f.suiteDepositPerGuest ? `suite deposit $${f.suiteDepositPerGuest} per guest` : '',
           f.depositDue ? `deposit due ${showDay(f.depositDue)}` : '',
           f.finalPaymentDue ? `final payment due ${showDay(f.finalPaymentDue)}` : ''].filter(Boolean).join(', ')}.` : '';
-      ok.textContent = `${d.rates.length} cabin type${d.rates.length === 1 ? '' : 's'} read.${depLine} Look them over below, then press the save button. Nothing on this group has changed yet.`;
+      ok.textContent = `${d.rates.length} ${u('cabin type')}${d.rates.length === 1 ? '' : 's'} read.${depLine} Look them over below, then press the save button. Nothing on this group has changed yet.`;
       return;
     }
     forgetLastRead();
@@ -878,7 +891,7 @@ function rateRowFrom(r) {
 function rateHint(r) {
   const should = rateTotal(r);
   if (!r.totalCents && !should) return '';
-  if (!r.perGuestCents && r.totalCents) return '<span class="muted">one price for the room</span>';
+  if (!r.perGuestCents && r.totalCents) return `<span class="muted">${u('one price for the cabin')}</span>`;
   return should === r.totalCents ? '<span class="muted">adds up</span>'
     : `<span style="color:#b3382a;">the figures add up to ${money(should)}</span>`;
 }
@@ -894,7 +907,7 @@ function drawRatesEditor() {
   if (!editingRates) {
     const have = (lastRates || []).length;
     rEditBody.innerHTML = `<p class="field-hint" style="margin:0 0 .8rem;">${have
-      ? 'Correct a price, add a cabin type or take one away. The total works itself out from the figures unless you type one.'
+      ? u('Correct a price, add a cabin type or take one away. The total works itself out from the figures unless you type one.')
       : 'This group has no rates yet. Type them in here, or read them from the vendor\'s proposal above.'}</p>
       <button class="btn btn-secondary btn-sm" type="button" data-act="start">${have ? 'Edit the rates' : 'Add the rates by hand'}</button>`;
     return;
@@ -903,23 +916,23 @@ function drawRatesEditor() {
   const cash = (c) => esc(toDollarsOf(c));
   rEditBody.innerHTML = `<div class="notice notice-error" id="rates-edit-bad" hidden></div>
     <div class="rates-wrap"><table class="rates-grid">
-      <thead><tr><th>Room type</th><th>Occupancy</th><th class="num">Cabins</th><th class="num">Guests</th><th class="num">Price per guest</th>
+      <thead><tr><th>${u('Cabin type')}</th><th>Occupancy</th><th class="num">${u('Cabins')}</th><th class="num">Guests</th><th class="num">Price per guest</th>
         <th class="num">Extra adult</th><th class="num">Extra child</th><th class="num">Tax per guest</th><th class="num">Total</th><th></th></tr></thead>
       <tbody>${editingRates.map((r, i) => `<tr>
-        <td><input data-i="${i}" data-f="roomType" value="${esc(r.roomType)}" style="min-width:10rem;" aria-label="Room type for cabin type ${i + 1}"></td>
-        <td><input data-i="${i}" data-f="occupancy" value="${esc(r.occupancy)}" style="width:8rem;" aria-label="Occupancy for cabin type ${i + 1}"></td>
-        <td><input data-i="${i}" data-f="cabins" value="${esc(String(r.cabins || ''))}" inputmode="numeric" ${num} aria-label="Cabins for cabin type ${i + 1}"></td>
-        <td><input data-i="${i}" data-f="guests" value="${esc(String(r.guests || ''))}" inputmode="numeric" ${num} aria-label="Guests for cabin type ${i + 1}"></td>
-        <td><input data-i="${i}" data-f="perGuestCents" value="${cash(r.perGuestCents)}" inputmode="decimal" ${num} aria-label="Price per guest for cabin type ${i + 1}"></td>
-        <td><input data-i="${i}" data-f="extraAdultCents" value="${cash(r.extraAdultCents)}" inputmode="decimal" ${num} aria-label="Extra adult price for cabin type ${i + 1}"></td>
-        <td><input data-i="${i}" data-f="extraChildCents" value="${cash(r.extraChildCents)}" inputmode="decimal" ${num} aria-label="Extra child price for cabin type ${i + 1}"></td>
-        <td><input data-i="${i}" data-f="taxesCents" value="${cash(r.taxesCents)}" inputmode="decimal" ${num} aria-label="Tax per guest for cabin type ${i + 1}"></td>
-        <td><input data-i="${i}" data-f="totalCents" value="${cash(r.totalCents)}" inputmode="decimal" ${num} aria-label="Total for cabin type ${i + 1}">
+        <td><input data-i="${i}" data-f="roomType" value="${esc(r.roomType)}" style="min-width:10rem;" aria-label="Room type for ${u('cabin type')} ${i + 1}"></td>
+        <td><input data-i="${i}" data-f="occupancy" value="${esc(r.occupancy)}" style="width:8rem;" aria-label="Occupancy for ${u('cabin type')} ${i + 1}"></td>
+        <td><input data-i="${i}" data-f="cabins" value="${esc(String(r.cabins || ''))}" inputmode="numeric" ${num} aria-label="Cabins for ${u('cabin type')} ${i + 1}"></td>
+        <td><input data-i="${i}" data-f="guests" value="${esc(String(r.guests || ''))}" inputmode="numeric" ${num} aria-label="Guests for ${u('cabin type')} ${i + 1}"></td>
+        <td><input data-i="${i}" data-f="perGuestCents" value="${cash(r.perGuestCents)}" inputmode="decimal" ${num} aria-label="Price per guest for ${u('cabin type')} ${i + 1}"></td>
+        <td><input data-i="${i}" data-f="extraAdultCents" value="${cash(r.extraAdultCents)}" inputmode="decimal" ${num} aria-label="Extra adult price for ${u('cabin type')} ${i + 1}"></td>
+        <td><input data-i="${i}" data-f="extraChildCents" value="${cash(r.extraChildCents)}" inputmode="decimal" ${num} aria-label="Extra child price for ${u('cabin type')} ${i + 1}"></td>
+        <td><input data-i="${i}" data-f="taxesCents" value="${cash(r.taxesCents)}" inputmode="decimal" ${num} aria-label="Tax per guest for ${u('cabin type')} ${i + 1}"></td>
+        <td><input data-i="${i}" data-f="totalCents" value="${cash(r.totalCents)}" inputmode="decimal" ${num} aria-label="Total for ${u('cabin type')} ${i + 1}">
           <div data-hint="${i}" style="font-size:.75rem;">${rateHint(r)}</div></td>
         <td><button class="btn btn-ghost btn-sm" type="button" data-act="remove" data-i="${i}">Remove</button></td></tr>`).join('')}</tbody>
     </table></div>
     <div class="toolbar" style="margin:.8rem 0 0;">
-      <button class="btn btn-ghost btn-sm" type="button" data-act="add">Add a cabin type</button>
+      <button class="btn btn-ghost btn-sm" type="button" data-act="add">${u('Add a cabin type')}</button>
       <span style="flex:1;"></span>
       <button class="btn btn-ghost btn-sm" type="button" data-act="cancel">Cancel</button>
       <button class="btn btn-primary btn-sm" type="button" data-act="save">Save the rates</button>
@@ -964,7 +977,7 @@ rEditBody.addEventListener('click', async (e) => {
   } else if (act === 'save') {
     const bad = document.getElementById('rates-edit-bad');
     const rows = editingRates.filter((r) => r.roomType.trim());
-    if (!rows.length) { bad.hidden = false; bad.textContent = 'Give at least one cabin type a name.'; return; }
+    if (!rows.length) { bad.hidden = false; bad.textContent = u('Give at least one cabin type a name.'); return; }
     btn.disabled = true;
     try {
       await api(`/api/groups/${encodeURIComponent(groupId)}/rates`, { method: 'PUT', body: { rates: rows.map((r) => ({
@@ -1018,12 +1031,14 @@ function drawOnPage() {
     ${row('Line under the title', 'headline', g.headline ? esc(g.headline) : '')}
     ${row('What you pay and when', 'depositPerGuest', dates.length
       ? dates.map((d) => `<div>${esc(d)}</div>`).join('') : '', 'No deposit amount or dates set.')}
-    ${row('Cabins and prices', '', rates.length
+    ${row(u('Cabins and prices'), '', rates.length
       ? `<ul style="margin:0;padding-left:1.1rem;">${rates.map((r) => {
         const per = (r.per_guest_cents ?? r.perGuestCents ?? 0) + (r.taxes_cents ?? r.taxesCents ?? 0);
-        return `<li>${esc(r.room_type || r.roomType)}: ${per ? `${money(per)} per guest, taxes and fees included` : 'price to come'}</li>`;
-      }).join('')}</ul>` : '', 'No cabin types yet.')}
-    ${row('Amenities and onboard credit', 'amenities', items(g.amenities_json))}
+        const whole = (r.per_guest_cents ?? r.perGuestCents) ? 0 : (r.total_cents ?? r.totalCents ?? 0);
+        const price = whole ? `${money(whole)} ${u('per cabin')}` : per ? `${money(per)} per guest, taxes and fees included` : 'price to come';
+        return `<li>${esc(r.room_type || r.roomType)}: ${price}</li>`;
+      }).join('')}</ul>` : '', u('No cabin types yet.'))}
+    ${row(u('Amenities and onboard credit'), 'amenities', items(g.amenities_json))}
     ${row('Drink packages', 'drinks', items(g.drinks_json))}
     ${row('Enhancements and add-ons', 'enhancements', items(g.enhancements_json))}
     ${row('Also included', 'perks', perks.length
@@ -1031,7 +1046,7 @@ function drawOnPage() {
     ${row('Itinerary', 'itinerary', days.length
       ? `<ul style="margin:0;padding-left:1.1rem;">${days.map((d) => `<li>${d.day ? `<strong>${esc(d.day)}</strong> ` : ''}${
         esc(d.port || '')}${d.note ? ` <span class="muted">${esc(d.note)}</span>` : ''}</li>`).join('')}</ul>` : '')}
-    ${row('Shore excursions link', 'excursionsUrl', g.excursions_url
+    ${row(u('Shore excursions link'), 'excursionsUrl', g.excursions_url
       ? `<a href="${esc(g.excursions_url)}" target="_blank" rel="noopener">${esc(g.excursions_url)}</a>` : '')}
     ${row('Photos', 'photo-files', (lastPhotos || []).length ? `${lastPhotos.length} photo${lastPhotos.length === 1 ? '' : 's'}` : '')}
     ${row('Downloads', 'file-title', (lastFiles || []).length
@@ -1316,7 +1331,7 @@ function renderHeader(g) {
   document.getElementById('title').textContent = g.name;
   document.getElementById('sub').textContent = [
     g.vendor, g.product_name,
-    g.depart_date ? `sails ${short(g.depart_date)}` : '',
+    g.depart_date ? `${u('sails ')}${short(g.depart_date)}` : '',
     g.group_code ? `group ${g.group_code}` : '',
   ].filter(Boolean).join(' · ') || 'No details yet.';
 
@@ -1326,10 +1341,10 @@ function renderHeader(g) {
   const stats = document.getElementById('stats');
   stats.hidden = false;
   stats.innerHTML = `
-    <div class="stat"><p class="label">Cabins held</p><p class="value">${held}</p>
+    <div class="stat"><p class="label">${u('Cabins held')}</p><p class="value">${held}</p>
       <p class="meta">What the vendor is holding</p></div>
     <div class="stat"><p class="label">Sold</p><p class="value">${sold}</p>
-      <p class="meta">${me.desk ? 'Cabins on the cabin sheet' : 'Reservations in the block'}</p></div>
+      <p class="meta">${me.desk ? u('Cabins on the cabin sheet') : 'Reservations in the block'}</p></div>
     <div class="stat"><p class="label">Still to sell</p>
       <p class="value">${Math.max(0, held - sold)}</p>
       <p class="meta">Before the option date</p></div>
@@ -1691,7 +1706,7 @@ function partyCard(r) {
       ? ' <a class="btn btn-ghost btn-sm" href="' + esc(askToSignUp(r)) + '">Email them the sign-up form</a>' : '';
     enquiryNote = '<div class="muted" style="margin:.6rem 0 0;white-space:normal;"><b>Enquiry only.</b> They used the short '
       + '&ldquo;ask a question&rdquo; form, which takes just a name, email, mobile and how many are coming'
-      + esc(size) + '. No names, birthdays, passports or cabin yet, so ask them to fill in the sign-up form.' + ask + '</div>';
+      + esc(size) + u('. No names, birthdays, passports or cabin yet, so ask them to fill in the sign-up form.') + ask + '</div>';
   }
   const wants = extras.tags.map((t) => '<span class="pill pill-good">Wants ' + esc(t) + '</span>').join(' ');
   const otherNotes = extras.rest.join('\n');
@@ -2059,7 +2074,7 @@ function renderBookings(rows) {
   document.getElementById('add-res').hidden = !canEdit || !groupId;
 
   if (!rows.length) {
-    host.innerHTML = `<div class="empty"><h3>No cabins sold yet</h3>
+    host.innerHTML = `<div class="empty"><h3>${u('No cabins sold yet')}</h3>
       <p>Press Add reservations to put the ones you have already made on this group.</p></div>`;
     return;
   }
@@ -2082,6 +2097,7 @@ async function load() {
   try {
     const d = await api(`/api/groups/${encodeURIComponent(groupId)}`);
     group = d.group;
+    unitsFor(group.group_type);
     isMine = group.user_id === ME;
     // On the desk every member works every group: its details, rates and sign-up page as well as its cabin sheet. Elsewhere an owner
     // reads an advisor's group and does not change it.
@@ -2092,7 +2108,7 @@ async function load() {
       const card = document.getElementById('quote-card');
       card.hidden = false;
       card.querySelector('h2').textContent = "Fill in the rates from the vendor's proposal";
-      card.querySelector('.field-hint').innerHTML = "Upload the cruise line's group proposal (a PDF) and its cabin rates are read in for you to check. <strong>Only the rates</strong> are taken: the dates, the details and the sign-up page on this group stay exactly as they are. <strong>Margaritaville at Sea</strong> proposals are read in full.";
+      card.querySelector('.field-hint').innerHTML = u("Upload the cruise line's group proposal (a PDF) and its cabin rates are read in for you to check. <strong>Only the rates</strong> are taken: the dates, the details and the sign-up page on this group stay exactly as they are. <strong>Margaritaville at Sea</strong> proposals are read in full.");
     }
     // Whatever the proposal quoted, if a proposal was ever read. Cleared on
     // load so a group saved without one does not inherit the last group's
@@ -2136,7 +2152,7 @@ async function load() {
       [...form.elements, ...regForm.elements].forEach((el) => { el.disabled = true; });
       // The label replaces the buttons, so on the desk the Cabin sheet button is written in beside it: every member works every sheet.
       document.getElementById('actions').innerHTML =
-        `${me.desk ? `<a class="btn btn-primary" id="sheet-link" href="/app/group-sheet?id=${encodeURIComponent(group.id)}">Cabin sheet</a> ` : ''}`
+        `${me.desk ? `<a class="btn btn-primary" id="sheet-link" href="/app/group-sheet?id=${encodeURIComponent(group.id)}">${u('Cabin sheet')}</a> ` : ''}`
         + `<span class="badge badge-navy">${esc(group.advisor_name || 'Another advisor')}'s group</span>`;
     }
   } catch (err) { showError(document.getElementById('err'), err); }
@@ -2170,7 +2186,7 @@ async function drawSelling(g, others) {
   document.getElementById('sell-others').innerHTML = (others || []).length
     ? `<p class="label" style="margin:1rem 0 .4rem;">Other advisors' guests in this group</p>
       <ul style="margin:0;padding-left:1.1rem;">${others.map((o) => `<li>${esc(o.client_name)}${
-        o.cabin ? ` <span class="muted">cabin ${esc(o.cabin)}</span>` : ''} <span class="muted">${esc(o.advisor)}</span></li>`).join('')}</ul>` : '';
+        o.cabin ? ` <span class="muted">${u('cabin')} ${esc(o.cabin)}</span>` : ''} <span class="muted">${esc(o.advisor)}</span></li>`).join('')}</ul>` : '';
 
   const reqBox = document.getElementById('sell-requests');
   reqBox.innerHTML = '';
@@ -2315,6 +2331,10 @@ async function save(values, toTop = true) {
   });
 
   form.elements.groupType.addEventListener('change', () => picker.refresh());
+  form.elements.groupType.addEventListener('change', (e) => {
+    unitsFor(e.target.value);
+    if (!groupId) document.getElementById('sub').textContent = u('A vendor is holding cabins for you. This is where you track them.');
+  });
 })();
 
 onSubmit(form, (values) => save(values));

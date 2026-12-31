@@ -81,7 +81,7 @@ export async function handleBookableGroups(request, env) {
   const admin = user.role === 'admin' ? 1 : 0;
 
   const { results } = await env.DB.prepare(
-    `SELECT g.id, g.user_id, g.name, g.vendor, g.group_code, g.group_number, g.depart_date, g.status, g.selling,
+    `SELECT g.id, g.user_id, g.name, g.vendor, g.group_code, g.group_number, g.group_type, g.depart_date, g.status, g.selling,
             g.advisor_notes, g.outside_advisor_pct, g.cabins_held,
             (SELECT COUNT(*) FROM bookings b WHERE b.group_id = g.id
                AND b.status IN ('quoted','booked','travelled')) AS cabins_sold,
@@ -100,6 +100,7 @@ export async function handleBookableGroups(request, env) {
     return {
       id: g.id, name: g.name, vendor: g.vendor || '', code: g.group_code || '', number: g.group_number || '',
       departs: g.depart_date || '',
+      type: g.group_type || 'cruise',
       advisor: g.advisor_name, mine, selling: g.selling, may,
       access: mine ? 'own' : (g.selling === 'open' ? 'open' : (g.access || 'none')),
       // What the advisor needs to sell it. Never prices or anybody else's clients.

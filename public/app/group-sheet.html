@@ -38,7 +38,7 @@
         <button class="btn btn-ghost btn-sm" id="paste-open" type="button">Paste from a spreadsheet</button>
         <input type="file" id="conf-file" accept="application/pdf,.pdf" hidden>
         <button class="btn btn-primary btn-sm" id="conf-open" type="button">Upload an agent confirmation</button>
-        <button class="btn btn-primary btn-sm" id="add" type="button">Add a cabin</button>
+        <button class="btn btn-primary btn-sm" id="add" type="button" data-units>Add a cabin</button>
       </div>
     </header>
     <div class="content">
@@ -51,7 +51,7 @@
       <section id="stats" class="stat-grid"></section>
 
       <section class="card" style="margin-top:1.25rem;" id="types-card" hidden>
-        <div class="card-head"><h2>Cabins by type</h2><span class="muted">What the group holds, what is booked, what is left</span></div>
+        <div class="card-head" data-units><h2>Cabins by type</h2><span class="muted">What the group holds, what is booked, what is left</span></div>
         <div id="types"></div>
       </section>
 
@@ -67,13 +67,13 @@
       </section>
 
       <section class="card" style="margin-top:1.25rem;" id="ctt-card" hidden>
-        <div class="card-head"><h2>Your CTT reservations that sail the same day</h2>
+        <div class="card-head" data-units><h2>Your CTT reservations that sail the same day</h2>
           <span class="muted">No group number on them, so they were not added by themselves</span></div>
         <div id="ctt"></div>
       </section>
 
       <section class="card" style="margin-top:1.25rem;">
-        <div class="card-head"><h2>The cabins</h2>
+        <div class="card-head" data-units><h2>The cabins</h2>
           <span class="muted" id="saved"></span></div>
         <div id="sheet"><p class="spinner">Loading...</p></div>
       </section>
@@ -87,7 +87,7 @@
       <button class="btn btn-ghost btn-sm" type="button" id="paste-cancel">Close</button></div>
     <div class="card-pad">
       <div class="notice notice-error" id="paste-err" hidden></div>
-      <p class="field-hint" style="margin-top:0;">Copy the rows out of a spreadsheet and paste them here, one cabin to a line.
+      <p class="field-hint" style="margin-top:0;" data-units>Copy the rows out of a spreadsheet and paste them here, one cabin to a line.
         If the first line has headings (Cabin, Category, Guests, Guest names, Booked by, Booking number, Status, TC, Notes) they
         are read for what each column is. Without headings the columns are taken in that order. They are added to
         what is already on the sheet.</p>
@@ -100,6 +100,7 @@
 
 <script type="module">
 import { api, mountShell, esc, dateFmt, showError } from '/js/app.js';
+import { u, unitsFor } from '/js/unit.js';
 await mountShell();
 
 const groupId = new URLSearchParams(location.search).get('id');
@@ -126,21 +127,21 @@ function drawSummary() {
       <p class="meta">${s.toNextTc} more guest${s.toNextTc === 1 ? '' : 's'} for the next. One for every ${s.perTc} guests,
         to ${esc(data.group.owner || 'the owner')}</p></div>
     <div class="stat"><p class="label">Guests</p><p class="value">${s.guests}</p>
-      <p class="meta">${s.paidGuests} paid in full${s.cancelled ? `, ${s.cancelled} cancelled cabin${s.cancelled === 1 ? '' : 's'} not counted` : ''}</p></div>
-    <div class="stat"><p class="label">Cabins available</p><p class="value">${a.held ? a.available : '-'}</p>
+      <p class="meta">${s.paidGuests} paid in full${s.cancelled ? `, ${s.cancelled} ${u('cancelled cabin')}${s.cancelled === 1 ? '' : 's'} not counted` : ''}</p></div>
+    <div class="stat"><p class="label">${u('Cabins available')}</p><p class="value">${a.held ? a.available : '-'}</p>
       <p class="meta">${a.held
         ? `${a.booked} booked of ${a.held} in the group${a.over ? `, ${a.over} over what is held` : ''}`
         : `${s.cabins} booked. Say how many the group holds, on the group, to see how many are left`}.
         ${s.minimumMet ? `The minimum of ${s.minimum} is met` : `${s.minimum - s.cabins} more for the minimum of ${s.minimum}`}</p></div>
     <div class="stat"><p class="label">Paid in full</p><p class="value">${s.paidCabins}</p>
-      <p class="meta">of ${s.cabins} cabin${s.cabins === 1 ? '' : 's'}</p></div>${s.totalCents ? `
+      <p class="meta">of ${s.cabins} ${u('cabin')}${s.cabins === 1 ? '' : 's'}</p></div>${s.totalCents ? `
     <div class="stat"><p class="label">Paid so far</p><p class="value">${dollars(s.paidCents)}</p>
       <p class="meta">of ${dollars(s.totalCents)}, ${dollars(s.balanceCents)} still to come</p></div>` : ''}`;
 
   const types = a.types || [];
   document.getElementById('types-card').hidden = !types.length;
   document.getElementById('types').innerHTML = types.length
-    ? `<div class="table-wrap"><table><thead><tr><th>Cabin type</th><th class="num">In the group</th><th class="num">Booked</th><th class="num">Available</th></tr></thead>
+    ? `<div class="table-wrap"><table><thead><tr><th>${u('Cabin type')}</th><th class="num">In the group</th><th class="num">Booked</th><th class="num">Available</th></tr></thead>
       <tbody>${types.map((t) => `<tr><td>${esc(t.name)}</td><td class="num">${t.held}</td><td class="num">${t.booked}</td>
         <td class="num"><strong${t.held && !t.available ? ' style="color:#b3382a;"' : ''}>${t.available}</strong></td></tr>`).join('')}
         ${a.unmatched ? `<tr><td class="muted">Booked, not matched to a type above</td><td class="num"></td><td class="num">${a.unmatched}</td><td class="num"></td></tr>` : ''}
@@ -149,7 +150,7 @@ function drawSummary() {
   const names = Object.keys(s.byBooker);
   document.getElementById('booker-card').hidden = !names.length;
   document.getElementById('bookers').innerHTML = names.length
-    ? `<div class="table-wrap"><table><thead><tr><th>Booked by</th><th class="num">Cabins</th><th class="num">Guests</th></tr></thead>
+    ? `<div class="table-wrap"><table><thead><tr><th>Booked by</th><th class="num">${u('Cabins')}</th><th class="num">Guests</th></tr></thead>
       <tbody>${names.map((n) => `<tr><td>${esc(n)}</td><td class="num">${s.byBooker[n].cabins}</td>
         <td class="num">${s.byBooker[n].guests}</td></tr>`).join('')}</tbody></table></div>` : '';
 }
@@ -158,7 +159,7 @@ function drawSignups() {
   const list = data.signups || [];
   document.getElementById('signup-card').hidden = !list.length;
   document.getElementById('signups').innerHTML = list.length
-    ? `<div class="table-wrap"><table><thead><tr><th>Name</th><th>Party</th><th>Cabin type</th><th></th></tr></thead>
+    ? `<div class="table-wrap"><table><thead><tr><th>Name</th><th>Party</th><th>${u('Cabin type')}</th><th></th></tr></thead>
       <tbody>${list.map((r) => `<tr><td>${esc(r.name)}</td><td>${r.party}</td><td>${esc(r.category)}</td>
         <td class="num"><button class="btn btn-ghost btn-sm" data-signup="${esc(r.id)}">Add to the sheet</button></td></tr>`).join('')}
       </tbody></table></div>` : '';
@@ -176,7 +177,7 @@ function drawCtt() {
   const list = (data.ctt && data.ctt.suggestions) || [];
   document.getElementById('ctt-card').hidden = !list.length;
   document.getElementById('ctt').innerHTML = list.length
-    ? `<div class="table-wrap"><table><thead><tr><th>Client</th><th>Cabin</th><th>Category</th><th>Booking number</th><th class="num">Guests</th><th></th></tr></thead>
+    ? `<div class="table-wrap"><table><thead><tr><th>Client</th><th>${u('Cabin')}</th><th>Category</th><th>Booking number</th><th class="num">Guests</th><th></th></tr></thead>
       <tbody>${list.map((r) => `<tr><td>${esc(r.client)}</td><td>${esc(r.cabin)}</td><td>${esc(r.category)}</td><td>${esc(r.confirmation)}</td>
         <td class="num">${r.guests}</td>
         <td class="num"><button class="btn btn-ghost btn-sm" data-ctt="${esc(r.id)}">Add to the sheet</button></td></tr>`).join('')}
@@ -195,14 +196,14 @@ function drawCtt() {
 function drawSheet() {
   const rows = data.cabins;
   if (!rows.length) {
-    sheet.innerHTML = '<div class="card-pad"><p class="muted">Nothing on the sheet yet. Add a cabin, paste rows from a spreadsheet, or add a sign-up above.</p></div>';
+    sheet.innerHTML = u('<div class="card-pad"><p class="muted">Nothing on the sheet yet. Add a cabin, paste rows from a spreadsheet, or add a sign-up above.</p></div>');
     return;
   }
   sheet.innerHTML = `<div class="table-wrap"><table class="sheet">
-    <thead><tr><th>Cabin</th><th>Category</th><th>Guests</th><th>Guest names</th><th>Booked by</th>
-      <th>Booking number</th><th class="num">Total</th><th class="num">Paid</th><th class="num">Balance</th><th>Status</th><th title="The cabin the tour conductor credit is used in">TC</th><th>Notes</th><th></th></tr></thead>
+    <thead><tr><th>${u('Cabin')}</th><th>Category</th><th>Guests</th><th>Guest names</th><th>Booked by</th>
+      <th>Booking number</th><th class="num">Total</th><th class="num">Paid</th><th class="num">Balance</th><th>Status</th><th title="${u('The cabin the tour conductor credit is used in')}">TC</th><th>Notes</th><th></th></tr></thead>
     <tbody>${rows.map((r) => `<tr data-row="${esc(r.id)}" class="${r.status === 'cancelled' ? 'cancelled' : ''}">
-      <td><input data-field="cabinNo" value="${esc(r.cabinNo)}" maxlength="20" aria-label="Cabin number"${r.linked ? ' disabled' : ''}>${
+      <td><input data-field="cabinNo" value="${esc(r.cabinNo)}" maxlength="20" aria-label="${u('Cabin number')}"${r.linked ? ' disabled' : ''}>${
         r.linked ? `<div class="muted" style="font-size:.7rem;" title="Kept up to date from the reservation. Change it there.">from ${r.source === 'tv' ? 'Trip Vara' : 'CTT'}</div>` : ''}</td>
       <td><input data-field="category" value="${esc(r.category)}" maxlength="60" aria-label="Category"${r.linked ? ' disabled' : ''}></td>
       <td><input data-field="guests" type="number" min="0" max="12" value="${r.guests}" aria-label="Guests"${r.linked ? ' disabled' : ''}></td>
@@ -214,9 +215,9 @@ function drawSheet() {
       <td class="num" data-balance="${esc(r.id)}">${r.totalCents ? dollars(Math.max(0, r.totalCents - r.paidCents)) : ''}</td>
       <td><select data-field="status" aria-label="Status"${r.linked ? ' disabled' : ''}>${data.statuses.map((s) =>
         `<option value="${s}"${s === r.status ? ' selected' : ''}>${STATUS_WORDS[s]}</option>`).join('')}</select></td>
-      <td><input data-field="tc" type="checkbox"${r.tc ? ' checked' : ''} aria-label="TC cabin"></td>
+      <td><input data-field="tc" type="checkbox"${r.tc ? ' checked' : ''} aria-label="${u('TC cabin')}"></td>
       <td class="wide"><input data-field="notes" value="${esc(r.notes)}" maxlength="1000" aria-label="Notes"></td>
-      <td>${r.linked ? '' : `<button class="btn btn-ghost btn-sm" data-tobook="${esc(r.id)}" title="Make this cabin a reservation in your own Trip Vara book, and keep the two in step from then on">To my book</button> `}<button class="btn btn-ghost btn-sm" data-drop="${esc(r.id)}" title="Take this cabin off the sheet">${r.linked ? 'Take off' : 'Remove'}</button></td>
+      <td>${r.linked ? '' : `<button class="btn btn-ghost btn-sm" data-tobook="${esc(r.id)}" title="Make this cabin a reservation in your own Trip Vara book, and keep the two in step from then on">To my book</button> `}<button class="btn btn-ghost btn-sm" data-drop="${esc(r.id)}" title="${u('Take this cabin off the sheet')}">${r.linked ? 'Take off' : 'Remove'}</button></td>
     </tr>`).join('')}</tbody></table></div>
     <datalist id="bookers-list">${data.bookers.map((n) => `<option value="${esc(n)}">`).join('')}</datalist>`;
 
@@ -263,7 +264,7 @@ function drawSheet() {
     });
   });
   sheet.querySelectorAll('[data-drop]').forEach((b) => b.addEventListener('click', async () => {
-    if (!confirm('Take this cabin off the sheet?')) return;
+    if (!confirm(u('Take this cabin off the sheet?'))) return;
     try {
       await api(`/api/groups/${encodeURIComponent(groupId)}/cabins/${encodeURIComponent(b.dataset.drop)}`, { method: 'DELETE' });
       await load();
@@ -277,9 +278,11 @@ async function load() {
     data = await api(`/api/groups/${encodeURIComponent(groupId)}/cabins`);
   } catch (e) { sheet.innerHTML = ''; showError(err, e); return; }
   const g = data.group;
-  document.getElementById('title').textContent = g.name || 'Cabin sheet';
+  unitsFor(g.type);
+  document.title = u(document.title);
+  document.getElementById('title').textContent = g.name || u('Cabin sheet');
   document.getElementById('sub').textContent = [g.ship || g.vendor, g.groupCode ? `Group ${g.groupCode}` : '',
-    g.departDate ? `sails ${dateFmt(g.departDate)}` : '', g.owner ? `owned by ${g.owner}` : '',
+    g.departDate ? `${u('sails ')}${dateFmt(g.departDate)}` : '', g.owner ? `owned by ${g.owner}` : '',
     g.optionDate ? `option ${dateFmt(g.optionDate)}` : '', g.finalPaymentDue ? `final payment ${dateFmt(g.finalPaymentDue)}` : '']
     .filter(Boolean).join(' · ');
   document.getElementById('back').href = `/app/group?id=${encodeURIComponent(groupId)}`;

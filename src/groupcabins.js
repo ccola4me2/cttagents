@@ -95,7 +95,7 @@ async function groupFor(env, user, groupId) {
   if (!owner) return null;
   const group = await env.DB.prepare(
     `SELECT g.id, g.user_id, g.name, g.vendor, g.product_name, g.group_code, g.group_number, g.depart_date,
-            g.return_date, g.option_date, g.final_payment_due, g.cabins_held, u.first_name, u.last_name
+            g.return_date, g.option_date, g.final_payment_due, g.cabins_held, g.group_type, u.first_name, u.last_name
        FROM travel_groups g JOIN users u ON u.id = g.user_id
       WHERE g.id = ? AND g.user_id = ?`
   ).bind(groupId, owner.id).first();
@@ -461,6 +461,7 @@ export async function handleListCabins(request, env, groupId) {
       groupCode: group.group_number || group.group_code || '',
       departDate: group.depart_date || '', returnDate: group.return_date || '', cabinsHeld: group.cabins_held || 0,
       optionDate: group.option_date || '', finalPaymentDue: group.final_payment_due || '',
+      type: group.group_type || 'cruise',
       owner: `${group.first_name || ''} ${group.last_name || ''}`.trim(),
     },
     cabins: rows.map(shape),
@@ -690,7 +691,8 @@ export async function handleCabinsCsv(request, env, groupId) {
   const found = await groupFor(env, user, groupId);
   if (!found) return notFound('Group not found.');
   const rows = await loadRows(env, found.group.id, found.owner.id);
-  const lines = [['Cabin', 'Category', 'Guests', 'Guest names', 'Booked by', 'Booking number', 'Status', 'TC cabin', 'Notes',
+  const unit = found.group.group_type === 'lodging' ? 'Room' : 'Cabin';
+  const lines = [[unit, 'Category', 'Guests', 'Guest names', 'Booked by', 'Booking number', 'Status', `TC ${unit.toLowerCase()}`, 'Notes',
     'Total', 'Paid', 'Balance'].join(',')];
   for (const r of rows) {
     lines.push([r.cabin_no, r.category, r.guests, r.guest_names, r.booked_by, r.booking_no, r.status,
@@ -702,7 +704,7 @@ export async function handleCabinsCsv(request, env, groupId) {
   return new Response(`${lines.join('\r\n')}\r\n`, {
     headers: {
       'Content-Type': 'text/csv; charset=utf-8',
-      'Content-Disposition': `attachment; filename="${safe || 'group'}-cabins.csv"`,
+      'Content-Disposition': `attachment; filename="${safe || 'group'}-${unit.toLowerCase()}s.csv"`,
     },
   });
 }

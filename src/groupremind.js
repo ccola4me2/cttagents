@@ -75,7 +75,7 @@ export function noticesFor(group, facts, today) {
   if (option !== null && option <= WINDOWS.option && option >= -7 && unsold > 0) {
     out.push({
       kind: 'option',
-      text: `${unsold} of ${group.cabins_held} cabins are still unsold and the option date `
+      text: `${unsold} of ${group.cabins_held} ${group.group_type === 'lodging' ? 'rooms' : 'cabins'} are still unsold and the option date `
         + `is ${when(option)} (${usDate(group.option_date)}). After it the supplier takes `
         + 'back whatever is left.',
     });
@@ -96,7 +96,7 @@ export function noticesFor(group, facts, today) {
       kind: 'deposit',
       text: `${facts.unbooked} ${facts.unbooked === 1 ? 'party has' : 'parties have'} `
         + `registered and not been turned into a reservation. Deposits are due `
-        + `${when(deposit)} (${usDate(group.deposit_due)}), and nothing holds a cabin `
+        + `${when(deposit)} (${usDate(group.deposit_due)}), and nothing holds a ${group.group_type === 'lodging' ? 'room' : 'cabin'} `
         + 'until one exists.',
     });
   }
@@ -162,7 +162,7 @@ export async function remindGroups(env, { today = isoDay(0), force = false } = {
   const floor = isoDay(-14);
 
   const { results: groups } = await env.DB.prepare(
-    `SELECT g.id, g.user_id, g.name, g.cabins_held, g.option_date, g.proposal_expires,
+    `SELECT g.id, g.user_id, g.name, g.cabins_held, g.group_type, g.option_date, g.proposal_expires,
             g.deposit_due, g.passport_due, g.reminded_on
        FROM travel_groups g
       WHERE g.status = 'open'
@@ -228,7 +228,7 @@ export async function groupNoticesByUser(env, { today = isoDay(0), force = false
   const horizon = isoDay(Math.max(...Object.values(WINDOWS)));
   const floor = isoDay(-14);
   const { results: groups } = await env.DB.prepare(
-    `SELECT g.id, g.user_id, g.name, g.cabins_held, g.option_date, g.proposal_expires,
+    `SELECT g.id, g.user_id, g.name, g.cabins_held, g.group_type, g.option_date, g.proposal_expires,
             g.deposit_due, g.passport_due, g.reminded_on
        FROM travel_groups g
       WHERE g.status = 'open'
