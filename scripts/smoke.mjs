@@ -8187,12 +8187,13 @@ async function main() {
     const booked = await call(advisor, 'POST', `/api/groups/registrations/${reg?.id}/book`);
     const bid = booked.data?.bookingId;
     check(booked.status === 200 && bid, 'it books', `${booked.status} ${booked.data?.error || ''}`);
-    if (bid) cleanup('the wedding reservation', () => call(admin, 'DELETE', `/api/bookings/${bid}`));
     const record = await call(advisor, 'GET', `/api/bookings/${bid}/record`);
     const hard = (record.data?.payments || []).filter((p) => p.payment_class === 'hard').map((p) => `${p.kind}:${p.amount_cents}`).sort().join(',');
     check(hard === 'deposit:40000,final:235662,installment:195663', 'with the three payments of the schedule', hard);
     check(record.data?.booking?.depart_date === '2028-04-21' && record.data?.booking?.gross_cents === 471325, 'for the dates and price of the stay chosen',
       `${record.data?.booking?.depart_date} ${record.data?.booking?.gross_cents}`);
+    // Taken off straight away: it is a quote, and the dashboard lists only the oldest few, which a later step reads.
+    if (bid) await call(admin, 'DELETE', `/api/bookings/${bid}`);
   }
 
   step('A group page by its short name');
