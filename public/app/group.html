@@ -1043,7 +1043,7 @@ function drawPhotos(photos) {
 async function smaller(file) {
   if (file.type === 'image/gif' || file.size < 900 * 1024) return file;
   try {
-    const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+    const bitmap = await window.createImageBitmap(file, { imageOrientation: 'from-image' });
     const scale = Math.min(1, 2000 / Math.max(bitmap.width, bitmap.height));
     const canvas = document.createElement('canvas');
     canvas.width = Math.round(bitmap.width * scale);
