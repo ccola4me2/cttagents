@@ -569,17 +569,17 @@ async function drawDupes() {
   document.getElementById('dupe-count').textContent =
     `${groups.length} group${groups.length === 1 ? '' : 's'} to look at`;
 
-  const WHY = { 'same name': 'Same name' };
+  const WHY = { 'same name': 'Same name', 'near name': 'Nearly the same name' };
 
-  box.innerHTML = `<p class="field-hint" style="margin:0 0 .9rem;">The same name more than once, which
-    is usually one person typed twice. A shared email or phone number is not a reason to be here:
+  box.innerHTML = `<p class="field-hint" style="margin:0 0 .9rem;">The same name more than once, or nearly
+    the same, such as with and without a middle initial. That is usually one person typed twice. A shared email or phone number is not a reason to be here:
     families and groups share those on purpose. <strong>Merge</strong> makes them one client, asking what to
     keep where they differ, and every reservation moves across. <strong>Different people</strong> keeps them apart
     and stops this being offered again. <strong>Same household</strong> keeps them as separate clients,
     together.</p>
     <ul class="rows">${groups.map((g, i) => `<li style="padding-left:0;padding-right:0;" data-group="${i}">
       <div class="row-between" style="margin-bottom:.4rem;">
-        <span class="t">${esc(WHY[g.why] || g.why)}${g.shared ? `: ${esc(g.shared)}` : ''}</span>
+        <span class="t">${esc(WHY[g.why] || g.why)}</span>
         <span class="muted" style="font-size:.78rem;">${g.members.length} people</span>
       </div>
       <div class="table-wrap"><table>

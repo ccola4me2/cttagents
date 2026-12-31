@@ -46,3 +46,31 @@ export const samePerson = (a, b) => agree(a, b, false);
 
 /** Worth asking about: also a whole middle name that only one of them has. "Mary Ann Smith" may or may not be Mary Smith. */
 export const couldBeSame = (a, b) => agree(a, b, true);
+
+/**
+ * Every two records on one advisor's book whose names are near enough to ask about, the letter for letter ones first. Records in
+ * one household are left out, as are pairs in `apart` ("a|b", lower id first): somebody has already said what those are.
+ */
+export function likelyPairs(records, apart = new Set()) {
+  const buckets = new Map();
+  for (const record of records) {
+    const p = nameParts(record.name);
+    if (!p.full) continue;
+    const key = [record.user_id, p.first, p.last, p.suffix].join('|');
+    if (!buckets.has(key)) buckets.set(key, []);
+    buckets.get(key).push(record);
+  }
+  const plain = (record) => String(record.name).trim().toLowerCase();
+  const found = [];
+  for (const bucket of buckets.values()) {
+    for (let i = 0; i < bucket.length; i += 1) {
+      for (let j = i + 1; j < bucket.length; j += 1) {
+        const [a, b] = bucket[i].id < bucket[j].id ? [bucket[i], bucket[j]] : [bucket[j], bucket[i]];
+        if (a.household_id && a.household_id === b.household_id) continue;
+        if (apart.has(`${a.id}|${b.id}`) || !couldBeSame(a.name, b.name)) continue;
+        found.push({ a, b, why: plain(a) === plain(b) ? 'same name' : 'near name' });
+      }
+    }
+  }
+  return found.sort((x, y) => Number(x.why !== 'same name') - Number(y.why !== 'same name') || plain(x.a).localeCompare(plain(y.a)));
+}

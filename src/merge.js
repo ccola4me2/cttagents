@@ -20,6 +20,7 @@ import { json, badRequest, notFound, clean, now, readJson } from './util.js';
 import { requireUser } from './auth.js';
 import * as db from './db.js';
 import { moveCompanions } from './companions.js';
+import { likelyPairs } from './samename.js';
 import { GROUPS, QUIET, filled, answers, defaultPick, planMerge } from './mergeplan.js';
 
 const MOST_AT_ONCE = 10;
@@ -28,49 +29,54 @@ const COLUMNS = [...new Set(['id', 'name', 'household_id', 'created_at', ...GROU
 /**
  * Pairs that are probably one person.
  *
- * One signal only: the same name, folded to lower case, which catches the trailing space and the
- * capital letter that the unique index lets through. A shared email address or phone number is not
- * one, because a family or a group travelling together shares both on purpose, and offering every
- * member as a possible duplicate of every other buried the list in people who are all correct.
+ * One signal only: the name, the same or nearly so, as likelyPairs judges it. That takes in capitals, punctuation and a middle name
+ * or initial on one side only, so "Lori L Turner" is offered with "Lori Turner". A shared email address or phone number is not a
+ * signal, because a family or a group travelling together shares both on purpose, and offering every member as a possible duplicate
+ * of every other buried the list in people who are all correct.
  *
- * Deliberately not fuzzy. Robert and Bob are the same person and no rule here will say so; offering a
- * guess that wrong would teach an advisor to stop reading the list.
- *
- * b.id > a.id so each pair appears once rather than twice with the sides swapped.
+ * Still not fuzzy. Robert and Bob are the same person and no rule here will say so; offering a guess that wrong would teach an
+ * advisor to stop reading the list.
  */
 export async function duplicateCandidates(env, scope, { limit = 40 } = {}) {
-  const scoped = db.scopeWhere(scope, 'a.user_id');
-  const { results } = await env.DB.prepare(
-    `SELECT a.id AS a_id, a.name AS a_name, a.email AS a_email, a.phone AS a_phone,
-            a.created_at AS a_created, a.user_id AS user_id, a.household_id AS a_household,
-            b.id AS b_id, b.name AS b_name, b.email AS b_email, b.phone AS b_phone,
-            b.created_at AS b_created, b.household_id AS b_household,
-            (SELECT COUNT(*) FROM bookings k WHERE k.client_id = a.id
-              OR EXISTS (SELECT 1 FROM travellers tv WHERE tv.booking_id = k.id AND tv.user_id = k.user_id AND LOWER(TRIM(tv.name)) = LOWER(TRIM(a.name)))) AS a_trips,
-            (SELECT COUNT(*) FROM bookings k WHERE k.client_id = b.id
-              OR EXISTS (SELECT 1 FROM travellers tv WHERE tv.booking_id = k.id AND tv.user_id = k.user_id AND LOWER(TRIM(tv.name)) = LOWER(TRIM(b.name)))) AS b_trips,
-            'same name' AS why
-       FROM clients a
-       JOIN clients b ON b.user_id = a.user_id AND b.id > a.id
-        AND LOWER(TRIM(a.name)) = LOWER(TRIM(b.name))
-        -- Already explained: two people in one household are family, not a typo.
-        AND NOT (a.household_id IS NOT NULL AND a.household_id = b.household_id)
-        -- Already looked at, and decided to be two people.
-        AND NOT EXISTS (SELECT 1 FROM client_not_duplicates n
-                         WHERE n.user_id = a.user_id AND n.a_id = a.id AND n.b_id = b.id)
-      WHERE ${scoped.sql}
-      ORDER BY a.name ASC
-      LIMIT ?`
-  ).bind(...scoped.binds, Math.min(Math.max(limit, 1), 200)).all().catch(() => ({ results: [] }));
-  return results || [];
+  const scoped = db.scopeWhere(scope, 'c.user_id');
+  const { results: everyone } = await env.DB.prepare(
+    `SELECT c.id, c.user_id, c.name, c.email, c.phone, c.household_id FROM clients c WHERE ${scoped.sql}`
+  ).bind(...scoped.binds).all().catch(() => ({ results: [] }));
+  // Already looked at, and decided to be two people.
+  const marked = db.scopeWhere(scope, 'n.user_id');
+  const { results: apart } = await env.DB.prepare(
+    `SELECT n.a_id, n.b_id FROM client_not_duplicates n WHERE ${marked.sql}`
+  ).bind(...marked.binds).all().catch(() => ({ results: [] }));
+  const found = likelyPairs(everyone || [], new Set((apart || []).map((n) => `${n.a_id}|${n.b_id}`)))
+    .slice(0, Math.min(Math.max(limit, 1), 200));
+
+  // Reservations are counted for the people on the list and nobody else. In batches, because D1 caps the values in one statement.
+  const ids = [...new Set(found.flatMap((p) => [p.a.id, p.b.id]))];
+  const trips = new Map();
+  for (let i = 0; i < ids.length; i += 80) {
+    const some = ids.slice(i, i + 80);
+    const marks = some.map(() => '?').join(', ');
+    const { results } = await env.DB.prepare(
+      `SELECT c.id, (SELECT COUNT(*) FROM bookings k WHERE k.user_id = c.user_id AND (k.client_id = c.id
+          OR EXISTS (SELECT 1 FROM travellers tv WHERE tv.booking_id = k.id AND tv.user_id = k.user_id AND LOWER(TRIM(tv.name)) = LOWER(TRIM(c.name))))) AS trips
+         FROM clients c WHERE ${scoped.sql} AND c.id IN (${marks})`
+    ).bind(...scoped.binds, ...some).all().catch(() => ({ results: [] }));
+    for (const row of results || []) trips.set(row.id, row.trips);
+  }
+
+  const side = (letter, r) => ({
+    [`${letter}_id`]: r.id, [`${letter}_name`]: r.name, [`${letter}_email`]: r.email, [`${letter}_phone`]: r.phone,
+    [`${letter}_household`]: r.household_id, [`${letter}_trips`]: trips.get(r.id) || 0,
+  });
+  return found.map((p) => ({ ...side('a', p.a), ...side('b', p.b), user_id: p.a.user_id, why: p.why }));
 }
 
 /**
- * Pairs folded into groups of people who share an email, a number or a name.
+ * Pairs folded into groups of people whose names match.
  *
- * A couple on one email is a pair, but six people on one address is fifteen pairs, and a screen of
- * fifteen near identical rows is not something anybody reads. The same pairs, joined wherever they
- * share a person, make one card with the six names on it and the answer given once.
+ * Three records of one person are three pairs, and a screen of near identical rows is not something anybody reads, so pairs that
+ * share a person make one card. Only when everybody on it matches everybody else, though: a card's Merge button makes them all one
+ * client, and a plain Mary Smith fits both Mary A Smith and Mary B Smith, who are two people. Those stay a card to a pair.
  */
 export function groupDuplicates(pairs) {
   const parent = new Map();
@@ -93,19 +99,18 @@ export function groupDuplicates(pairs) {
   const groups = new Map();
   for (const p of pairs) {
     const root = find(p.a_id);
-    if (!groups.has(root)) groups.set(root, { ids: new Set(), reasons: new Map(), pairs: [] });
-    const g = groups.get(root);
-    g.ids.add(p.a_id); g.ids.add(p.b_id);
-    g.reasons.set(p.why, (g.reasons.get(p.why) || 0) + 1);
-    g.pairs.push({ a: p.a_id, b: p.b_id });
+    if (!groups.has(root)) groups.set(root, []);
+    groups.get(root).push(p);
   }
-  return [...groups.values()].map((g) => {
-    const members = [...g.ids].map((id) => people.get(id)).sort((x, y) => String(x.name).localeCompare(String(y.name)));
-    const why = [...g.reasons.entries()].sort((x, y) => y[1] - x[1])[0][0];
-    const shared = why === 'same email' ? members.find((m) => m.email)?.email
-      : why === 'same phone' ? members.find((m) => m.phone)?.phone : null;
-    return { why, shared: shared || null, members, pairs: g.pairs };
-  }).sort((x, y) => y.members.length - x.members.length);
+  const idsOf = (list) => [...new Set(list.flatMap((p) => [p.a_id, p.b_id]))];
+  return [...groups.values()].flatMap((list) => {
+    const size = idsOf(list).length;
+    return list.length === (size * (size - 1)) / 2 ? [list] : list.map((p) => [p]);
+  }).map((list) => ({
+    why: list.some((p) => p.why === 'near name') ? 'near name' : 'same name',
+    members: idsOf(list).map((id) => people.get(id)).sort((x, y) => String(x.name).localeCompare(String(y.name))),
+    pairs: list.map((p) => ({ a: p.a_id, b: p.b_id })),
+  })).sort((x, y) => y.members.length - x.members.length);
 }
 
 export async function handleDuplicates(request, env) {

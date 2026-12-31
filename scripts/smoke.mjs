@@ -8862,6 +8862,23 @@ async function main() {
       `status ${goneCheck.status}`);
   }
 
+  // Near spellings are offered too. A plain name that fits two different middle initials is two questions, not one card of
+  // three, because the card's Merge button would make all three one client.
+  {
+    const made = [];
+    for (const name of [`Nearby Spelling${stamp}`, `Nearby Q Spelling${stamp}`, `Nearby Z Spelling${stamp}`]) {
+      const id = (await call(advisor, 'POST', '/api/clients', { name })).data?.client?.id;
+      if (id) { made.push(id); cleanup(`the client ${name}`, () => call(advisor, 'DELETE', `/api/clients/${id}`)); }
+    }
+    const [plainId, qId, zId] = made;
+    const cards = ((await call(advisor, 'GET', '/api/clients/duplicates')).data?.groups || [])
+      .filter((g) => g.members.some((m) => made.includes(m.id)));
+    check(made.length === 3 && cards.length === 2 && cards.every((g) => g.why === 'near name' && g.members.length === 2
+      && g.members.some((m) => m.id === plainId)) && [qId, zId].every((id) => cards.some((g) => g.members.some((m) => m.id === id))),
+    'a near spelling is offered, and two different middle initials are never put on one card',
+    JSON.stringify(cards.map((g) => [g.why, g.members.map((m) => m.name)])));
+  }
+
   // Choosing what to keep from each, with the history coming along whichever is chosen.
   const pickA = await call(advisor, 'POST', '/api/clients',
     { name: `Pick One${stamp}`, phone: '8655550111', city: 'Knoxville', notes: 'Likes aft cabins' });
