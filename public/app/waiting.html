@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Waiting for your OK | CTT Agent Portal</title>
+<title>Tully | CTT Agent Portal</title>
 <meta name="robots" content="noindex, nofollow">
 <link rel="icon" href="/logo-mark.png" type="image/png">
 <link rel="stylesheet" href="/css/app.css">
@@ -26,8 +26,8 @@
   <aside class="sidebar" id="sidebar"></aside>
   <div class="main">
     <header class="topbar">
-      <div><h1>Waiting for your OK</h1>
-        <p class="sub">Replies and follow-ups that are due, already written. Read one, change anything you like, and send it.
+      <div><h1>Tully</h1>
+        <p class="sub">Tully has your replies and follow-ups ready. Read one, change anything you like, and send it.
           Nothing goes until you press Send.</p></div>
     </header>
     <div class="content">
@@ -59,7 +59,7 @@ function say(text) {
 function draw() {
   if (!items.length) {
     list.innerHTML = `<div class="card card-pad empty"><h3>You are caught up</h3>
-      <p>New inquiries, follow-ups that come due and quotes with no answer show up here.</p></div>`;
+      <p>Tully brings new inquiries, follow-ups that come due and quotes with no answer here.</p></div>`;
     return;
   }
   list.innerHTML = items.map((i) => `<div class="card card-pad" style="margin-bottom:.7rem;" data-key="${esc(keyOf(i))}">
@@ -102,7 +102,7 @@ async function read(item, card, plain) {
   if (!box.hidden && plain === undefined) { box.hidden = true; return; }
   box.dataset.busy = '1';
   box.hidden = false;
-  box.innerHTML = '<p class="spinner">Writing it...</p>';
+  box.innerHTML = '<p class="spinner">Tully is writing it...</p>';
   try {
     const d = await api(`/api/waiting/draft?kind=${encodeURIComponent(item.kind)}&id=${encodeURIComponent(item.id)}${plain ? '&plain=1' : ''}`);
     const said = d.said.map((s) => `<div><b>${esc(s.label)}:</b> ${esc(s.value)}</div>`).join('');

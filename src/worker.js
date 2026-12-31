@@ -1109,7 +1109,7 @@ async function routeApi(request, env, path, method) {
   // The first note to somebody who got in touch: drafted for them, sent in the advisor's name, and the follow-up planned.
   // A note to somebody on the Who to call page: written in the agency's words, read and sent by the advisor.
   if (clientNoteMatch && method === 'GET') return handleClientNoteDraft(request, env, clientNoteMatch[1]);
-  // Waiting for your OK: the notes that are due, drafted, and sent only when the advisor presses Send.
+  // Tully: the notes that are due, drafted, and sent only when the advisor presses Send.
   if (path === '/api/waiting' && method === 'GET') return handleWaiting(request, env);
   if (path === '/api/waiting/draft' && method === 'GET') return handleWaitingDraft(request, env);
   if (path === '/api/waiting/send' && method === 'POST') return handleWaitingSend(request, env);

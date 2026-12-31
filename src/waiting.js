@@ -1,4 +1,5 @@
-// Waiting for your OK: the replies that are due, already written, for the advisor to read and send.
+// Tully (the page called "Waiting for your OK" while it was built): the replies that are due, already written, for the
+// advisor to read and send.
 //
 // Three kinds of person are owed a note: somebody new who got in touch, a lead whose follow-up date has come round, and a
 // client with a quote nobody has answered. The portal finds them and writes the note. It never sends one: every email here
@@ -212,11 +213,13 @@ async function written(env, advisor, item, said) {
       : 'Following up a first note they have not answered.';
   const facts = [`Advisor: ${nameOf(advisor)} at ${advisor.agency_name || 'the agency'}`, `Why we are writing: ${reason}`,
     'What they wrote:', ...(said.length ? said.map((s) => `${s.label}: ${s.value}`) : ['Nothing beyond their name and email.'])].join('\n');
+  // A model that does not answer must not hold the advisor's screen: after a while the standard wording is used.
   let timer = null;
+  const giveUp = (done) => { timer = setTimeout(done, WAIT_MS, null); };
   try {
     const answer = await Promise.race([
       env.AI.run(env.DRAFT_MODEL || MODEL, { messages: [{ role: 'system', content: RULES }, { role: 'user', content: facts }], max_tokens: 320 }),
-      new Promise((resolve) => { timer = setTimeout(() => resolve(null), WAIT_MS); }),
+      new Promise(giveUp),
     ]);
     const text = tidyDraft(answer && typeof answer.response === 'string' ? answer.response : '');
     return usableDraft(text, facts) ? text : '';

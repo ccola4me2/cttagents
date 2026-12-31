@@ -327,8 +327,8 @@ const I = {
 // of the business you are working in, then the screen inside it.
 const NAV = [
   { href: '/app/', label: 'Dashboard', icon: I.home },
-  // The replies that are due, already written. Near the top because it is the morning's first job.
-  { href: '/app/waiting', label: 'Waiting for your OK', icon: I.send },
+  // Tully: the replies that are due, already written. Near the top because it is the morning's first job.
+  { href: '/app/waiting', label: 'Tully', icon: I.send },
   // Up here rather than inside a hub. A day is not a kind of client, and this
   // is opened as often as the dashboard is.
   { href: '/app/calendar', label: 'Calendar', icon: I.calendar },
