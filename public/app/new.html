@@ -537,18 +537,20 @@ function checkOwner() {
     // Anything looser is theirs to choose, because the choice says who is paid.
     const sure = picked || (theirs.length === 1 && theirs[0].name.trim().toLowerCase() === name.toLowerCase());
     forClient = sure ? theirs[0] : null;
-    const choice = (value, label, on) => `<label style="display:flex;gap:.5rem;align-items:flex-start;font-weight:400;margin:.3rem 0;">
-      <input type="radio" name="fileUnder" value="${esc(value)}"${on ? ' checked' : ''} style="width:auto;"> <span>${label}</span></label>`;
+    // A list with no name of its own, so it decides forClient and is not sent with the reservation as a field.
+    const choice = (value, label, on) => `<option value="${esc(value)}"${on ? ' selected' : ''}>${label}</option>`;
     ownerOffer.innerHTML = `<div class="notice notice-info" style="margin:0 0 .9rem;">
-      <div>${theirs.map((c) => `<strong>${esc(c.name)}</strong> is <strong>${esc(c.advisor)}</strong>'s client.`).join(' ')}</div>
-      ${theirs.map((c, i) => choice(c.id, `File this reservation under ${esc(c.advisor)}: their client, their commission`, Boolean(sure) && i === 0)).join('')}
-      ${choice('', d.client ? 'File it under me' : 'File it under me, as a new client of mine', !sure)}
+      <div style="margin-bottom:.4rem;">${theirs.map((c) => `<strong>${esc(c.name)}</strong> is <strong>${esc(c.advisor)}</strong>'s client.`).join(' ')}</div>
+      <select aria-label="Who to file this reservation under">
+        ${theirs.map((c, i) => choice(c.id, `File this reservation under ${esc(c.advisor)}: their client, their commission`, Boolean(sure) && i === 0)).join('')}
+        ${choice('', d.client ? 'File it under me' : 'File it under me, as a new client of mine', !sure)}
+      </select>
     </div>`;
-    ownerOffer.querySelectorAll('input').forEach((radio) => radio.addEventListener('change', () => {
-      forClient = theirs.find((c) => c.id === radio.value) || null;
+    ownerOffer.querySelector('select').addEventListener('change', (e) => {
+      forClient = theirs.find((c) => c.id === e.target.value) || null;
       offered = new Set();
       offerHousehold();
-    }));
+    });
   })();
   return checking;
 }
