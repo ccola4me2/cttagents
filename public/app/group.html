@@ -7,6 +7,7 @@
 <meta name="robots" content="noindex, nofollow">
 <link rel="icon" href="/logo-mark.png" type="image/png">
 <link rel="stylesheet" href="/css/app.css">
+<style>.resort-kind [data-resort-hide] { display: none !important; }</style>
 </head>
 <body>
 <div class="shell">
@@ -44,9 +45,9 @@
             This group is not changed.</p>
           <div class="notice notice-error" id="repeat-err" hidden></div>
           <div class="field-row">
-            <div class="field"><label for="repeat-depart">New sailing date</label>
+            <div class="field"><label for="repeat-depart" data-kind data-cruise="New sailing date" data-resort="New check-in date">New start date</label>
               <input type="date" id="repeat-depart"></div>
-            <div class="field"><label for="repeat-return">Return date</label>
+            <div class="field"><label for="repeat-return" data-kind data-cruise="Return date" data-resort="New check-out date">Return date</label>
               <input type="date" id="repeat-return"></div>
           </div>
           <div class="field"><label for="repeat-name">Name</label>
@@ -110,7 +111,23 @@
 
       <div class="split" style="margin-top:1.5rem;">
         <div>
-          <section class="card" id="quote-card" hidden>
+          <section class="card" id="kind-card" style="margin-bottom:1.5rem;">
+            <div class="card-head"><h2>What kind of group is this?</h2></div>
+            <div class="card-pad">
+              <div class="field" style="margin:0;"><label for="groupType">Kind of group</label>
+                <select id="groupType" name="groupType" form="group-form">
+                  <option value="cruise">Cruise</option>
+                  <option value="package">Package</option>
+                  <option value="lodging">Resort or hotel</option>
+                  <option value="allinclusive">All-inclusive resort</option>
+                  <option value="tour">Tour</option>
+                  <option value="other">Something else</option>
+                </select>
+                <p class="field-hint">Choose this first. The words on the rest of this page follow it. A resort or hotel group, all inclusive or not, gets its page at mygrouppage.com.</p></div>
+            </div>
+          </section>
+
+          <section class="card" id="quote-card" data-resort-hide hidden>
             <div class="card-head"><h2>Start from the vendor's proposal</h2></div>
             <div class="card-pad">
               <p class="field-hint" style="margin-top:0;">Upload the cruise line's group
@@ -136,26 +153,26 @@
                 <div class="notice notice-error" hidden></div>
                 <div class="field"><label for="name">Group name</label>
                   <input id="name" name="name" maxlength="160" required
-                    placeholder="Islander New Year Cruise"></div>
+                    data-kind data-cruise-ph="Islander New Year Cruise" data-resort-ph="Morley Wedding" placeholder="Islander New Year Cruise"></div>
                 <div id="vendor-pick-field"></div>
                 <div class="field-row">
-                  <div class="field"><label for="vendor">Vendor</label>
-                    <input id="vendor" name="vendor" placeholder="Cruise line or supplier"></div>
+                  <div class="field"><label for="vendor" data-kind data-cruise="Cruise line" data-resort="Resort company">Vendor</label>
+                    <input id="vendor" name="vendor" data-kind data-cruise-ph="Margaritaville at Sea" data-resort-ph="Sandals Resorts" placeholder="Cruise line or supplier"></div>
                   <div class="field"><label for="groupCode">Group number</label>
                     <input id="groupCode" name="groupCode" placeholder="4668">
                     <p class="field-hint">The vendor's reference for the block. The group's
                       share link has its own short name, in the box at the top of this page.</p></div>
                 </div>
                 <div class="field-row">
-                  <div class="field"><label for="productName">Ship or property</label>
-                    <input id="productName" name="productName" placeholder="Islander"></div>
-                  <div class="field"><label for="destination">Destination</label>
-                    <input id="destination" name="destination" placeholder="Bahamas"></div>
+                  <div class="field"><label for="productName" data-kind data-cruise="Ship" data-resort="Resort or hotel">Ship or property</label>
+                    <input id="productName" name="productName" data-kind data-cruise-ph="Islander" data-resort-ph="St. Lucia Grand Bay" placeholder="Islander"></div>
+                  <div class="field"><label for="destination" data-kind data-cruise="Destination" data-resort="Location (city and country)">Destination</label>
+                    <input id="destination" name="destination" data-kind data-cruise-ph="Bahamas" data-resort-ph="Gros Islet, St. Lucia" placeholder="Bahamas"></div>
                 </div>
                 <div class="field-row">
-                  <div class="field"><label for="departDate">Departing</label>
+                  <div class="field"><label for="departDate" data-kind data-cruise="Sailing date" data-resort="Check-in date">Departing</label>
                     <input id="departDate" name="departDate" type="date"></div>
-                  <div class="field"><label for="returnDate">Returning</label>
+                  <div class="field"><label for="returnDate" data-kind data-cruise="Return date" data-resort="Check-out date">Returning</label>
                     <input id="returnDate" name="returnDate" type="date"></div>
                 </div>
                 <div class="field-row">
@@ -167,17 +184,6 @@
                       value="0"></div>
                 </div>
                 <div class="field-row">
-                  <div class="field"><label for="groupType">Kind of group</label>
-                    <select id="groupType" name="groupType">
-                      <option value="cruise">Cruise</option>
-                      <option value="package">Package</option>
-                      <option value="lodging">Resort or hotel</option>
-                      <option value="allinclusive">All-inclusive resort</option>
-                      <option value="tour">Tour</option>
-                      <option value="other">Something else</option>
-                    </select>
-                    <p class="field-hint">Cabins, a package and a room block are held and sold
-                      differently. A resort or hotel group, all inclusive or not, gets its page at mygrouppage.com.</p></div>
                   <div class="field"><label for="status">Status</label>
                     <select id="status" name="status">
                       <option value="open">Open</option>
@@ -191,15 +197,15 @@
                     <input id="proposalId" name="proposalId" maxlength="40" placeholder="4589">
                     <p class="field-hint">Their reference for the quote. Not the group number,
                       which the vendor issues later.</p></div>
-                  <div class="field"><label for="sailingId">Sailing ID</label>
+                  <div class="field" data-resort-hide><label for="sailingId">Sailing ID</label>
                     <input id="sailingId" name="sailingId" maxlength="40" placeholder="22198"></div>
                   <div class="field"><label for="vendorContact">Who to ring there</label>
                     <input id="vendorContact" name="vendorContact" maxlength="120"
                       placeholder="Their group specialist"></div>
-                  <div class="field"><label for="departurePort">Departure port</label>
+                  <div class="field" data-resort-hide><label for="departurePort">Departure port</label>
                     <input id="departurePort" name="departurePort" maxlength="120"
                       placeholder="Galveston"></div>
-                  <div class="field"><label for="passengers">Passengers</label>
+                  <div class="field"><label for="passengers" data-kind data-cruise="Passengers" data-resort="Guests">Passengers</label>
                     <input id="passengers" name="passengers" type="number" min="0" max="99999"
                       placeholder="0"></div>
                   <div class="field"><label for="proposalExpires">Proposal expires</label>
@@ -342,10 +348,10 @@
                   <p class="field-hint" id="reg-link-hint">Gives the group a public link people can
                     sign up on, so who is interested is a list rather than a pile of replies.</p>
                 </div>
-                <div class="field" data-units><label for="registrationBlurb">What that page should say</label>
+                <div class="field"><label for="registrationBlurb">What that page should say</label>
                   <textarea id="registrationBlurb" name="registrationBlurb" maxlength="1500"
                     rows="6"
-                    placeholder="Seven nights out of Miami in March. Put your name down and we will send the cabin options."></textarea>
+                    data-kind data-cruise-ph="Seven nights out of Miami in March. Put your name down and we will send the cabin options." data-resort-ph="Four nights in St. Lucia in April. Put your name down and we will send the room options." placeholder="Seven nights out of Miami in March. Put your name down and we will send the cabin options."></textarea>
                   <p class="field-hint">Everything else on the page comes from the details on the
                     left. This is the part in your own words.</p></div>
                 <div class="field"><label for="headline">One line under the title</label>
@@ -409,9 +415,8 @@
                     shows under the itinerary as a Browse shore excursions button. Starts with https://.</p></div>
                 <div class="field"><label for="itinerary">Itinerary</label>
                   <textarea id="itinerary" name="itinerary" rows="6" maxlength="4000"
-                    placeholder="Day 1 | Tampa | Depart 4:00 PM"></textarea>
-                  <p class="field-hint">One day per line: the day, the port, and a note, with a
-                    bar between them. The note can be left off. A line typed without bars is kept as it is.</p></div>
+                    data-kind data-cruise-ph="Day 1 | Tampa | Depart 4:00 PM" data-resort-ph="Day 1 | Welcome dinner | 6:00 PM on the beach" placeholder="Day 1 | Tampa | Depart 4:00 PM"></textarea>
+                  <p class="field-hint" data-kind data-resort="One day per line: the day, what or where, and a note, with a bar between them. The note can be left off. A line typed without bars is kept as it is.">One day per line: the day, the port, and a note, with a bar between them. The note can be left off. A line typed without bars is kept as it is.</p></div>
               </div>
               <div class="card-foot">
                 <span style="flex:1;"></span>
@@ -436,7 +441,7 @@
 import { api, mountShell, esc, money, dateFmt, daysUntil, showError, onSubmit }
   from '/js/app.js';
 import { mountSupplierPicker } from '/js/supplier-picker.js';
-import { u, unitsFor, isResortKind } from '/js/unit.js';
+import { u, unitsFor, kindWords, isResortKind } from '/js/unit.js';
 const me = await mountShell();
 const ME = me.id;
 const IS_OWNER = me.role === 'admin';
@@ -1332,7 +1337,7 @@ function renderHeader(g) {
   document.getElementById('title').textContent = g.name;
   document.getElementById('sub').textContent = [
     g.vendor, g.product_name,
-    g.depart_date ? `${u('sails ')}${short(g.depart_date)}` : '',
+    g.depart_date ? `${isResortKind(g.group_type) ? 'arrives' : g.group_type === 'cruise' ? 'sails' : 'departs'} ${short(g.depart_date)}` : '',
     g.group_code ? `group ${g.group_code}` : '',
   ].filter(Boolean).join(' · ') || 'No details yet.';
 
@@ -1988,7 +1993,7 @@ async function loadAddRes(preTick) {
     if (preTick) for (const b of addResRows) if (!b.group_id) addResTicked.add(b.id);
     if (!addResRows.length) {
       addResList.innerHTML = '<p class="muted" style="padding:1rem;">' + (date
-        ? 'No other reservations sail on ' + esc(dateFmt(date)) + '. Try Any date, or search by name.'
+        ? u('No other reservations sail on ') + esc(dateFmt(date)) + '. Try Any date, or search by name.'
         : 'No reservations found.') + '</p>';
     } else {
       addResList.innerHTML = addResRows.map(addResRow).join('')
@@ -2007,7 +2012,7 @@ document.getElementById('add-res').addEventListener('click', () => {
   document.getElementById('addres-date').value = (group && group.depart_date) || '';
   document.getElementById('addres-q').value = '';
   document.getElementById('addres-hint').textContent = (group && group.depart_date)
-    ? 'These are your reservations sailing on ' + dateFmt(group.depart_date) + ' that are not on a group yet, ticked. Untick any that do not belong, or change the date or search to find others.'
+    ? u('These are your reservations sailing on ') + dateFmt(group.depart_date) + ' that are not on a group yet, ticked. Untick any that do not belong, or change the date or search to find others.'
     : 'Search for the reservations to put on this group, tick them, and add them all at once.';
   addResDlg.showModal();
   loadAddRes(Boolean(group && group.depart_date));
@@ -2093,12 +2098,20 @@ function renderBookings(rows) {
     </tr>`).join('')}</tbody></table></div>`;
 }
 
+// Everything on the screen that is worded by the kind of group.
+function wordFor(type) {
+  unitsFor(type, document.querySelectorAll('[data-units]'));
+  kindWords(type, document.querySelectorAll('[data-kind]'));
+}
+// A new group has no record to say what it is yet, so the box at the top does.
+if (!groupId) wordFor(form.elements.groupType.value);
+
 async function load() {
   if (!groupId) return;
   try {
     const d = await api(`/api/groups/${encodeURIComponent(groupId)}`);
     group = d.group;
-    unitsFor(group.group_type, document.querySelectorAll('[data-units]'));
+    wordFor(group.group_type);
     isMine = group.user_id === ME;
     // On the desk every member works every group: its details, rates and sign-up page as well as its cabin sheet. Elsewhere an owner
     // reads an advisor's group and does not change it.
@@ -2328,12 +2341,13 @@ async function save(values, toTop = true) {
       // A sailing picked for a group is a cruise, whatever the box said when
       // the page opened.
       put('groupType', 'cruise');
+      wordFor('cruise');
     },
   });
 
   form.elements.groupType.addEventListener('change', () => picker.refresh());
   form.elements.groupType.addEventListener('change', (e) => {
-    unitsFor(e.target.value, document.querySelectorAll('[data-units]'));
+    wordFor(e.target.value);
     if (!groupId) document.getElementById('sub').textContent = u('A vendor is holding cabins for you. This is where you track them.');
   });
 })();
@@ -2371,10 +2385,10 @@ await load();
       <p class="field-hint" style="margin-top:0;" id="addres-hint"></p>
       <div class="notice notice-error" id="addres-err" hidden></div>
       <div style="display:flex;gap:.6rem;flex-wrap:wrap;align-items:flex-end;">
-        <div class="field" style="margin:0;"><label for="addres-date">Sailing on</label>
+        <div class="field" style="margin:0;"><label for="addres-date" data-kind data-cruise="Sailing on" data-resort="Arriving on">Departing on</label>
           <input id="addres-date" type="date"></div>
         <div class="field" style="margin:0;flex:1;min-width:10rem;"><label for="addres-q">Search</label>
-          <input id="addres-q" placeholder="Name, confirmation number or ship"></div>
+          <input id="addres-q" data-kind data-cruise-ph="Name, confirmation number or ship" data-resort-ph="Name, confirmation number or resort" placeholder="Name, confirmation number or ship"></div>
         <button class="btn btn-ghost btn-sm" type="button" id="addres-any">Any date</button>
         <button class="btn btn-ghost btn-sm" type="button" id="addres-all">Tick all shown</button>
       </div>

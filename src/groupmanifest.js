@@ -23,6 +23,7 @@ import { badRequest, notFound, now } from './util.js';
 import { requireUser } from './auth.js';
 import * as db from './db.js';
 import { open } from './pii.js';
+import { wordsFor } from './groupsite.js';
 
 /**
  * One CSV field.
@@ -104,9 +105,9 @@ async function rows(env, groupId, scope, { full }) {
   return out;
 }
 
-function buildManifest(all) {
+function buildManifest(all, grade) {
   return csv(
-    ['Cabin grade', 'Party', 'Supplier ref', 'Name as on passport', 'Lead',
+    [grade, 'Party', 'Supplier ref', 'Name as on passport', 'Lead',
       'Date of birth', 'Passport number', 'Passport expires', 'Country of issue',
       'Email', 'Emergency contact', 'Emergency phone', 'Relationship'],
     all.filter((r) => r.traveller_id).map((r) => [
@@ -117,7 +118,7 @@ function buildManifest(all) {
   );
 }
 
-function buildRooming(all) {
+function buildRooming(all, grade) {
   // One row per cabin, with the people in it on the same line. A rooming list
   // read by a hotel is "who is in room 412", not a list of guests.
   const byParty = new Map();
@@ -131,7 +132,7 @@ function buildRooming(all) {
     if (r.traveller_id) byParty.get(r.registration_id).names.push(r.name);
   }
   return csv(
-    ['Cabin grade', 'Occupancy', 'Party', 'Supplier ref', 'People', 'Names'],
+    [grade, 'Occupancy', 'Party', 'Supplier ref', 'People', 'Names'],
     [...byParty.values()].map((p) => [
       p.grade, p.occupancy, p.party, p.ref,
       p.names.length || p.size || '', p.names.join('; '),
@@ -191,7 +192,7 @@ export async function handleGroupList(request, env, groupId) {
   const scope = db.scopeFor(env, user, request);
   const gScoped = db.scopeWhere(scope, 'g.user_id');
   const group = await env.DB.prepare(
-    `SELECT g.id, g.user_id, g.name FROM travel_groups g
+    `SELECT g.id, g.user_id, g.name, g.group_type FROM travel_groups g
       WHERE g.id = ? AND ${gScoped.sql}`
   ).bind(groupId, ...gScoped.binds).first();
   if (!group) return notFound('Group not found.');
@@ -208,7 +209,8 @@ export async function handleGroupList(request, env, groupId) {
       { groupId, people: all.filter((r) => r.traveller_id).length, at: now() });
   }
 
-  return new Response(BUILDERS[list](all), {
+  const word = wordsFor(group).grade;
+  return new Response(BUILDERS[list](all, word.charAt(0).toUpperCase() + word.slice(1)), {
     headers: {
       'Content-Type': 'text/csv; charset=utf-8',
       'Content-Disposition': `attachment; filename="${fileName(group.name, list)}"`,

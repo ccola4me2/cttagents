@@ -17,6 +17,8 @@ const SWAPS = [
   [/sailing date/g, 'arrival date'],
   [/sail the same day/g, 'arrive the same day'],
   [/sails /g, 'arrives '],
+  [/sailing on/g, 'arriving on'],
+  [/ sail on /g, ' arrive on '],
 ];
 
 // The two kinds of group that are a stay at a resort.
@@ -43,4 +45,23 @@ export function unitsFor(type, marked) {
       field.placeholder = u(written.get(field));
     });
   });
+}
+
+// Labels and examples that differ by kind of group. An element marked data-kind carries them: data-cruise and data-resort
+// for its words, data-cruise-ph and data-resort-ph for its example. Packages, tours and the rest keep what the page says.
+// Boxes marked data-resort-hide are for sailings only, and the page hides them under body.resort-kind.
+export function kindWords(type, marked) {
+  const key = isResortKind(type) ? 'resort' : type === 'cruise' ? 'cruise' : '';
+  marked.forEach((el) => {
+    const d = el.dataset;
+    if (d.cruise !== undefined || d.resort !== undefined) {
+      d.plain ??= el.textContent;
+      el.textContent = d[key] ?? d.plain;
+    }
+    if (d.cruisePh !== undefined || d.resortPh !== undefined) {
+      d.plainPh ??= el.placeholder;
+      el.placeholder = d[`${key}Ph`] ?? d.plainPh;
+    }
+  });
+  document.body.classList.toggle('resort-kind', key === 'resort');
 }
