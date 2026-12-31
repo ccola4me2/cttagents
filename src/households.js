@@ -29,11 +29,22 @@ const COLUMNS = `h.id, h.user_id, h.name, h.address, h.phone, h.notes,
  * Two Gallos make "The Gallo household". A Gallo and a Nonnemacher make
  * "Gallo & Nonnemacher", because inventing a shared surname for people who do
  * not have one is how a household ends up addressed wrongly on a document.
+ *
+ * A Jr or a III is not the surname, and one surname written in two different capitals is still one surname.
  */
 export function suggestName(names) {
-  const surnames = [...new Set(names
-    .map((n) => String(n || '').trim().split(/\s+/).pop())
-    .filter((n) => n && n.length > 1))];
+  const bySurname = new Map();
+  for (const name of names) {
+    const words = String(name || '').trim().split(/\s+/);
+    while (words.length > 1 && /^(jr|sr|ii|iii|iv)\.?$/i.test(words[words.length - 1])) words.pop();
+    const last = words[words.length - 1].replace(/,+$/, '');
+    if (last.length < 2) continue;
+    const key = last.toLowerCase();
+    // Of two spellings, the one somebody capitalised by hand: not all capitals and not all small letters.
+    const had = bySurname.get(key);
+    if (!had || had === had.toUpperCase() || had === had.toLowerCase()) bySurname.set(key, last);
+  }
+  const surnames = [...bySurname.values()];
   if (!surnames.length) return 'Household';
   if (surnames.length === 1) return `The ${surnames[0]} household`;
   return surnames.slice(0, 3).join(' & ');

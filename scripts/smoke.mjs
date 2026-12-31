@@ -4971,6 +4971,17 @@ async function main() {
       'two surnames are both kept rather than one being invented for them',
       mixed.data?.name);
 
+    // A Jr is not a surname: a mother and her son are one family, not "Orr & Jr".
+    const family = [];
+    for (const name of [`Faye Orr${stamp}`, `Gus Orr${stamp} Jr.`]) {
+      const id = (await call(advisor, 'POST', '/api/clients', { name })).data?.client?.id;
+      if (id) { family.push(id); cleanup(`the client ${name}`, () => call(advisor, 'DELETE', `/api/clients/${id}`)); }
+    }
+    const suffixed = await call(advisor, 'POST', '/api/households', { clientIds: family });
+    if (suffixed.data?.id) cleanup('the suffixed household',
+      () => call(advisor, 'DELETE', `/api/households/${suffixed.data.id}`));
+    check(suffixed.data?.name === `The Orr${stamp} household`, 'a Jr is not taken for a surname', suffixed.data?.name);
+
     // Somebody else's client must not be draggable into your house.
     const theirs = await call(admin, 'POST', '/api/households', { clientIds: [aId, bId] });
     check(theirs.status === 400,
