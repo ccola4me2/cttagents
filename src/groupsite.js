@@ -6,7 +6,7 @@
 //
 // Names are one set across both sites, so a link typed on the wrong one is sent to the right one.
 
-export const isResort = (g) => Boolean(g && g.group_type === 'lodging');
+export const isResort = (g) => Boolean(g && (g.group_type === 'lodging' || g.group_type === 'allinclusive'));
 
 export const resortHost = (env) => String(env.RESORT_HOST || '').trim().toLowerCase();
 

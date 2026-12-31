@@ -8154,7 +8154,7 @@ async function main() {
   {
     const slug = `wed-${stamp}`;
     const made = await call(advisor, 'POST', '/api/groups', {
-      name: `Wedding ${stamp}`, vendor: 'Test Resort', departDate: '2028-04-19', returnDate: '2028-04-26', groupType: 'lodging',
+      name: `Wedding ${stamp}`, vendor: 'Test Resort', departDate: '2028-04-19', returnDate: '2028-04-26', groupType: 'allinclusive',
       registrationOpen: true, pageSlug: slug, cabinsHeld: 0,
       rates: [{ roomType: '5 Nights, Apr 21 to Apr 26, 2028', occupancy: 'Double', guests: 2, totalCents: 471325 }],
     });
@@ -8167,7 +8167,7 @@ async function main() {
     check(saved.status === 200 && saved.data?.signup?.room?.deposit === 40000, 'a group can ask more of its sign-ups', `${saved.status} ${saved.data?.error || ''}`);
     const onResort = { 'x-test-host': 'mygrouppage.com' };
     const trip = await call(null, 'GET', `/${slug}`, undefined, onResort);
-    check(trip.raw.includes('$4,713.25') && trip.raw.includes('per room') && trip.raw.includes('$1,956.63') && trip.raw.includes('$2,356.62'),
+    check(trip.raw.includes('$4,713.25') && trip.raw.includes('per room') && trip.raw.includes('All-inclusive resort stay') && trip.raw.includes('$1,956.63') && trip.raw.includes('$2,356.62'),
       'the page shows the room price and what is paid when', `status ${trip.status}`);
     const form = await call(null, 'GET', `/${slug}/register`, undefined, onResort);
     check(form.raw.includes('Mailing address') && form.raw.includes('Trip insurance') && !form.raw.includes('t0passport'), 'and the form asks what the group set');

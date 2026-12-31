@@ -28,6 +28,7 @@
 import { json, escapeHtml as esc, usDate } from './util.js';
 import { requireAdmin } from './auth.js';
 import { sendHtml } from './email.js';
+import { isResort } from './groupsite.js';
 
 /** How close each deadline has to be before it is worth saying anything. */
 export const WINDOWS = {
@@ -75,7 +76,7 @@ export function noticesFor(group, facts, today) {
   if (option !== null && option <= WINDOWS.option && option >= -7 && unsold > 0) {
     out.push({
       kind: 'option',
-      text: `${unsold} of ${group.cabins_held} ${group.group_type === 'lodging' ? 'rooms' : 'cabins'} are still unsold and the option date `
+      text: `${unsold} of ${group.cabins_held} ${isResort(group) ? 'rooms' : 'cabins'} are still unsold and the option date `
         + `is ${when(option)} (${usDate(group.option_date)}). After it the supplier takes `
         + 'back whatever is left.',
     });
@@ -96,7 +97,7 @@ export function noticesFor(group, facts, today) {
       kind: 'deposit',
       text: `${facts.unbooked} ${facts.unbooked === 1 ? 'party has' : 'parties have'} `
         + `registered and not been turned into a reservation. Deposits are due `
-        + `${when(deposit)} (${usDate(group.deposit_due)}), and nothing holds a ${group.group_type === 'lodging' ? 'room' : 'cabin'} `
+        + `${when(deposit)} (${usDate(group.deposit_due)}), and nothing holds a ${isResort(group) ? 'room' : 'cabin'} `
         + 'until one exists.',
     });
   }

@@ -27,13 +27,14 @@ import { refreshBridge } from './groupcabins.js';
 import { syncFromCtt, syncAllFor } from './deskcopy.js';
 import { portName } from './ports.js';
 import { SELLING } from './groupaccess.js';
+import { isResort } from './groupsite.js';
 
 const STATUSES = ['open', 'closed', 'cancelled'];
 
 // A cruise group, a package and a block of rooms are held and sold
 // differently, and a list that cannot tell them apart leaves the advisor
 // remembering which is which.
-export const GROUP_TYPES = ['cruise', 'package', 'lodging', 'tour', 'other'];
+export const GROUP_TYPES = ['cruise', 'package', 'lodging', 'allinclusive', 'tour', 'other'];
 
 const COLUMNS = `
   g.id, g.user_id, g.name, g.vendor, g.product_name, g.destination, g.group_code,
@@ -631,8 +632,8 @@ export async function handleBookRegistration(request, env, id) {
     clientName: reg.name,
     clientId: clientId || null,
     supplier: reg.vendor || null,
-    productType: ['cruise', 'package', 'lodging', 'tour'].includes(reg.group_type)
-      ? (reg.group_type === 'lodging' ? 'hotel' : reg.group_type) : 'cruise',
+    productType: isResort(reg) ? 'hotel'
+      : ['cruise', 'package', 'tour'].includes(reg.group_type) ? reg.group_type : 'cruise',
     productName: reg.product_name || null,
     destination: reg.destination || null,
     departDate: (stay && stay.departDate) || reg.depart_date || null,

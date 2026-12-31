@@ -568,6 +568,7 @@ export function noGroupPage(env, message) {
 
 const TYPE_WORDS = {
   cruise: 'Group cruise', package: 'Group package', lodging: 'Group resort stay',
+  allinclusive: 'All-inclusive resort stay',
   tour: 'Group tour', other: 'Group trip',
 };
 

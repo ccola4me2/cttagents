@@ -21,6 +21,7 @@ import { tripVaraPeople, takeToTripVara, forgetTripVara } from './peertv.js';
 import * as db from './db.js';
 import { syncFromCtt } from './deskcopy.js';
 import { listPricing, clientLines } from './pricing.js';
+import { isResort } from './groupsite.js';
 
 export const CABIN_STATUSES = ['held', 'deposit', 'paid', 'cancelled'];
 const GUESTS_PER_TC = 12;
@@ -691,7 +692,7 @@ export async function handleCabinsCsv(request, env, groupId) {
   const found = await groupFor(env, user, groupId);
   if (!found) return notFound('Group not found.');
   const rows = await loadRows(env, found.group.id, found.owner.id);
-  const unit = found.group.group_type === 'lodging' ? 'Room' : 'Cabin';
+  const unit = isResort(found.group) ? 'Room' : 'Cabin';
   const lines = [[unit, 'Category', 'Guests', 'Guest names', 'Booked by', 'Booking number', 'Status', `TC ${unit.toLowerCase()}`, 'Notes',
     'Total', 'Paid', 'Balance'].join(',')];
   for (const r of rows) {

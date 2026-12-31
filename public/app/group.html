@@ -172,11 +172,12 @@
                       <option value="cruise">Cruise</option>
                       <option value="package">Package</option>
                       <option value="lodging">Resort or hotel</option>
+                      <option value="allinclusive">All-inclusive resort</option>
                       <option value="tour">Tour</option>
                       <option value="other">Something else</option>
                     </select>
                     <p class="field-hint">Cabins, a package and a room block are held and sold
-                      differently. A resort or hotel group gets its page at mygrouppage.com.</p></div>
+                      differently. A resort or hotel group, all inclusive or not, gets its page at mygrouppage.com.</p></div>
                   <div class="field"><label for="status">Status</label>
                     <select id="status" name="status">
                       <option value="open">Open</option>
@@ -435,7 +436,7 @@
 import { api, mountShell, esc, money, dateFmt, daysUntil, showError, onSubmit }
   from '/js/app.js';
 import { mountSupplierPicker } from '/js/supplier-picker.js';
-import { u, unitsFor } from '/js/unit.js';
+import { u, unitsFor, isResortKind } from '/js/unit.js';
 const me = await mountShell();
 const ME = me.id;
 const IS_OWNER = me.role === 'admin';
@@ -2307,7 +2308,7 @@ async function save(values, toTop = true) {
   const host = document.getElementById('vendor-pick-field');
   const kind = () => {
     const v = form.elements.groupType.value;
-    if (v === 'lodging') return 'hotel';
+    if (isResortKind(v)) return 'hotel';
     if (v === 'other') return '';
     return v;
   };

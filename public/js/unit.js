@@ -19,6 +19,9 @@ const SWAPS = [
   [/sails /g, 'arrives '],
 ];
 
+// The two kinds of group that are a stay at a resort.
+export const isResortKind = (type) => type === 'lodging' || type === 'allinclusive';
+
 export function u(text) {
   return rooms ? SWAPS.reduce((s, [from, to]) => s.replace(from, to), String(text)) : String(text);
 }
@@ -28,7 +31,7 @@ export function u(text) {
 const written = new WeakMap();
 
 export function unitsFor(type, marked) {
-  rooms = type === 'lodging';
+  rooms = isResortKind(type);
   marked.forEach((el) => {
     const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
     for (let n = walker.nextNode(); n; n = walker.nextNode()) {
