@@ -2097,7 +2097,7 @@ async function load() {
   try {
     const d = await api(`/api/groups/${encodeURIComponent(groupId)}`);
     group = d.group;
-    unitsFor(group.group_type);
+    unitsFor(group.group_type, document.querySelectorAll('[data-units]'));
     isMine = group.user_id === ME;
     // On the desk every member works every group: its details, rates and sign-up page as well as its cabin sheet. Elsewhere an owner
     // reads an advisor's group and does not change it.
@@ -2332,7 +2332,7 @@ async function save(values, toTop = true) {
 
   form.elements.groupType.addEventListener('change', () => picker.refresh());
   form.elements.groupType.addEventListener('change', (e) => {
-    unitsFor(e.target.value);
+    unitsFor(e.target.value, document.querySelectorAll('[data-units]'));
     if (!groupId) document.getElementById('sub').textContent = u('A vendor is holding cabins for you. This is where you track them.');
   });
 })();

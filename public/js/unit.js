@@ -23,12 +23,13 @@ export function u(text) {
   return rooms ? SWAPS.reduce((s, [from, to]) => s.replace(from, to), String(text)) : String(text);
 }
 
-// The wording that sits in the page itself, marked data-units. The first wording is kept so a change of kind puts it back.
+// The wording that sits in the page itself: the page hands over the parts it marked. The first wording is kept so a change
+// of kind puts it back.
 const written = new WeakMap();
 
-export function unitsFor(type) {
+export function unitsFor(type, marked) {
   rooms = type === 'lodging';
-  document.querySelectorAll('[data-units]').forEach((el) => {
+  marked.forEach((el) => {
     const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
     for (let n = walker.nextNode(); n; n = walker.nextNode()) {
       if (!written.has(n)) written.set(n, n.nodeValue);

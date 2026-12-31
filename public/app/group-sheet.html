@@ -278,7 +278,7 @@ async function load() {
     data = await api(`/api/groups/${encodeURIComponent(groupId)}/cabins`);
   } catch (e) { sheet.innerHTML = ''; showError(err, e); return; }
   const g = data.group;
-  unitsFor(g.type);
+  unitsFor(g.type, document.querySelectorAll('[data-units]'));
   document.title = u(document.title);
   document.getElementById('title').textContent = g.name || u('Cabin sheet');
   document.getElementById('sub').textContent = [g.ship || g.vendor, g.groupCode ? `Group ${g.groupCode}` : '',
