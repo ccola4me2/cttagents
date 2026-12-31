@@ -2706,7 +2706,7 @@ export async function findAdvisorsClients(env, admin, name) {
   const part = (word) => `%${word.slice(0, 16)}%`;
   const { results } = await env.DB.prepare(
     `SELECT c.id, c.name, c.legal_first, c.legal_middle, c.legal_last,
-            COALESCE(NULLIF(TRIM(COALESCE(u.first_name,'') || ' ' || COALESCE(u.last_name,'')), ''), u.email) AS advisor
+            c.user_id, COALESCE(NULLIF(TRIM(COALESCE(u.first_name,'') || ' ' || COALESCE(u.last_name,'')), ''), u.email) AS advisor
        FROM clients c JOIN users u ON u.id = c.user_id
       WHERE u.agency_id = ? AND u.status = 'active' AND c.user_id <> ?
         AND ((REPLACE(REPLACE(LOWER(c.name), '.', ''), '''', '') LIKE ? AND REPLACE(REPLACE(LOWER(c.name), '.', ''), '''', '') LIKE ?)
@@ -2716,7 +2716,45 @@ export async function findAdvisorsClients(env, admin, name) {
   return (results || [])
     .filter((c) => couldBeSame(typed, c.name)
       || (c.legal_first && c.legal_last && couldBeSame(typed, [c.legal_first, c.legal_middle, c.legal_last].filter(Boolean).join(' '))))
-    .map((c) => ({ id: c.id, name: c.name, advisor: c.advisor }));
+    .map((c) => ({ id: c.id, name: c.name, advisor: c.advisor, userId: c.user_id }));
+}
+
+/**
+ * Whose party is this, for an owner with a confirmation in hand? The first name is the client it is made out to. Nothing when
+ * that client is on the owner's own book, or nobody here is an advisor's. `sure` only when one advisor has the lead by that
+ * very name: the answer says who is paid, so anything looser is asked.
+ */
+export async function advisorsForParty(env, admin, names) {
+  const none = { advisors: [], sure: false };
+  const [lead, ...others] = names;
+  if (!lead || admin.role !== 'admin' || !admin.agency_id) return none;
+  if (await findSameClient(env, admin.id, lead, { ask: true })) return none;
+  let hits = await findAdvisorsClients(env, admin, lead);
+  const byLead = hits.length > 0;
+  if (!byLead) {
+    for (const name of others) {
+      // Somebody of the owner's own in the party makes it the owner's party.
+      if (await findSameClient(env, admin.id, name, { ask: true })) return none;
+      hits = hits.concat(await findAdvisorsClients(env, admin, name));
+    }
+  }
+  const byAdvisor = new Map();
+  for (const hit of hits) {
+    const entry = byAdvisor.get(hit.userId) || { id: hit.userId, name: hit.advisor, clients: [] };
+    if (!entry.clients.includes(hit.name)) entry.clients.push(hit.name);
+    byAdvisor.set(hit.userId, entry);
+  }
+  const advisors = [...byAdvisor.values()];
+  const exact = hits.some((h) => h.name.trim().toLowerCase() === String(lead).trim().toLowerCase());
+  return { advisors, sure: byLead && advisors.length === 1 && exact };
+}
+
+/** The account something is being filed under: the reader, or an active advisor of an owner's own agency. Null when it may not be. */
+export async function advisorFor(env, actor, advisorId) {
+  if (!advisorId || advisorId === actor.id) return actor;
+  if (actor.role !== 'admin' || !actor.agency_id) return null;
+  const owner = await getUserById(env, advisorId);
+  return owner && owner.agency_id === actor.agency_id && owner.status === 'active' ? owner : null;
 }
 
 /**

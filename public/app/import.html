@@ -69,6 +69,7 @@ Guest 1: COLE/DEBORAH"></textarea>
             <p class="label" id="conf-ready" style="margin:0 0 .4rem;">Ready to make this reservation</p>
             <p id="conf-summary" style="margin:0 0 .5rem;font-size:1.05rem;"></p>
             <p class="field-hint" id="conf-will" style="margin:0;"></p>
+            <div id="conf-owner"></div>
           </div>
           <details id="conf-details" style="border-top:1px solid var(--navy-100);">
             <summary class="card-pad" style="cursor:pointer;font-weight:600;">Check the details</summary>
@@ -649,6 +650,53 @@ function groupField(label, read) {
     + '<p class="field-hint" style="margin:.2rem 0 0;">' + (source ? 'read from: ' + esc(source) : 'Choose the group this belongs to, if any.') + '</p></div>';
 }
 
+// ---- Whose client an upload is ------------------------------------------------------------
+// An owner uploading an advisor's client's confirmation: filed under the owner it made second copies of the clients and took
+// the commission with it. So the names are looked up, and the page says whose they are before anything is saved.
+const myself = (await api('/api/auth/me').catch(() => ({}))).user || {};
+const ownerBox = document.getElementById('conf-owner');
+let whose = '';          // The advisor to file under. '' is the reader, null is a choice not yet made.
+let whoseAsked = null;   // The names last looked up. Null when they have not been, or could not be.
+let whoseLooking = Promise.resolve();
+
+function checkWhose() {
+  if (targetId || myself.role !== 'admin') return Promise.resolve();
+  const lead = (document.getElementById('cf-clientName') || {}).value || '';
+  const people = document.querySelectorAll('[data-gname]').length > 1 ? guestList() : [];
+  const names = guestsToFile(lead, people).map((g) => g.name.trim()).filter(Boolean).slice(0, 8);
+  const key = names.join('|').toLowerCase();
+  if (key === whoseAsked) return whoseLooking;
+  whoseAsked = key;
+  whose = '';
+  ownerBox.innerHTML = '';
+  whoseLooking = (async () => {
+    if (!names.length) return;
+    let party;
+    try {
+      const also = names.slice(1).map((n) => `&also=${encodeURIComponent(n)}`).join('');
+      party = (await api(`/api/clients/same?party=1&name=${encodeURIComponent(names[0])}${also}`)).party;
+    } catch { if (whoseAsked === key) whoseAsked = null; return; }
+    const found = (party && party.advisors) || [];
+    if (whoseAsked !== key || !found.length) return;
+    whose = party.sure ? found[0].id : null;
+    // A list with no name of its own, so it is not sent with the reservation as a field.
+    const option = (value, label, on) => `<option value="${esc(value)}"${on ? ' selected' : ''}>${label}</option>`;
+    ownerBox.innerHTML = `<div class="notice notice-info" style="margin:.8rem 0 0;">
+      <div style="margin-bottom:.4rem;">${found.map((a) => a.clients.map((c) => `<strong>${esc(c)}</strong> is <strong>${esc(a.name)}</strong>'s client.`).join(' ')).join(' ')}</div>
+      <select aria-label="Who to file this reservation under">
+        ${party.sure ? '' : option('?', 'Choose who to file this reservation under', true)}
+        ${found.map((a) => option(a.id, `File it under ${esc(a.name)}: their client, their commission`, a.id === whose)).join('')}
+        ${option('', 'File it under me', false)}
+      </select>
+    </div>`;
+    ownerBox.querySelector('select').addEventListener('change', (e) => { whose = e.target.value === '?' ? null : e.target.value; });
+  })();
+  return whoseLooking;
+}
+document.getElementById('conf-result').addEventListener('change', (e) => {
+  if (e.target.id === 'cf-clientName' || e.target.hasAttribute('data-gname')) checkWhose();
+});
+
 async function loadInbox() {
   const addr = document.getElementById('inbox-address');
   const list = document.getElementById('inbox-list');
@@ -774,6 +822,8 @@ document.getElementById('conf-read').addEventListener('click', async () => {
   drawItineraryDays(read.itinerary || []);
   drawSummary(read);
   confResult.hidden = false;
+  whoseAsked = null;
+  checkWhose();
 });
 
 /**
@@ -856,6 +906,7 @@ async function postPaid(bookingId, body) {
  */
 async function unwantedTasks(bookingId, who) {
   const skip = new Set();
+  const open = new Set();
   try {
     const rec = await api(`/api/bookings/${encodeURIComponent(bookingId)}/record`);
     const pays = (rec && rec.payments) || [];
@@ -866,8 +917,8 @@ async function unwantedTasks(bookingId, who) {
     // A deposit that is the whole fare is posted as paid with no final balance row, so its final payment to-do is moot too.
     const deps = pays.filter((p) => p.kind === 'deposit' && p.payment_class === 'hard');
     if (deps.length && deps.every((p) => p.paid_date) && !pays.some((p) => p.kind === 'final')) skip.add('Final payment due for');
+    for (const x of (rec && rec.tasks) || []) if (!x.done_at) open.add(x.title);
   } catch { /* nothing known, so nothing skipped */ }
-  const open = new Set();
   try {
     const t = await api(`/api/tasks?state=open&q=${encodeURIComponent(`due for ${who}`)}`);
     for (const x of (t && t.tasks) || []) {
@@ -972,7 +1023,18 @@ document.getElementById('conf-create').addEventListener('click', async () => {
   // confirmation holds about them, and each becomes a traveller, and the party a household. Somebody already on the books is
   // asked about before anything on their record is changed.
   const filing = guestsToFile(body.clientName, people);
-  const review = filing.length ? await reviewGuests(filing) : { accept: [], household: false };
+  await checkWhose();
+  if (!targetId && myself.role === 'admin' && (whoseAsked === null || whose === null)) {
+    createErr.textContent = whose === null ? 'Choose who to file this reservation under, above.'
+      : 'Could not check whose client this is. Press the button again.';
+    createErr.hidden = false;
+    createErr.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    return;
+  }
+  if (whose) body.forAdvisorId = whose;
+  // The guests go on the same book as the reservation.
+  const under = targetId ? { bookingId: targetId } : (whose ? { forAdvisorId: whose } : {});
+  const review = filing.length ? await reviewGuests(filing, under) : { accept: [], household: false };
   if (!review) return;
   // Somebody already on the books goes on the reservation and its travellers under the name on their record.
   const used = (name) => (review.names || {})[String(name || '').trim().toLowerCase()] || name;
@@ -989,7 +1051,7 @@ document.getElementById('conf-create').addEventListener('click', async () => {
     if (filing.length) {
       try {
         await api('/api/import/guests', { method: 'POST',
-          body: { guests: filing, preview: false, accept: review.accept, household: review.household, separate: review.separate } });
+          body: { guests: filing, preview: false, accept: review.accept, household: review.household, separate: review.separate, ...under } });
       } catch (e4) { afterwards.push(`the guests were not filed as clients (${esc(e4.message)})`); }
     }
     let res;

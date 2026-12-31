@@ -156,10 +156,10 @@ const FIELD_WORD = { birthday: 'Birthday', email: 'Email', phone: 'Phone' };
  * Resolves with what to send back, or null if the person cancelled. When nothing is already on
  * file that would change, there is nothing to ask and it carries on.
  */
-export async function reviewGuests(guests) {
+export async function reviewGuests(guests, under = {}) {
   let plan;
   try {
-    plan = await api('/api/import/guests', { method: 'POST', body: { guests, preview: true } });
+    plan = await api('/api/import/guests', { method: 'POST', body: { guests, preview: true, ...under } });
   } catch {
     // Not a reason to stop somebody taking a booking. The reservation is made without it.
     return { accept: [], household: false, skipped: true };

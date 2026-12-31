@@ -12,7 +12,7 @@
 // would be filled and every difference that would be replaced is listed first, and only the
 // ones ticked are written. The page asks with preview: true, then sends the answers back.
 
-import { json, badRequest, clean, cleanDate, now, readJson } from './util.js';
+import { json, badRequest, notFound, clean, cleanDate, now, readJson } from './util.js';
 import { requireUser } from './auth.js';
 import * as db from './db.js';
 import { createHousehold } from './households.js';
@@ -105,16 +105,22 @@ export async function handleFileGuests(request, env) {
   const guests = readGuests(body);
   if (!guests.length) return badRequest('There are no guests to file.');
 
+  // Guests are filed on the book the reservation is on, or is going on. For an owner that can be an advisor's.
+  const bookingId = clean(body.bookingId, 64);
+  const owner = bookingId ? await db.writerForBooking(env, user, bookingId)
+    : await db.advisorFor(env, user, clean(body.forAdvisorId, 64));
+  if (!owner) return notFound(bookingId ? 'Reservation not found.' : 'Advisor not found.');
+
   const separate = new Set(Array.isArray(body.separate) ? body.separate.map(Number) : []);
   const found = [];
-  for (let i = 0; i < guests.length; i += 1) found.push(await findClient(env, user, guests[i], separate.has(i)));
+  for (let i = 0; i < guests.length; i += 1) found.push(await findClient(env, owner, guests[i], separate.has(i)));
   // Then the same person spelled differently, such as with a middle initial. After the exact ones, so nobody is taken twice.
   for (let i = 0; i < guests.length; i += 1) {
     if (found[i] || separate.has(i)) continue;
     // `sure` is a caller with nobody to ask, which only takes what is certain.
-    const near = await db.findSameClient(env, user.id, guests[i].name,
+    const near = await db.findSameClient(env, owner.id, guests[i].name,
       { except: found.filter(Boolean).map((c) => c.id), ask: body.sure !== true });
-    if (near) found[i] = await db.getClient(env, db.selfScope(user), { id: near.id });
+    if (near) found[i] = await db.getClient(env, db.selfScope(owner), { id: near.id });
   }
   const plan = householdPlan(found);
 
@@ -151,7 +157,7 @@ export async function handleFileGuests(request, env) {
         sets.push(`${d.field} = ?`); binds.push(g[d.field]);
       }
     } else {
-      const id = await db.resolveClient(env, user.id, g.name);
+      const id = await db.resolveClient(env, owner.id, g.name);
       if (!id) continue;
       client = { id, name: g.name, household_id: null };
       made.push(g.name);
@@ -162,7 +168,7 @@ export async function handleFileGuests(request, env) {
     if (sets.length) {
       await env.DB.prepare(
         `UPDATE clients SET ${sets.join(', ')}, updated_at = ? WHERE id = ? AND user_id = ?`
-      ).bind(...binds, now(), client.id, user.id).run();
+      ).bind(...binds, now(), client.id, owner.id).run();
     }
     ids.push(client);
   }
@@ -171,19 +177,19 @@ export async function handleFileGuests(request, env) {
   if (body.household === true && ids.length >= 2) {
     const next = householdPlan(ids);
     if (next.action === 'new') {
-      household = await createHousehold(env, user.id, ids.map((c) => ({ id: c.id, name: c.name })), {});
+      household = await createHousehold(env, owner.id, ids.map((c) => ({ id: c.id, name: c.name })), {});
     } else if (next.action === 'join') {
       const marks = ids.map(() => '?').join(',');
       await env.DB.prepare(
         `UPDATE clients SET household_id = ?, updated_at = ?
           WHERE user_id = ? AND id IN (${marks}) AND household_id IS NULL`
-      ).bind(next.id, now(), user.id, ...ids.map((c) => c.id)).run();
+      ).bind(next.id, now(), owner.id, ...ids.map((c) => c.id)).run();
       household = { id: next.id, joined: true };
     }
   }
 
-  await db.logActivity(env, user.id, 'client.guests',
-    `Filed ${ids.length} guest${ids.length === 1 ? '' : 's'} from a confirmation`,
+  await db.logActivity(env, owner.id, 'client.guests',
+    db.byHand(`Filed ${ids.length} guest${ids.length === 1 ? '' : 's'} from a confirmation`, user, owner),
     { added: made.length, household: household ? household.id : null });
 
   return json({ ok: true, clients: ids.map((c) => ({ id: c.id, name: c.name })), added: made, household });

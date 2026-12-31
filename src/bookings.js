@@ -842,6 +842,10 @@ export async function handleCreateBooking(request, env) {
       if (owner.status !== 'active') return badRequest('That account is not active, so nothing can be filed under it.');
       chosen = await env.DB.prepare('SELECT id, name FROM clients WHERE id = ? AND user_id = ?').bind(id, owner.id).first();
     }
+  } else if (raw.forAdvisorId) {
+    // An uploaded confirmation says which advisor, not which record: the party may be theirs and the lead new to everybody.
+    owner = await db.advisorFor(env, user, clean(raw.forAdvisorId, 64));
+    if (!owner) return notFound('Advisor not found.');
   }
 
   // A group number typed in with no group chosen finds its group.

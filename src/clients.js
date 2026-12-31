@@ -519,12 +519,18 @@ export async function upsertClient(env, user, body) {
 /**
  * Is a name about to be booked somebody already on the books? Asked by the reservation form before it makes a new client.
  *
- * `client` is the reader's own record. `elsewhere` is for an owner only: the advisors whose client this is.
+ * `client` is the reader's own record. `elsewhere` is for an owner only: the advisors whose client this is. With `party=1` the
+ * other people travelling come as `also`, and `party` answers whose booking the whole of it is.
  */
 export async function handleSameClient(request, env) {
   const { user, response } = await requireUser(request, env);
   if (response) return response;
-  const name = clean(new URL(request.url).searchParams.get('name'), 120);
+  const query = new URL(request.url).searchParams;
+  const name = clean(query.get('name'), 120);
+  if (query.get('party') === '1') {
+    const also = query.getAll('also').slice(0, 7).map((n) => clean(n, 120)).filter(Boolean);
+    return json({ party: await db.advisorsForParty(env, user, [name, ...also]) });
+  }
   const found = name ? await db.findSameClient(env, user.id, name, { ask: true }) : null;
   return json({
     client: found ? { id: found.id, name: found.name, email: found.email, phone: found.phone } : null,

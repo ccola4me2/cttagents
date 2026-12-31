@@ -8902,6 +8902,31 @@ async function main() {
     check(filed.status === 201 && theirs?.user_id === advisorId && theirs?.client_id === first,
       'the reservation lands on the advisor\'s book, under the record they already have',
       JSON.stringify([filed.status, theirs?.user_id, theirs?.client_id]));
+
+    // The same for an uploaded confirmation, which names a party and no record.
+    const whose = (names) => call(admin, 'GET',
+      `/api/clients/same?party=1&name=${encodeURIComponent(names[0])}${names.slice(1).map((n) => `&also=${encodeURIComponent(n)}`).join('')}`);
+    const exact = await whose([ollie, `Pia Theirs${stamp}`]);
+    check(exact.data?.party?.sure === true && exact.data.party.advisors?.[0]?.id === advisorId,
+      'an upload of an advisor\'s client names the advisor', JSON.stringify(exact.data));
+    const loose = await whose([`Rex Unknown${stamp}`, `Pia Theirs${stamp}`]);
+    check(loose.data?.party?.sure === false && loose.data.party.advisors?.[0]?.id === advisorId,
+      'and only asks when the lead is not one of theirs', JSON.stringify(loose.data));
+    const party = [{ name: ollie }, { name: `Quin Theirs${stamp}` }];
+    const sorted = await call(admin, 'POST', '/api/import/guests', { guests: party, preview: false, household: true, forAdvisorId: advisorId });
+    const newGuest = (sorted.data?.clients || []).find((c) => c.name === `Quin Theirs${stamp}`)?.id;
+    if (newGuest) cleanup('the guest filed for the advisor', () => call(advisor, 'DELETE', `/api/clients/${newGuest}`));
+    const theirBook = await call(advisor, 'GET', `/api/clients/same?name=${encodeURIComponent(`Quin Theirs${stamp}`)}`);
+    check(sorted.data?.clients?.some((c) => c.id === first) && theirBook.data?.client?.id === newGuest,
+      'the guests are filed on the advisor\'s book, with no second copy of the lead', JSON.stringify([sorted.data, theirBook.data]));
+    const uploaded = await call(admin, 'POST', '/api/bookings', {
+      clientName: ollie, forAdvisorId: advisorId, supplier: `Upload Line ${stamp}`, departDate: isoDay(300), gross: '900', status: 'booked',
+    });
+    if (uploaded.data?.booking?.id) cleanup('the uploaded reservation', () => dropBooking(uploaded.data.booking.id));
+    check(uploaded.data?.booking?.user_id === advisorId && uploaded.data.booking.client_id === first,
+      'and the reservation joins the record they have', JSON.stringify([uploaded.status, uploaded.data?.booking?.user_id]));
+    const notAllowed = await call(advisor, 'POST', '/api/import/guests', { guests: party, forAdvisorId: adminId });
+    check(notAllowed.status === 404, 'an advisor cannot file on anybody else\'s book', String(notAllowed.status));
   }
 
   // Near spellings are offered too. A plain name that fits two different middle initials is two questions, not one card of

@@ -303,6 +303,14 @@ export async function autoCreate(env, { user, read, pdf, headers, from, dispatch
   ).bind(user.id, String(f.confirmationNumber)).first().catch(() => null);
   if (dup) return { held: true, reason: `You already have a reservation with confirmation number ${f.confirmationNumber}.` };
 
+  // An owner forwarding an advisor's client: it waits, and the Import page asks whose it is, not filed under the owner unasked.
+  const lead = String(f.clientName || '').trim();
+  const party = await db.advisorsForParty(env, user,
+    [lead, ...(read.guests || []).filter((n) => String(n).trim().toLowerCase() !== lead.toLowerCase()).slice(0, 7)]);
+  if (party.advisors.length) {
+    return { held: true, reason: `This looks like ${party.advisors[0].name}'s client. Review it and choose who to file it under.` };
+  }
+
   const day = await env.DB.prepare(
     "SELECT COUNT(*) AS n FROM activity_log WHERE user_id = ? AND kind = 'inbox.autocreated' AND created_at > ?"
   ).bind(user.id, Math.floor(Date.now() / 1000) - 86400).first().catch(() => ({ n: 0 }));
