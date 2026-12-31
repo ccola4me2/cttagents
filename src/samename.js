@@ -36,6 +36,8 @@ function agree(a, b, wholeNames) {
   if (!x.full || !y.full) return false;
   if (x.full === y.full) return true;
   if (!x.last || x.first !== y.first || x.last !== y.last || x.suffix !== y.suffix) return false;
+  // "Robert and Kristy Kielar" is a couple, not Robert with a middle name.
+  if ([...x.middle, ...y.middle].some((m) => m === 'and' || m === '&')) return false;
   if (!x.middle.length || !y.middle.length) return wholeNames || [...x.middle, ...y.middle].every((m) => m.length === 1);
   return x.middle.length === y.middle.length
     && x.middle.every((m, i) => m === y.middle[i] || initialOf(m, y.middle[i]) || initialOf(y.middle[i], m));
