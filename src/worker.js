@@ -266,6 +266,7 @@ import { handleGroupList } from './groupmanifest.js';
 import { handleSlugCheck, handleSetSlug, handleReleaseSlug, handlePublicSlugTaken } from './groupslug.js';
 import { handleUploadPicture, handleRemovePicture, serveGroupPicture } from './grouppicture.js';
 import { handleUploadPhoto, handleRemovePhoto, serveGroupPhoto } from './groupphotos.js';
+import { handleSaveSignup } from './groupsignup.js';
 import { handleUploadGroupFile, handleDeleteGroupFile, serveGroupFile } from './groupfiles.js';
 import {
   handleListQuickProposals, handleCreateQuickProposal, handleGetQuickProposal, handleSaveQuickProposal,
@@ -993,6 +994,7 @@ async function routeApi(request, env, path, method) {
   const groupSlugMatch = path.match(/^\/api\/groups\/([^/]+)\/slug$/);
   const groupRepeatMatch = path.match(/^\/api\/groups\/([^/]+)\/repeat$/);
   const groupRatesMatch = path.match(/^\/api\/groups\/([^/]+)\/rates$/);
+  const groupSignupMatch = path.match(/^\/api\/groups\/([^/]+)\/signup$/);
   const groupPictureMatch = path.match(/^\/api\/groups\/([^/]+)\/picture$/);
   const groupPhotosMatch = path.match(/^\/api\/groups\/([^/]+)\/photos(?:\/([^/]+))?$/);
   const cabinsMatch = path.match(/^\/api\/groups\/([^/]+)\/cabins$/);
@@ -1402,6 +1404,7 @@ async function routeApi(request, env, path, method) {
   if (path === '/api/group-slugs/release' && method === 'POST') return handleReleaseSlug(request, env);
   if (groupRepeatMatch && method === 'POST') return handleRepeatGroup(request, env, groupRepeatMatch[1]);
   if (groupRatesMatch && method === 'PUT') return handleSaveGroupRates(request, env, groupRatesMatch[1]);
+  if (groupSignupMatch && method === 'PUT') return handleSaveSignup(request, env, groupSignupMatch[1]);
   if (groupFilesMatch && method === 'POST') return handleUploadGroupFile(request, env, groupFilesMatch[1]);
   if (groupFileMatch && method === 'DELETE') return handleDeleteGroupFile(request, env, groupFileMatch[1], groupFileMatch[2]);
   // The sheet behind a group: who booked which cabin, and the tour conductor credits the guests have earned.

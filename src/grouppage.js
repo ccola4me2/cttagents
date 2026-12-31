@@ -34,6 +34,7 @@ import { seal, piiReady } from './pii.js';
 import { turnstileWidget, verifyTurnstile, TURNSTILE_FAILED } from './turnstile.js';
 import { sendSignupNoticeEmail } from './email.js';
 import { listGroupFiles } from './groupfiles.js';
+import { loadSignup, roomPrice, roomSchedule, signupCards, readAnswers } from './groupsignup.js';
 import { listGroupPhotos } from './groupphotos.js';
 import { portName } from './ports.js';
 import { recordVisit } from './groupstats.js';
@@ -668,6 +669,7 @@ function heroBlock(g, brand, contact, state, base, env, next, rates = []) {
       ${g.headline && where ? `<p class="hero-where">${esc(where)}</p>` : ''}
       ${lowest && state !== 'departed' ? `<p class="hero-price">From <b>${esc(money(lowest))}</b> per guest
         <span>taxes and fees included</span></p>` : ''}
+      ${!lowest && fromRoom(rates) && state !== 'departed' ? `<p class="hero-price">From <b>${esc(money(fromRoom(rates)))}</b> per room</p>` : ''}
       <div class="hero-cta">${buttons}</div>
     </div></header>`;
 }
@@ -679,12 +681,20 @@ export function fromPrice(rates) {
   return all.length ? Math.min(...all) : 0;
 }
 
+/** The lowest price of a room sold by the room, or 0. */
+export function fromRoom(rates) {
+  const all = (rates || []).filter((r) => roomPrice(r) && !(r.metered && r.left === 0)).map(roomPrice);
+  return all.length ? Math.min(...all) : 0;
+}
+
 export function glance(g, rates) {
-  const nights = nightsOf(g);
+  // Stays of different lengths have no one number of nights: the group's dates are only the window they fall in.
+  const stays = (rates || []).filter(roomPrice).length > 1;
+  const nights = stays ? 0 : nightsOf(g);
   // How many cabins are left is for the desk, not for a client.
   const tiles = [
-    g.depart_date ? [isResort(g) ? 'Arrive' : 'Sails', sayDate(g.depart_date), ''] : null,
-    g.return_date ? [isResort(g) ? 'Leave' : 'Returns', sayDate(g.return_date), ''] : null,
+    g.depart_date ? [stays ? 'From' : isResort(g) ? 'Arrive' : 'Sails', sayDate(g.depart_date), ''] : null,
+    g.return_date ? [stays ? 'To' : isResort(g) ? 'Leave' : 'Returns', sayDate(g.return_date), ''] : null,
     nights ? ['Nights', String(nights), ''] : null,
     g.departure_port && !isResort(g) ? ['Sailing from', portName(g.departure_port), ''] : null,
   ].filter(Boolean).slice(0, 4);
@@ -757,21 +767,25 @@ export function cabinPrice(r) {
 
 const ordinalOf = (n) => `${n}${({ 1: 'st', 2: 'nd', 3: 'rd' })[n] || 'th'}`;
 
-export function rateCards(rates, base, state, contact = {}, g = null) {
+export function rateCards(rates, base, state, contact = {}, g = null, signup = null) {
   if (!rates.length) return '';
   const w = wordsFor(g);
+  const byRoom = rates.some(roomPrice);
   // A client is never told how many cabins are left. A cabin that has none stays on the page with no price, and the way to ask is a call.
   const phone = String((contact && contact.phone) || '').trim();
   const dial = phone.replace(/[^\d+]/g, '');
   const open = state === 'open' || state === 'full';
-  return `<div class="card"><h2>${w.Units} and rates</h2>
-    <p class="muted" style="margin:-.4rem 0 .7rem;">Prices are per guest and include taxes and
+  const perGuestIntro = `<p class="muted" style="margin:-.4rem 0 .7rem;">Prices are per guest and include taxes and
       fees, and each ${w.unit} shows what the whole ${w.unit} comes to. ${isResort(g) ? 'Anything bought separately is not included.'
     : 'Gratuities are not included, and neither is anything bought separately.'} The trip is
       paid to the travel supplier through us, and never on this page.</p>${
   // Said only when it is true of every cabin on offer: a group that does sell a solo rate must not be told it has none.
   rates.some((r) => /single/i.test(String(r.occupancy || ''))) ? '' : `<p class="occ-note"><b>Occupancy.</b> Every ${isResort(g) ? 'room' : 'stateroom'} is offered at a minimum
-      of double occupancy. Solo (single occupancy) rates are not available for this group.</p>`}<div class="rates">${
+      of double occupancy. Solo (single occupancy) rates are not available for this group.</p>`}`;
+  const roomIntro = `<p class="muted" style="margin:-.4rem 0 .7rem;">Each price is for the room, for the dates shown. The trip is paid
+    to the travel supplier through us, and never on this page.</p>`;
+  return `<div class="card"><h2>${w.Units} and rates</h2>
+    ${byRoom ? roomIntro : perGuestIntro}<div class="rates">${
   rates.map((r) => {
     const out = r.metered && r.left === 0;
     const occupancy = occupancyWords(r.occupancy);
@@ -784,7 +798,11 @@ export function rateCards(rates, base, state, contact = {}, g = null) {
     const cabin = out ? { cents: 0 } : cabinPrice(r);
     const wholeCabin = cabin.cents
       ? `<div class="cabin-price"><span>Whole ${w.unit}</span><b>${esc(money(cabin.cents))}</b></div>` : '';
-    const price = !out && r.per_guest_cents
+    const room = out ? 0 : roomPrice(r);
+    const schedule = roomSchedule(room, signup);
+    const pays = schedule.length
+      ? `<div class="extra-guests">${schedule.map((p) => `<div><span>${esc(p.label)}</span><b>${esc(money(p.cents))}</b></div>`).join('')}</div>` : '';
+    const price = room ? `<span class="price">${money(room)}<span class="unit">per ${w.unit}</span></span>` : !out && r.per_guest_cents
       ? `<span class="price">${money(r.per_guest_cents + (Number(r.taxes_cents) || 0))}<span class="unit">per guest</span><span class="per">guests 1 and 2</span></span>`
       : '<span class="price call">Call for pricing</span>';
     const action = !open ? '' : out
@@ -796,11 +814,12 @@ export function rateCards(rates, base, state, contact = {}, g = null) {
       <div class="rate-top"><div class="rate-name"><b>${esc(r.room_type)}</b>${occupancy ? `<span class="occ">${esc(occupancy)}</span>` : ''}</div>
         ${price}</div>
       ${extras}
+      ${pays}
       ${wholeCabin}
       ${action ? `<div class="rate-foot">${action}</div>` : ''}
     </div>`;
   }).join('')
-}</div></div>`;
+}</div>${signup && signup.note ? `<p class="muted" style="margin:.9rem 0 0;">${esc(signup.note)}</p>` : ''}</div>`;
 }
 
 /**
@@ -823,7 +842,7 @@ export function depositWords(g) {
  * How to book, with the dates in it. One list a client can follow from the top: choose, deposit, passports, final payment, each with what
  * it is in plain words and the day it is due. Once booking has closed it is only the dates, with no step to choose a cabin.
  */
-export function bookingBlock(g, base, state) {
+export function bookingBlock(g, base, state, signup = null) {
   const open = state === 'open' || state === 'full';
   const steps = [];
   const w = wordsFor(g);
@@ -834,19 +853,23 @@ export function bookingBlock(g, base, state) {
       action: `<a class="pick-btn" href="${base}/register">${state === 'full' ? 'Join the waitlist' : `Reserve your ${w.unit}`}</a>`,
     });
   }
+  const room = signup && signup.room;
   steps.push({
     title: 'Pay your deposit',
-    text: `${depositWords(g)} We will send you a separate payment link once your booking is confirmed.`,
+    text: `${room && room.deposit ? `${money(room.deposit)} per ${w.unit} holds your ${w.unit}.` : depositWords(g)} We will send you a separate payment link once your booking is confirmed.`,
   });
+  if (room && room.midDate && room.midPercent) {
+    steps.push({ title: 'Second payment', text: `Brings what you have paid to ${room.midPercent}% of the price.`, when: `Due ${sayDate(room.midDate)}` });
+  }
   if (g.passport_due) {
     steps.push({ title: 'Passports', text: 'Send us each traveller\'s passport details.', when: `In by ${sayDate(g.passport_due)}` });
   }
   steps.push({
     title: 'Final payment',
     text: 'Pay the rest of the trip cost.',
-    when: g.final_payment_due ? `Due ${sayDate(g.final_payment_due)}` : 'We will confirm the date with you',
+    when: (room && room.finalDate) || g.final_payment_due ? `Due ${sayDate((room && room.finalDate) || g.final_payment_due)}` : 'We will confirm the date with you',
   });
-  if (!open && !g.deposit_per_guest_cents && !g.suite_deposit_per_guest_cents && !g.final_payment_due && !g.passport_due) return '';
+  if (!open && !room && !g.deposit_per_guest_cents && !g.suite_deposit_per_guest_cents && !g.final_payment_due && !g.passport_due) return '';
   return `<div id="book" class="card"><h2>${open ? 'How to book' : 'Payment dates'}</h2><ol class="steps">${
     steps.map((st, i) => `<li><span class="n">${i + 1}</span>
       <span class="s-body"><span class="s-title">${esc(st.title)}</span><span class="s-text">${esc(st.text)}</span></span>${
@@ -992,6 +1015,7 @@ export async function renderGroupTripPage(request, env, rawRef) {
   const contact = await contactFor(env, g.user_id);
   const files = await listGroupFiles(env, g.id, g.user_id);
   const photos = await listGroupPhotos(env, g.id);
+  const signup = await loadSignup(env, g.id, g.user_id);
   const state = standing(g, rates);
   const canonical = canonicalOf(env, g, ref);
   const next = state === 'departed' ? await nextSailing(env, g) : null;
@@ -1008,9 +1032,9 @@ export async function renderGroupTripPage(request, env, rawRef) {
   const live = state !== 'departed';
   const section = (id, html) => (html ? html.replace('<div class="card', `<div id="${id}" class="card`) : '');
   const parts = {
-    cabins: live ? section('cabins', rateCards(rates, base, state, contact, g)) : '',
+    cabins: live ? section('cabins', rateCards(rates, base, state, contact, g, signup)) : '',
     group: live ? section('group', amenitiesBlock(g)) : '',
-    pay: live ? bookingBlock(g, base, state) : '',
+    pay: live ? bookingBlock(g, base, state, signup) : '',
     plan: itineraryBlock(g) ? section('itinerary', itineraryBlock(g)) : '',
     drinks: live ? section('extras', extrasBlock('Drink packages',
       'Prices and availability are subject to change. Ask us to add one to your booking.', g.drinks_json)) : '',
@@ -1036,7 +1060,7 @@ export async function renderGroupTripPage(request, env, rawRef) {
     </div></nav>`;
   const lowest = fromPrice(rates);
   const mbar = reserve ? `<div class="mbar"><span>${lowest
-    ? `From <b>${esc(money(lowest))}</b> per guest` : 'Call for pricing'}</span>
+    ? `From <b>${esc(money(lowest))}</b> per guest` : fromRoom(rates) ? `From <b>${esc(money(fromRoom(rates)))}</b> per room` : 'Call for pricing'}</span>
     <a href="${base}/register">${state === 'full' ? 'Waitlist' : 'Reserve'}</a></div>` : '';
 
   const body = [
@@ -1151,21 +1175,23 @@ if (navigator.share) {
 
 // --------------------------------------------------------- registering --
 
-function travellerBlock(i, withPassport) {
+function travellerBlock(i, withPassport, short = false, two = false) {
   const n = i + 1;
-  const req = i === 0 ? ' <span class="req">*</span>' : '';
+  const must = i === 0 || (two && i === 1);
+  const req = must ? ' <span class="req">*</span>' : '';
+  const legend = two && i < 2 ? (i === 0 ? 'Primary guest' : 'Second guest') : `Traveller ${n}`;
   return `<fieldset>
-    <legend>${n === 1 ? 'Traveller 1' : `Traveller ${n}`}</legend>
+    <legend>${legend}</legend>
     <div class="field"><label for="t${i}name">Full name, as it is on the passport${req}</label>
-      <input id="t${i}name" name="t${i}name" maxlength="120"${i === 0 ? ' required' : ''}
+      <input id="t${i}name" name="t${i}name" maxlength="120"${must ? ' required' : ''}
         autocomplete="off"></div>
     <div class="grid2">
-      <div class="field"><label for="t${i}dob">Date of birth</label>
-        <input id="t${i}dob" name="t${i}dob" type="date"></div>
+      <div class="field"><label for="t${i}dob">Date of birth${short ? req : ''}</label>
+        <input id="t${i}dob" name="t${i}dob" type="date"${short && must ? ' required' : ''}></div>
       <div class="field"><label for="t${i}email">Email</label>
         <input id="t${i}email" name="t${i}email" type="email" maxlength="254"></div>
     </div>
-    ${withPassport ? `<div class="grid2">
+    ${withPassport && !short ? `<div class="grid2">
       <div class="field"><label for="t${i}passport">Passport number</label>
         <input id="t${i}passport" name="t${i}passport" maxlength="40" autocomplete="off"></div>
       <div class="field"><label for="t${i}expiry">Passport expires</label>
@@ -1173,14 +1199,14 @@ function travellerBlock(i, withPassport) {
       <div class="field"><label for="t${i}country">Country of issue</label>
         <input id="t${i}country" name="t${i}country" maxlength="60" autocomplete="off"></div>
     </div>` : ''}
-    <div class="field"><label for="t${i}dietary">Dietary needs or allergies</label>
+    ${short ? '' : `<div class="field"><label for="t${i}dietary">Dietary needs or allergies</label>
       <input id="t${i}dietary" name="t${i}dietary" maxlength="300"></div>
     <div class="field"><label for="t${i}access">Anything that would make the trip easier</label>
-      <input id="t${i}access" name="t${i}access" maxlength="300"></div>
+      <input id="t${i}access" name="t${i}access" maxlength="300"></div>`}
   </fieldset>`;
 }
 
-export function ratePicker(rates, wanted = '', g = null) {
+export function ratePicker(rates, wanted = '', g = null, signup = null) {
   const w = wordsFor(g);
   if (!rates.length) {
     return `<p class="muted">No ${w.grade}s have been loaded for this trip yet. Register `
@@ -1192,13 +1218,15 @@ export function ratePicker(rates, wanted = '', g = null) {
     // What a guest pays for the cabin, taxes and fees included, as the page says everywhere.
     const all = !out && r.per_guest_cents ? r.per_guest_cents + (Number(r.taxes_cents) || 0) : 0;
     const cabin = out ? { cents: 0 } : cabinPrice(r);
-    const priceLine = all ? `${money(all)} per guest, taxes and fees included${
+    const room = out ? 0 : roomPrice(r);
+    const pays = roomSchedule(room, signup).map((p) => `${p.label}|${p.cents}`).join(';');
+    const priceLine = room ? `${money(room)} per ${w.unit}` : all ? `${money(all)} per guest, taxes and fees included${
       cabin.cents ? `<br>Whole ${w.unit}: <b>${money(cabin.cents)}</b>` : ''}` : 'Call for pricing';
     const occupancy = occupancyWords(r.occupancy);
     return `<label class="pick${out ? ' gone' : ''}">
       <input type="radio" name="rate" value="${esc(r.id)}"${out ? ' disabled' : ''}${
   !out && wanted && wanted === r.id ? ' checked' : ''}
-        data-guest="${all}" data-tax="0">
+        data-guest="${all}" data-tax="0" data-room="${room}" data-pays="${esc(pays)}">
       <span class="pick-body"><b>${esc(r.room_type)}</b>
         <span class="muted" style="display:block;">${priceLine}</span>${
   occupancy ? `
@@ -1225,12 +1253,17 @@ export async function renderRegisterPage(request, env, rawRef) {
   // than asking for it later by email. See docs/encryption.md.
   const withPassport = piiReady(env);
   const fee = Number(g.agency_fee_cents) || 0;
+  const signup = await loadSignup(env, g.id, g.user_id);
+  const byRoom = rates.some(roomPrice);
+  // A room with one price is priced for two.
+  const two = byRoom;
+  const short = Boolean(signup && signup.namesOnly);
 
   const blocks = [];
-  for (let i = 0; i < MAX_TRAVELLERS; i += 1) {
+  for (let i = 0; i < (two ? 2 : MAX_TRAVELLERS); i += 1) {
     // Two shown, the rest added by the button. A reunion party of six should
     // not have to scroll past four empty passports to find the submit.
-    blocks.push(`<div class="tblock"${i > 1 ? ' hidden' : ''}>${travellerBlock(i, withPassport)}</div>`);
+    blocks.push(`<div class="tblock"${i > 1 ? ' hidden' : ''}>${travellerBlock(i, withPassport, short, two)}</div>`);
   }
 
   const body = [
@@ -1242,7 +1275,7 @@ export async function renderRegisterPage(request, env, rawRef) {
     '<form id="reg" novalidate><div class="card">',
     '<div class="note error" id="err" hidden></div>',
     `<h2>Which ${w.unit}</h2>`,
-    ratePicker(rates, wanted, g),
+    ratePicker(rates, wanted, g, signup),
     '</div>',
 
     '<div class="card"><h2>Who to contact</h2>',
@@ -1256,34 +1289,40 @@ export async function renderRegisterPage(request, env, rawRef) {
     '</div></div>',
 
     '<div class="card"><h2>Who is travelling</h2>',
-    withPassport
+    short
+      ? '<p class="muted" style="margin-top:0;">Names and birthdays exactly as they are on the passport.</p>'
+      : withPassport
       ? '<p class="muted" style="margin-top:0;">Names have to match the passport exactly, because '
         + 'that is what the supplier checks against. Passport details can be left blank now and '
         + 'sent later if you do not have them to hand.</p>'
       : '<p class="muted" style="margin-top:0;">Names have to match the passport exactly, because '
         + 'that is what the supplier checks against. We will ask for passport details separately.</p>',
     blocks.join('\n'),
-    `<button type="button" id="more" style="width:auto;background:#fff;color:var(--navy);
+    two ? '' : `<button type="button" id="more" style="width:auto;background:#fff;color:var(--navy);
       border:1px solid #c7d9e9;">Add another traveller</button>`,
     '</div>',
 
-    '<div class="card"><h2>Who to ring if something happens</h2>',
-    '<p class="muted" style="margin-top:0;">Somebody not travelling with you.</p>',
-    '<div class="grid2">',
-    '<div class="field"><label for="em_name">Name</label>',
-    '<input id="em_name" name="em_name" maxlength="120"></div>',
-    '<div class="field"><label for="em_phone">Phone</label>',
-    '<input id="em_phone" name="em_phone" type="tel" maxlength="40"></div>',
-    '<div class="field"><label for="em_rel">How you know them</label>',
-    '<input id="em_rel" name="em_rel" maxlength="60" placeholder="Sister, neighbour"></div>',
-    '</div></div>',
+    signupCards(signup),
+
+    short ? '' : [
+      '<div class="card"><h2>Who to ring if something happens</h2>',
+      '<p class="muted" style="margin-top:0;">Somebody not travelling with you.</p>',
+      '<div class="grid2">',
+      '<div class="field"><label for="em_name">Name</label>',
+      '<input id="em_name" name="em_name" maxlength="120"></div>',
+      '<div class="field"><label for="em_phone">Phone</label>',
+      '<input id="em_phone" name="em_phone" type="tel" maxlength="40"></div>',
+      '<div class="field"><label for="em_rel">How you know them</label>',
+      '<input id="em_rel" name="em_rel" maxlength="60" placeholder="Sister, neighbour"></div>',
+      '</div></div>'
+    ].join('\n'),
 
     extrasPicker(g),
 
     '<div class="card"><h2>What this costs</h2>',
     '<div class="totals" id="totals">',
-    `<div class="row"><span>Trip cost, per guest</span><b id="t-trip">Pick a ${w.unit}</b></div>`,
-    `<p class="terms">Taxes and fees are included.${isResort(g) ? '' : ' Gratuities are not included.'}</p>`,
+    `<div class="row"><span>Trip cost, per ${byRoom ? w.unit : 'guest'}</span><b id="t-trip">Pick a ${w.unit}</b></div>`,
+    byRoom ? '<div id="t-pays"></div>' : `<p class="terms">Taxes and fees are included.${isResort(g) ? '' : ' Gratuities are not included.'}</p>`,
     g.trip_terms ? `<p class="terms">${esc(g.trip_terms)}</p>` : '',
     fee ? `<div class="row"><span>Our fee, per guest</span><b>${money(fee)}</b></div>` : '',
     fee && g.fee_terms ? `<p class="terms">${esc(g.fee_terms)}</p>` : '',
@@ -1293,6 +1332,7 @@ export async function renderRegisterPage(request, env, rawRef) {
       + `send you the instructions once your ${w.unit} is held.</div>`,
     g.terms ? `<div class="check"><input type="checkbox" id="agree" name="agree" required>
       <label for="agree" style="font-weight:400;margin:0;">${esc(g.terms)}</label></div>` : '',
+    signup && signup.note ? `<p class="terms">${esc(signup.note)}</p>` : '',
     '<div class="hp" aria-hidden="true"><label>Company website',
     '<input name="company_website" tabindex="-1" autocomplete="off"></label></div>',
     turnstileWidget(env),
@@ -1327,16 +1367,33 @@ form.addEventListener('change', (e) => {
   if (e.target.name !== 'rate') return;
   const guest = Number(e.target.dataset.guest) || 0;
   const tax = Number(e.target.dataset.tax) || 0;
-  tripCell.textContent = guest
+  const room = Number(e.target.dataset.room) || 0;
+  tripCell.textContent = room ? cash(room) : guest
     ? cash(guest) + (tax ? ' plus ' + cash(tax) + ' taxes and fees' : '')
     : 'Price to come';
+  // What is paid when, for a room sold by the room.
+  const pays = document.getElementById('t-pays');
+  if (!pays) return;
+  pays.textContent = '';
+  for (const line of String(e.target.dataset.pays || '').split(';').filter(Boolean)) {
+    const [label, cents] = line.split('|');
+    const row = document.createElement('div');
+    row.className = 'row';
+    const what = document.createElement('span');
+    what.textContent = label;
+    const much = document.createElement('b');
+    much.textContent = cash(Number(cents));
+    row.append(what, much);
+    pays.append(row);
+  }
 });
 
 // A cabin picked on the trip page arrives already chosen, so the total has to follow it.
 const chosen = form.querySelector('input[name="rate"]:checked');
 if (chosen) chosen.dispatchEvent(new Event('change', { bubbles: true }));
 
-document.getElementById('more').addEventListener('click', () => {
+const more = document.getElementById('more');
+if (more) more.addEventListener('click', () => {
   const next = blocks.find((b) => b.hidden);
   if (!next) return;
   next.hidden = false;
@@ -1381,6 +1438,16 @@ form.addEventListener('submit', async (e) => {
     emergencyPhone: raw['em_phone'] || '',
     emergencyRelation: raw['em_rel'] || '',
     extras: [...form.querySelectorAll('input[name="extra"]:checked')].map((el) => el.value),
+    answers: {
+      address1: raw['q_address1'] || '',
+      address2: raw['q_address2'] || '',
+      city: raw['q_city'] || '',
+      state: raw['q_state'] || '',
+      postcode: raw['q_postcode'] || '',
+      service: Boolean(raw['q_service']),
+      rewards: raw['q_rewards'] || '',
+      insurance: raw['q_insurance'] || '',
+    },
     agree: Boolean(raw['agree']),
     company_website: raw['company_website'] || '',
     'cf-turnstile-response': raw['cf-turnstile-response'] || '',
@@ -1509,6 +1576,16 @@ export async function handleRegister(request, env, rawRef) {
   const named = travellers.filter((t) => clean(t && t.name, 120));
   if (!named.length) return badRequest('Tell us at least one person who is travelling.');
 
+  const signup = await loadSignup(env, g.id, g.user_id);
+  if (rate && roomPrice(rate) && named.length < 2) {
+    return badRequest('A room is priced for two. Add the second guest, or ask your advisor about single occupancy.');
+  }
+  if (signup && signup.namesOnly && piiReady(env) && named.some((t) => !cleanDate(t.dob))) {
+    return badRequest('Give the date of birth for each guest, as it is on the passport.');
+  }
+  const said = readAnswers(signup, body.answers);
+  if (said.error) return badRequest(said.error);
+
   // Refused rather than quietly dropped. Somebody who typed a passport number
   // in deserves to know it was not kept, and this cannot happen through the
   // form, which leaves the boxes out when there is no key.
@@ -1536,12 +1613,18 @@ export async function handleRegister(request, env, rawRef) {
         rate_id, status, terms_at, terms_text, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?, ?, ?)`
   ).bind(registrationId, g.id, g.user_id, leadName, leadEmail,
-         clean(body.leadPhone, 40) || null, named.length, extrasNote, ipHash,
+         clean(body.leadPhone, 40) || null, named.length, [extrasNote, ...said.lines].filter(Boolean).join('\n') || null, ipHash,
          rate ? rate.id : null,
          // What was on screen, not a pointer to what it says now. The group's
          // terms can be edited afterwards and the only useful record is the
          // words somebody actually agreed to.
          g.terms ? ts : null, g.terms || null, ts, ts).run();
+
+  if (said.answers) {
+    // Its own statement so a sign-up is still taken if the column is not there yet; the lines are in the notes either way.
+    await env.DB.prepare('UPDATE group_registrations SET answers_json = ? WHERE id = ? AND user_id = ?')
+      .bind(JSON.stringify(said.answers), registrationId, g.user_id).run().catch(() => {});
+  }
 
   for (const [i, t] of named.entries()) {
     await env.DB.prepare(
@@ -1578,6 +1661,6 @@ export async function handleRegister(request, env, rawRef) {
 
   return json({
     ok: true,
-    message: 'We have your details. We will hold what we can and come back to you with how to pay.',
+    message: (signup && signup.thanks) || 'We have your details. We will hold what we can and come back to you with how to pay.',
   });
 }

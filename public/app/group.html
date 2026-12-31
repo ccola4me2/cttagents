@@ -281,6 +281,33 @@
             <div class="card-pad" id="rates-edit-body"></div>
           </section>
 
+          <section class="card" id="ask-card" hidden style="margin-top:1.5rem;">
+            <div class="card-head"><h2>Sign-up questions and payments</h2></div>
+            <div class="card-pad">
+              <p class="field-hint" style="margin-top:0;">For a group that needs more than the usual form. Leave it all empty for the usual one.</p>
+              <div class="field"><label style="display:flex;gap:.5rem;font-weight:400;"><input type="checkbox" id="su-address"> Ask for a mailing address</label>
+                <label style="display:flex;gap:.5rem;font-weight:400;"><input type="checkbox" id="su-service"> Ask if a guest is military or law enforcement</label>
+                <label style="display:flex;gap:.5rem;font-weight:400;"><input type="checkbox" id="su-short"> Guests give only name, birthday and email (no passport numbers or dietary needs)</label></div>
+              <div class="field"><label for="su-rewards">Ask for a rewards number called</label>
+                <input id="su-rewards" maxlength="140" placeholder="Sandals Island Insider Club number"></div>
+              <div class="field"><label for="su-insurance">Trip insurance price per person</label>
+                <input id="su-insurance" inputmode="decimal" placeholder="140.00">
+                <p class="field-hint">When set, each sign-up has to add it or waive it.</p></div>
+              <div class="field"><label for="su-note">Note under the rooms and on the form</label>
+                <textarea id="su-note" rows="3" maxlength="1500"></textarea></div>
+              <div class="field"><label for="su-thanks">Message after somebody signs up</label>
+                <input id="su-thanks" maxlength="300"></div>
+              <p style="margin:1rem 0 .4rem;font-weight:600;">Payments, when a room has one price</p>
+              <p class="field-hint" style="margin-top:0;">In Rates by hand, leave Price per guest empty, type the room price under Total, and name each stay with its dates, such as 7 Nights, Apr 19 to Apr 26, 2028.</p>
+              <div class="field"><label for="su-deposit">Deposit per room, due at booking</label><input id="su-deposit" inputmode="decimal" placeholder="400.00"></div>
+              <div class="field"><label for="su-mid">Second payment due</label><input id="su-mid" type="date"></div>
+              <div class="field"><label for="su-pct">Percent paid by then</label><input id="su-pct" inputmode="numeric" placeholder="50"></div>
+              <div class="field"><label for="su-final">Final balance due</label><input id="su-final" type="date"></div>
+              <button class="btn btn-secondary btn-sm" type="button" id="su-save">Save these</button>
+              <p class="field-hint" id="su-said"></p>
+            </div>
+          </section>
+
           <section class="card" id="signups-card" hidden style="margin-top:1.5rem;">
             <div class="card-head"><h2>Who is coming</h2>
               <span class="muted" id="signup-count"></span>
@@ -851,6 +878,7 @@ function rateRowFrom(r) {
 function rateHint(r) {
   const should = rateTotal(r);
   if (!r.totalCents && !should) return '';
+  if (!r.perGuestCents && r.totalCents) return '<span class="muted">one price for the room</span>';
   return should === r.totalCents ? '<span class="muted">adds up</span>'
     : `<span style="color:#b3382a;">the figures add up to ${money(should)}</span>`;
 }
@@ -1016,6 +1044,39 @@ function drawOnPage() {
     if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); el.focus({ preventScroll: true }); }
   }));
 }
+
+function drawSignup(signup) {
+  const card = document.getElementById('ask-card');
+  card.hidden = !groupId || !canEdit || isCopy;
+  const x = signup || {};
+  const room = x.room || {};
+  const tick = (id, on) => { document.getElementById(id).checked = Boolean(on); };
+  const put = (id, v) => { document.getElementById(id).value = v || ''; };
+  tick('su-address', x.address); tick('su-service', x.service); tick('su-short', x.namesOnly);
+  put('su-rewards', x.rewards); put('su-note', x.note); put('su-thanks', x.thanks);
+  put('su-insurance', x.insuranceCents ? toDollarsOf(x.insuranceCents) : '');
+  put('su-deposit', room.deposit ? toDollarsOf(room.deposit) : '');
+  put('su-mid', room.midDate); put('su-pct', room.midPercent); put('su-final', room.finalDate);
+}
+
+document.getElementById('su-save').addEventListener('click', async (e) => {
+  const btn = e.currentTarget;
+  const said = document.getElementById('su-said');
+  const val = (id) => document.getElementById(id).value.trim();
+  const on = (id) => document.getElementById(id).checked;
+  btn.disabled = true;
+  try {
+    const res = await api(`/api/groups/${encodeURIComponent(groupId)}/signup`, { method: 'PUT', body: {
+      address: on('su-address'), service: on('su-service'), namesOnly: on('su-short'),
+      rewards: val('su-rewards'), note: val('su-note'), thanks: val('su-thanks'),
+      insuranceCents: toCentsOf(val('su-insurance')),
+      room: { deposit: toCentsOf(val('su-deposit')), midDate: val('su-mid'), midPercent: Number(val('su-pct')) || 0, finalDate: val('su-final') },
+    } });
+    drawSignup(res.signup);
+    said.textContent = 'Saved. The page and its form use these now.';
+  } catch (err) { said.textContent = err.message; }
+  btn.disabled = false;
+});
 
 let lastPhotos = [];
 function drawPhotos(photos) {
@@ -1649,7 +1710,7 @@ function partyCard(r) {
   r.rate_name ? ` \u00b7 wants ${esc(r.rate_name)}` : ''}${
   r.terms_at ? ' \u00b7 agreed the terms' : ''}</div>
           ${wants ? '<div style="margin:.3rem 0;">' + wants + '</div>' : ''}
-          ${otherNotes ? '<div class="muted" style="white-space:normal;">' + esc(otherNotes) + '</div>' : ''}
+          ${otherNotes ? '<div class="muted" style="white-space:pre-line;">' + esc(otherNotes) + '</div>' : ''}
         </div>
         <div style="text-align:right;">
           ${moneyLine(r)}
@@ -2047,6 +2108,7 @@ async function load() {
     drawCttPage(d.cttPage);
     drawFiles(d.files || []);
     drawPhotos(d.photos || []);
+    drawSignup(d.signup);
     drawOnPage();
     drawSelling(group, d.others);
     // Not awaited. The roster decrypts a passport per traveller and the

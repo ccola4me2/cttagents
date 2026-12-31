@@ -21,6 +21,7 @@ import { buildSchedule } from './payments.js';
 import { assignSlug, linkInfo, releaseAllFor, cleanSlug, slugProblem, slugState } from './groupslug.js';
 import { listGroupFiles, removeGroupFiles } from './groupfiles.js';
 import { listGroupPhotos, removeGroupPhotos } from './groupphotos.js';
+import { loadSignup, roomPrice, roomSchedule, stayDates } from './groupsignup.js';
 import { depositPerGuestFor } from './groupdeposit.js';
 import { refreshBridge } from './groupcabins.js';
 import { syncFromCtt, syncAllFor } from './deskcopy.js';
@@ -544,6 +545,7 @@ export async function handleGetGroup(request, env, id) {
     // The PDFs its page offers for download.
     files: await listGroupFiles(env, id, group.user_id),
     photos: await listGroupPhotos(env, id),
+    signup: await loadSignup(env, id, group.user_id),
     rates: await ratesFor(env, id, group.user_id) });
 }
 
@@ -567,7 +569,7 @@ export async function handleBookRegistration(request, env, id) {
             g.depart_date, g.return_date, g.group_type,
             g.deposit_due, g.final_payment_due, g.deposit_per_guest_cents, g.suite_deposit_per_guest_cents,
             g.agency_fee_cents, g.fee_terms,
-            rt.room_type, rt.guests AS rate_guests, rt.per_guest_cents, rt.taxes_cents
+            rt.room_type, rt.guests AS rate_guests, rt.per_guest_cents, rt.taxes_cents, rt.total_cents
        FROM group_registrations r
        JOIN travel_groups g ON g.id = r.group_id
        LEFT JOIN group_rates rt ON rt.id = r.rate_id
@@ -602,10 +604,27 @@ export async function handleBookRegistration(request, env, id) {
   // match it: two people in a cabin quoted for four pay two fares, not the
   // quoted total. A registration with no band chosen comes through at nought,
   // which is the honest answer and leaves the advisor to price it.
-  const fareCents = (Number(reg.per_guest_cents) || 0) * heads;
-  const taxCents = (Number(reg.taxes_cents) || 0) * heads;
+  // A room sold by the room is one price however it is counted, and its stay may have its own dates.
+  const signup = await loadSignup(env, reg.group_id, owner.id);
+  const room = roomPrice(reg);
+  const schedule = roomSchedule(room, signup);
+  const stay = room ? stayDates(reg.room_type) : null;
+  const paid = (kind) => schedule.find((p) => p.kind === kind);
+  const fareCents = room || (Number(reg.per_guest_cents) || 0) * heads;
+  const taxCents = room ? 0 : (Number(reg.taxes_cents) || 0) * heads;
   // A suite asks more down than a stateroom, when the group says so.
-  const depositCents = depositPerGuestFor(reg, reg.room_type) * heads;
+  const depositCents = paid('deposit') ? paid('deposit').cents : depositPerGuestFor(reg, reg.room_type) * heads;
+  let answers = {};
+  try { answers = JSON.parse(reg.answers_json || '{}') || {}; } catch { answers = {}; }
+  if (answers.address1 && clientId) {
+    // Fills what the client record does not have; an address already there is left alone.
+    await env.DB.prepare(
+      `UPDATE clients SET address1 = COALESCE(NULLIF(address1, ''), ?), address2 = COALESCE(NULLIF(address2, ''), ?),
+         city = COALESCE(NULLIF(city, ''), ?), state = COALESCE(NULLIF(state, ''), ?), postcode = COALESCE(NULLIF(postcode, ''), ?), updated_at = ?
+       WHERE id = ? AND user_id = ?`
+    ).bind(answers.address1, answers.address2 || null, answers.city || null, answers.state || null, answers.postcode || null,
+           now(), clientId, owner.id).run();
+  }
   const feeCents = (Number(reg.agency_fee_cents) || 0) * heads;
 
   const booking = await db.createBooking(env, owner.id, {
@@ -616,12 +635,13 @@ export async function handleBookRegistration(request, env, id) {
       ? (reg.group_type === 'lodging' ? 'hotel' : reg.group_type) : 'cruise',
     productName: reg.product_name || null,
     destination: reg.destination || null,
-    departDate: reg.depart_date || null,
-    returnDate: reg.return_date || null,
+    departDate: (stay && stay.departDate) || reg.depart_date || null,
+    returnDate: (stay && stay.returnDate) || reg.return_date || null,
     // The group's dates, not nothing. These are the supplier's deadlines for
     // the block and they are the only dates anybody has at this point.
-    depositDue: reg.deposit_due || null,
-    finalPaymentDue: reg.final_payment_due || null,
+    // A room's deposit is due as it is booked.
+    depositDue: paid('deposit') ? new Date().toISOString().slice(0, 10) : reg.deposit_due || null,
+    finalPaymentDue: (paid('final') && paid('final').date) || reg.final_payment_due || null,
     depositCents,
     cabin: reg.room_type || null,
     cabinCategory: reg.room_type || null,
@@ -634,7 +654,7 @@ export async function handleBookRegistration(request, env, id) {
     notes: [`From the ${reg.group_name} sign-up page.`,
             reg.room_type ? `They asked for ${reg.room_type}.` : '',
             reg.notes ? `They said: ${reg.notes}` : ''].filter(Boolean).join('\n'),
-    insuranceStatus: 'unknown',
+    insuranceStatus: answers.insurance === 'no' ? 'declined' : answers.insurance === 'yes' ? 'quote_requested' : 'unknown',
   });
 
   await env.DB.prepare(
@@ -691,9 +711,17 @@ export async function handleBookRegistration(request, env, id) {
   // The supplier's schedule, from the generator the reservation screen uses.
   // It writes the deposit on the group's date, the balance on the group's
   // final date, and a reminder ten days in front of that one.
+  // A room's middle payment goes in first, so what the builder finds left over is the last one.
+  const middle = paid('installment');
+  if (middle) {
+    await db.createPayment(env, owner.id, {
+      bookingId: booking.id, kind: 'installment', paymentClass: 'hard', amountCents: middle.cents,
+      dueDate: middle.date, paidDate: null, registrationId: id, owedTo: 'supplier', notes: 'Second payment on the group schedule',
+    });
+  }
   const made = await db.getBooking(env, booking.id, owner.id);
-  const schedule = made ? await buildSchedule(env, owner, made) : { created: [] };
-  if (schedule.created.length) {
+  const built = made ? await buildSchedule(env, owner, made) : { created: [] };
+  if (built.created.length) {
     await env.DB.prepare(
       `UPDATE booking_payments SET registration_id = ?, owed_to = 'supplier'
         WHERE booking_id = ? AND user_id = ?`

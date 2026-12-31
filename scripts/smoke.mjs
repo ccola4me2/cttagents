@@ -8150,6 +8150,51 @@ async function main() {
     check(shut.status === 404 && portal.status === 404, 'and neither the desk nor the portal answers there', `${shut.status}/${portal.status}`);
   }
 
+  step('A wedding stay priced by the room');
+  {
+    const slug = `wed-${stamp}`;
+    const made = await call(advisor, 'POST', '/api/groups', {
+      name: `Wedding ${stamp}`, vendor: 'Test Resort', departDate: '2028-04-19', returnDate: '2028-04-26', groupType: 'lodging',
+      registrationOpen: true, pageSlug: slug, cabinsHeld: 0,
+      rates: [{ roomType: '5 Nights, Apr 21 to Apr 26, 2028', occupancy: 'Double', guests: 2, totalCents: 471325 }],
+    });
+    const gid = made.data?.group?.id;
+    if (gid) cleanup('the wedding group', () => call(advisor, 'DELETE', `/api/groups/${gid}`));
+    const saved = await call(advisor, 'PUT', `/api/groups/${gid}/signup`, {
+      address: true, service: true, namesOnly: true, insuranceCents: 14000, rewards: 'Rewards number', thanks: 'Confirmation in 3 to 5 days.',
+      room: { deposit: 40000, midDate: '2027-10-01', midPercent: 50, finalDate: '2028-02-01' },
+    });
+    check(saved.status === 200 && saved.data?.signup?.room?.deposit === 40000, 'a group can ask more of its sign-ups', `${saved.status} ${saved.data?.error || ''}`);
+    const onResort = { 'x-test-host': 'mygrouppage.com' };
+    const trip = await call(null, 'GET', `/${slug}`, undefined, onResort);
+    check(trip.raw.includes('$4,713.25') && trip.raw.includes('per room') && trip.raw.includes('$1,956.63') && trip.raw.includes('$2,356.62'),
+      'the page shows the room price and what is paid when', `status ${trip.status}`);
+    const form = await call(null, 'GET', `/${slug}/register`, undefined, onResort);
+    check(form.raw.includes('Mailing address') && form.raw.includes('Trip insurance') && !form.raw.includes('t0passport'), 'and the form asks what the group set');
+    const rateId = (form.raw.match(/name="rate" value="([^"]+)"/) || [])[1] || '';
+    const who = {
+      rate: rateId, leadName: `Wed Guest ${stamp}`, leadEmail: `wed-${stamp}@example.com`,
+      travellers: [{ name: `Wed Guest ${stamp}`, dob: '1990-01-01' }, { name: `Plus One ${stamp}`, dob: '1991-02-02' }],
+      answers: { address1: '1 Main St', city: 'Tampa', state: 'FL', postcode: '33601', service: true, insurance: 'no' },
+    };
+    const short = await call(null, 'POST', `/${slug}/register`, { ...who, answers: { ...who.answers, insurance: '' } }, onResort);
+    check(short.status === 400, 'insurance has to be added or waived', `status ${short.status}`);
+    const sent = await call(null, 'POST', `/${slug}/register`, who, onResort);
+    check(sent.status === 200 && sent.data?.message === 'Confirmation in 3 to 5 days.', 'and then the sign-up is taken', `${sent.status} ${sent.data?.error || ''}`);
+    const list = await call(advisor, 'GET', `/api/groups/${gid}`);
+    const reg = (list.data?.registrations || [])[0];
+    check(/Address: 1 Main St, Tampa, FL 33601/.test(reg?.notes || '') && /Trip insurance: waived/.test(reg?.notes || ''), 'with the answers on it', reg?.notes);
+    const booked = await call(advisor, 'POST', `/api/groups/registrations/${reg?.id}/book`);
+    const bid = booked.data?.bookingId;
+    check(booked.status === 200 && bid, 'it books', `${booked.status} ${booked.data?.error || ''}`);
+    if (bid) cleanup('the wedding reservation', () => call(admin, 'DELETE', `/api/bookings/${bid}`));
+    const record = await call(advisor, 'GET', `/api/bookings/${bid}/record`);
+    const hard = (record.data?.payments || []).filter((p) => p.payment_class === 'hard').map((p) => `${p.kind}:${p.amount_cents}`).sort().join(',');
+    check(hard === 'deposit:40000,final:235662,installment:195663', 'with the three payments of the schedule', hard);
+    check(record.data?.booking?.depart_date === '2028-04-21' && record.data?.booking?.gross_cents === 471325, 'for the dates and price of the stay chosen',
+      `${record.data?.booking?.depart_date} ${record.data?.booking?.gross_cents}`);
+  }
+
   step('A group page by its short name');
   {
     const slugA = `sm-${stamp}`;
