@@ -663,7 +663,9 @@ function checkWhose() {
   if (targetId || myself.role !== 'admin') return Promise.resolve();
   const lead = (document.querySelector('[data-conf="clientName"]') || {}).value || '';
   const people = document.querySelectorAll('[data-gname]').length > 1 ? guestList() : [];
-  const names = guestsToFile(lead, people).map((g) => g.name.trim()).filter(Boolean).slice(0, 8);
+  // The name in the Client box first, whoever the confirmation lists first: it is what the reservation is filed under.
+  const names = [lead.trim(), ...guestsToFile(lead, people).map((g) => g.name.trim())
+    .filter((n) => n.toLowerCase() !== lead.trim().toLowerCase())].filter(Boolean).slice(0, 8);
   const key = names.join('|').toLowerCase();
   if (key === whoseAsked) return whoseLooking;
   whoseAsked = key;
