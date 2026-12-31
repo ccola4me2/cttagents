@@ -577,9 +577,8 @@ document.getElementById('traveller-rows').addEventListener('change', () => offer
   const name = new URLSearchParams(location.search).get('client');
   if (!name) return;
   form.elements.clientName.value = name;
-  // The same events typing would have fired, so the household offer and the
-  // traveller mirror see the name rather than waiting for a keystroke.
-  form.elements.clientName.dispatchEvent(new Event('input'));
+  // So the household offer and the traveller mirror see the name. Not an input event: that opens the
+  // suggestions over the form, for a name that is already decided.
   form.elements.clientName.dispatchEvent(new Event('change'));
   // Focus goes to the first thing still to answer, not back to the name.
   const next = form.elements.supplier || form.elements.productName;
