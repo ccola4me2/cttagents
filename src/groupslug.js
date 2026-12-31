@@ -311,7 +311,7 @@ export async function handleReleaseSlug(request, env) {
     { id: body.groupId });
 
   const group = await env.DB.prepare(
-    'SELECT id, user_id, name, page_slug, depart_date FROM travel_groups WHERE id = ? AND user_id = ?'
+    'SELECT id, user_id, name, page_slug, depart_date, group_type FROM travel_groups WHERE id = ? AND user_id = ?'
   ).bind(String(body.groupId), owner.id).first();
   return json({ ok: true, link: await linkInfo(env, group) });
 }
@@ -331,7 +331,7 @@ export async function handleSetSlug(request, env, id) {
   if (problem) return badRequest(problem);
 
   const group = await env.DB.prepare(
-    'SELECT id, user_id, name, page_slug, depart_date FROM travel_groups WHERE id = ? AND user_id = ?'
+    'SELECT id, user_id, name, page_slug, depart_date, group_type FROM travel_groups WHERE id = ? AND user_id = ?'
   ).bind(id, owner.id).first();
   if (!group) return notFound('Group not found.');
   if (group.page_slug === slug) return json({ ok: true, link: await linkInfo(env, group) });

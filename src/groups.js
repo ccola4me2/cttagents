@@ -458,7 +458,7 @@ async function getGroup(env, id, userId) {
 /** The client page of the group a desk group was brought from: its address, whether it takes names, who has signed up. */
 async function cttPageOf(env, group) {
   const src = await env.DB.prepare(
-    `SELECT id, user_id, name, page_slug, depart_date, registration_open, headline
+    `SELECT id, user_id, name, page_slug, depart_date, group_type, registration_open, headline
        FROM travel_groups WHERE id = ? AND user_id = ?`
   ).bind(group.ctt_group_id, group.ctt_owner_id).first();
   if (!src) return null;

@@ -8160,6 +8160,8 @@ async function main() {
     });
     const gid = made.data?.group?.id;
     if (gid) cleanup('the wedding group', () => call(advisor, 'DELETE', `/api/groups/${gid}`));
+    const named = await call(advisor, 'PUT', `/api/groups/${gid}/slug`, { slug });
+    check(named.data?.link?.host === 'mygrouppage.com', 'saving a resort group\'s short name keeps the resort address', `${named.status} ${named.data?.link?.host}`);
     const saved = await call(advisor, 'PUT', `/api/groups/${gid}/signup`, {
       address: true, service: true, namesOnly: true, insuranceCents: 14000, rewards: 'Rewards number', thanks: 'Confirmation in 3 to 5 days.',
       room: { deposit: 40000, midDate: '2027-10-01', midPercent: 50, finalDate: '2028-02-01' },
