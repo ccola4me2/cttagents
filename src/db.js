@@ -1040,7 +1040,9 @@ export async function setUnlock(env, bookingId, until) {
 }
 
 export async function bookingLocked(env, user, bookingId) {
-  if (!bookingId || (user && user.role === 'admin')) return false;
+  // An owner working as an advisor is still the owner. The session reads as the advisor, so without this the lock shuts the
+  // owner out, with no Unlock button either, since that one is refused while working as somebody.
+  if (!bookingId || (user && (user.role === 'admin' || (user.acting_as && user.real_role === 'admin')))) return false;
   // A non-owner only ever edits their own reservation (writerFor has already
   // said so), so the row is read through their own id.
   const row = await env.DB.prepare('SELECT status, created_at FROM bookings WHERE id = ? AND user_id = ?')
