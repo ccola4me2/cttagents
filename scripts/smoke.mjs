@@ -217,6 +217,12 @@ async function makeAdvisor(admin, email, password, extra = {}) {
 }
 
 const isoDay = (offset) => new Date(Date.now() + offset * 86400000).toISOString().slice(0, 10);
+// A day or so ago, but never back into last year, for things that are then looked for in this year's books.
+const inYear = (offset) => {
+  const day = isoDay(offset);
+  const start = `${isoDay(0).slice(0, 4)}-01-01`;
+  return day >= start ? day : start;
+};
 
 // Anything created gets registered here immediately. An earlier version tidied
 // up only on the happy path, so a run that bailed half way left a form behind,
@@ -5604,12 +5610,14 @@ async function main() {
 
   // Two reservations a year apart to the day, so the comparison has something
   // real on both sides rather than a zero and a shrug.
+  // Ten days ago, but never back into last year: in early January the year to date is only a few days old.
+  const recentDay = inYear(-10);
   const thisYear = await call(advisor, 'POST', '/api/bookings', {
-    clientName: `YoY Now ${stamp}`, departDate: isoDay(-10), gross: '5000',
+    clientName: `YoY Now ${stamp}`, departDate: recentDay, gross: '5000',
     commission: '500', status: 'travelled',
   });
   const lastYear = await call(advisor, 'POST', '/api/bookings', {
-    clientName: `YoY Then ${stamp}`, departDate: isoDay(-375), gross: '2500',
+    clientName: `YoY Then ${stamp}`, departDate: `${Number(recentDay.slice(0, 4)) - 1}${recentDay.slice(4)}`, gross: '2500',
     commission: '250', status: 'travelled',
   });
   for (const r of [thisYear, lastYear]) {
@@ -14513,17 +14521,17 @@ async function main() {
       `status ${empty.status}`);
 
     const added = await call(advisor, 'POST', '/api/books/expenses',
-      { spentOn: isoDay(-1), amount: '42.50', category: 'fuel', vendor: marker, note: 'Trip to the port' });
+      { spentOn: inYear(-1), amount: '42.50', category: 'fuel', vendor: marker, note: 'Trip to the port' });
     const expenseId = added.data?.id;
     check(added.status === 201 && expenseId, 'an expense is added', `status ${added.status}`);
     cleanup('the expense', () => call(advisor, 'DELETE', `/api/books/expenses/${expenseId}`));
 
     const unknown = await call(advisor, 'POST', '/api/books/expenses',
-      { spentOn: isoDay(-1), amount: '10.00', category: 'not-a-category', vendor: `${marker} b` });
+      { spentOn: inYear(-1), amount: '10.00', category: 'not-a-category', vendor: `${marker} b` });
     cleanup('the second expense', () => call(advisor, 'DELETE', `/api/books/expenses/${unknown.data?.id}`));
     check((await call(advisor, 'POST', '/api/books/expenses', { amount: '5.00', category: 'fuel' })).status === 400,
       'an expense with no date is refused');
-    check((await call(advisor, 'POST', '/api/books/expenses', { spentOn: isoDay(-1), amount: '0', category: 'fuel' })).status === 400,
+    check((await call(advisor, 'POST', '/api/books/expenses', { spentOn: inYear(-1), amount: '0', category: 'fuel' })).status === 400,
       'and one with no amount');
 
     const read = await call(advisor, 'GET', `/api/books?year=${bookYear}`);
@@ -14538,16 +14546,16 @@ async function main() {
       'and the spending is broken down by category');
 
     const changed = await call(advisor, 'PUT', `/api/books/expenses/${expenseId}`,
-      { spentOn: isoDay(-1), amount: '50.00', category: 'marketing', vendor: marker, note: '' });
+      { spentOn: inYear(-1), amount: '50.00', category: 'marketing', vendor: marker, note: '' });
     const afterChange = ((await call(advisor, 'GET', `/api/books?year=${bookYear}`)).data?.expenses || []).find((e) => e.id === expenseId);
     check(changed.status === 200 && afterChange?.amountCents === 5000 && afterChange?.category === 'marketing',
       'an expense can be corrected', JSON.stringify(afterChange));
 
     // Income that did not come through the portal.
-    const gain = await call(advisor, 'POST', '/api/books/income', { receivedOn: isoDay(-1), amount: '250.00', source: `Speaking ${stamp}` });
+    const gain = await call(advisor, 'POST', '/api/books/income', { receivedOn: inYear(-1), amount: '250.00', source: `Speaking ${stamp}` });
     cleanup('the other income', () => call(advisor, 'DELETE', `/api/books/income/${gain.data?.id}`));
     check(gain.status === 201, 'other income is added', `status ${gain.status}`);
-    check((await call(advisor, 'POST', '/api/books/income', { receivedOn: isoDay(-1), amount: '250.00', source: '' })).status === 400,
+    check((await call(advisor, 'POST', '/api/books/income', { receivedOn: inYear(-1), amount: '250.00', source: '' })).status === 400,
       'but not without saying where it came from');
 
     // Commission is never typed in. It is the payouts the agency recorded, and the two must agree.
@@ -14567,7 +14575,7 @@ async function main() {
     check(ownerRead.status === 200 && !ownerRead.raw.includes(marker) && !ownerRead.raw.includes(`Speaking ${stamp}`),
       'an owner opening the books sees their own, never the advisor\'s');
     const ownerChange = await call(admin, 'PUT', `/api/books/expenses/${expenseId}`,
-      { spentOn: isoDay(-1), amount: '1.00', category: 'fuel', vendor: 'tampered' });
+      { spentOn: inYear(-1), amount: '1.00', category: 'fuel', vendor: 'tampered' });
     const ownerDelete = await call(admin, 'DELETE', `/api/books/expenses/${expenseId}`);
     const stillThere = ((await call(advisor, 'GET', `/api/books?year=${bookYear}`)).data?.expenses || []).find((e) => e.id === expenseId);
     check(ownerChange.status === 404 && ownerDelete.status === 404 && stillThere?.amountCents === 5000,
@@ -14579,7 +14587,7 @@ async function main() {
     const seat = await call(admin, 'POST', `/api/admin/act/${advisorId}`, {});
     if (seat.status === 200) {
       const inSeat = await call(admin, 'GET', `/api/books?year=${bookYear}`);
-      const inSeatAdd = await call(admin, 'POST', '/api/books/expenses', { spentOn: isoDay(-1), amount: '9.99', category: 'fuel' });
+      const inSeatAdd = await call(admin, 'POST', '/api/books/expenses', { spentOn: inYear(-1), amount: '9.99', category: 'fuel' });
       const inSeatDelete = await call(admin, 'DELETE', `/api/books/expenses/${expenseId}`);
       await call(admin, 'DELETE', '/api/admin/act');
       check(inSeat.status === 403 && !inSeat.raw.includes(marker),
@@ -14605,15 +14613,15 @@ async function main() {
     const bookYear = Number(isoDay(0).slice(0, 4));
     const why = `Port visit ${stamp}`;
 
-    const bad1 = await call(advisor, 'POST', '/api/books/mileage', { drivenOn: isoDay(-1), miles: '12.5', rate: '72.5', purpose: '' });
-    const bad2 = await call(advisor, 'POST', '/api/books/mileage', { drivenOn: isoDay(-1), miles: '12.5', rate: '0.70', purpose: why });
-    const bad3 = await call(advisor, 'POST', '/api/books/mileage', { drivenOn: isoDay(-1), miles: '0', rate: '72.5', purpose: why });
+    const bad1 = await call(advisor, 'POST', '/api/books/mileage', { drivenOn: inYear(-1), miles: '12.5', rate: '72.5', purpose: '' });
+    const bad2 = await call(advisor, 'POST', '/api/books/mileage', { drivenOn: inYear(-1), miles: '12.5', rate: '0.70', purpose: why });
+    const bad3 = await call(advisor, 'POST', '/api/books/mileage', { drivenOn: inYear(-1), miles: '0', rate: '72.5', purpose: why });
     check(bad1.status === 400 && bad2.status === 400 && bad3.status === 400,
       'a drive needs a business reason, a believable rate and some miles',
       JSON.stringify([bad1.status, bad2.status, bad3.status]));
 
     const drive = await call(advisor, 'POST', '/api/books/mileage',
-      { drivenOn: isoDay(-1), miles: '12.5', rate: '72.5', purpose: why, route: 'Home to the port and back' });
+      { drivenOn: inYear(-1), miles: '12.5', rate: '72.5', purpose: why, route: 'Home to the port and back' });
     const driveId = drive.data?.id;
     check(drive.status === 201 && driveId, 'a drive is logged', `status ${drive.status}`);
     cleanup('the drive', () => call(advisor, 'DELETE', `/api/books/mileage/${driveId}`));
@@ -14629,7 +14637,7 @@ async function main() {
       'it shows in where the money went, and its rate is offered for the next one', String(read.data?.lastRateCents));
 
     const corrected = await call(advisor, 'PUT', `/api/books/mileage/${driveId}`,
-      { drivenOn: isoDay(-1), miles: '100', rate: '70', purpose: why });
+      { drivenOn: inYear(-1), miles: '100', rate: '70', purpose: why });
     const after = ((await call(advisor, 'GET', `/api/books?year=${bookYear}`)).data?.mileage || []).find((m) => m.id === driveId);
     check(corrected.status === 200 && after?.deductionCents === 7000, 'a drive can be corrected', JSON.stringify(after));
 
@@ -14674,7 +14682,7 @@ async function main() {
     check(ownerSees.status === 200 && !ownerSees.raw.includes(why) && !ownerSees.raw.includes(repeatName),
       'an owner sees none of an advisor\'s drives or repeating expenses');
     const oDrive = await call(admin, 'DELETE', `/api/books/mileage/${driveId}`);
-    const oDriveEdit = await call(admin, 'PUT', `/api/books/mileage/${driveId}`, { drivenOn: isoDay(-1), miles: '1', rate: '70', purpose: 'tampered' });
+    const oDriveEdit = await call(admin, 'PUT', `/api/books/mileage/${driveId}`, { drivenOn: inYear(-1), miles: '1', rate: '70', purpose: 'tampered' });
     const oRule = await call(admin, 'DELETE', `/api/books/recurring/${ruleId}`);
     const oRuleEdit = await call(admin, 'PUT', `/api/books/recurring/${ruleId}`, { amount: '1.00', category: 'other' });
     check(oDrive.status === 404 && oDriveEdit.status === 404 && oRule.status === 404 && oRuleEdit.status === 404,
@@ -14682,8 +14690,8 @@ async function main() {
 
     const seat = await call(admin, 'POST', `/api/admin/act/${advisorId}`, {});
     if (seat.status === 200) {
-      const sDrive = await call(admin, 'POST', '/api/books/mileage', { drivenOn: isoDay(-1), miles: '5', rate: '70', purpose: 'inside their account' });
-      const sRule = await call(admin, 'POST', '/api/books/recurring', { startOn: isoDay(-1), amount: '5.00', category: 'other', frequency: 'monthly' });
+      const sDrive = await call(admin, 'POST', '/api/books/mileage', { drivenOn: inYear(-1), miles: '5', rate: '70', purpose: 'inside their account' });
+      const sRule = await call(admin, 'POST', '/api/books/recurring', { startOn: inYear(-1), amount: '5.00', category: 'other', frequency: 'monthly' });
       const sRuleDel = await call(admin, 'DELETE', `/api/books/recurring/${ruleId}`);
       await call(admin, 'DELETE', '/api/admin/act');
       check(sDrive.status === 403 && sRule.status === 403 && sRuleDel.status === 403,
@@ -14719,10 +14727,10 @@ async function main() {
       headers: { ...(cookieJar.header() ? { cookie: cookieJar.header() } : {}) }, redirect: 'manual',
     });
 
-    const made = await call(advisor, 'POST', '/api/books/expenses', { spentOn: isoDay(-1), amount: '3.50', category: 'supplies', vendor: shop });
+    const made = await call(advisor, 'POST', '/api/books/expenses', { spentOn: inYear(-1), amount: '3.50', category: 'supplies', vendor: shop });
     const expenseId = made.data?.id;
     cleanup('the receipt expense', () => call(advisor, 'DELETE', `/api/books/expenses/${expenseId}`));
-    const formula = await call(advisor, 'POST', '/api/books/expenses', { spentOn: isoDay(-1), amount: '1.00', category: 'other', vendor: `=2+2 ${stamp}` });
+    const formula = await call(advisor, 'POST', '/api/books/expenses', { spentOn: inYear(-1), amount: '1.00', category: 'other', vendor: `=2+2 ${stamp}` });
     cleanup('the formula expense', () => call(advisor, 'DELETE', `/api/books/expenses/${formula.data?.id}`));
 
     const kept = await sendReceipt(advisor, expenseId, png, 'image/png', 'till-roll.png');
@@ -14813,7 +14821,7 @@ async function main() {
   {
     const bookYear = Number(isoDay(0).slice(0, 4));
     const tripName = `Jamaica FAM ${stamp}`;
-    const made = await call(advisor, 'POST', '/api/books/trips', { name: tripName, kind: 'fam', startOn: isoDay(-3), endOn: isoDay(-1), place: 'Montego Bay', note: 'Hosted' });
+    const made = await call(advisor, 'POST', '/api/books/trips', { name: tripName, kind: 'fam', startOn: inYear(-3), endOn: inYear(-1), place: 'Montego Bay', note: 'Hosted' });
     const tripId = made.data?.id;
     cleanup('the FAM trip', () => call(advisor, 'DELETE', `/api/books/trips/${tripId}`));
     check(made.status === 201 && tripId, 'an advisor names a FAM trip', `status ${made.status}`);
@@ -14826,18 +14834,18 @@ async function main() {
     check((oddList.data?.trips || []).find((t) => t.id === oddKind.data?.id)?.kind === 'other', 'a kind that is not one of the five is kept as Other');
 
     // Tagging: an expense and a drive, and only with the advisor's own trip.
-    const tagged = await call(advisor, 'POST', '/api/books/expenses', { spentOn: isoDay(-2), amount: '200.00', category: 'fam', vendor: `Hotel ${stamp}`, tripId });
+    const tagged = await call(advisor, 'POST', '/api/books/expenses', { spentOn: inYear(-2), amount: '200.00', category: 'fam', vendor: `Hotel ${stamp}`, tripId });
     cleanup('the trip hotel', () => call(advisor, 'DELETE', `/api/books/expenses/${tagged.data?.id}`));
-    const tagged2 = await call(advisor, 'POST', '/api/books/expenses', { spentOn: isoDay(-1), amount: '50.50', category: 'meals', vendor: `Dinner ${stamp}`, tripId });
+    const tagged2 = await call(advisor, 'POST', '/api/books/expenses', { spentOn: inYear(-1), amount: '50.50', category: 'meals', vendor: `Dinner ${stamp}`, tripId });
     cleanup('the trip dinner', () => call(advisor, 'DELETE', `/api/books/expenses/${tagged2.data?.id}`));
-    const drive = await call(advisor, 'POST', '/api/books/mileage', { drivenOn: isoDay(-2), miles: '100', rate: '70', purpose: `Airport run ${stamp}`, tripId });
+    const drive = await call(advisor, 'POST', '/api/books/mileage', { drivenOn: inYear(-2), miles: '100', rate: '70', purpose: `Airport run ${stamp}`, tripId });
     cleanup('the trip drive', () => call(advisor, 'DELETE', `/api/books/mileage/${drive.data?.id}`));
     check(tagged.status === 201 && tagged2.status === 201 && drive.status === 201, 'expenses and a drive are tagged with the trip', JSON.stringify([tagged.status, tagged2.status, drive.status]));
 
     const ownerTrip = await call(admin, 'POST', '/api/books/trips', { name: `Owner trip ${stamp}`, kind: 'conference' });
     cleanup('the owner\'s trip', () => call(admin, 'DELETE', `/api/books/trips/${ownerTrip.data?.id}`));
-    const stolen = await call(advisor, 'POST', '/api/books/expenses', { spentOn: isoDay(-1), amount: '5.00', category: 'other', vendor: 'x', tripId: ownerTrip.data?.id });
-    const stolenDrive = await call(advisor, 'POST', '/api/books/mileage', { drivenOn: isoDay(-1), miles: '5', rate: '70', purpose: 'x', tripId: ownerTrip.data?.id });
+    const stolen = await call(advisor, 'POST', '/api/books/expenses', { spentOn: inYear(-1), amount: '5.00', category: 'other', vendor: 'x', tripId: ownerTrip.data?.id });
+    const stolenDrive = await call(advisor, 'POST', '/api/books/mileage', { drivenOn: inYear(-1), miles: '5', rate: '70', purpose: 'x', tripId: ownerTrip.data?.id });
     check(stolen.status === 404 && stolenDrive.status === 404, 'a trip belonging to somebody else cannot be used to tag anything', JSON.stringify([stolen.status, stolenDrive.status]));
 
     const books = await call(advisor, 'GET', `/api/books?year=${bookYear}`);
@@ -14848,10 +14856,10 @@ async function main() {
     check((books.data?.trips || []).every((t) => t.id !== ownerTrip.data?.id), 'an owner\'s trip is not in an advisor\'s list');
 
     // A save that does not mention the trip leaves the tag alone; an empty one takes it off.
-    await call(advisor, 'PUT', `/api/books/expenses/${tagged.data?.id}`, { spentOn: isoDay(-2), amount: '210.00', category: 'fam', vendor: `Hotel ${stamp}` });
+    await call(advisor, 'PUT', `/api/books/expenses/${tagged.data?.id}`, { spentOn: inYear(-2), amount: '210.00', category: 'fam', vendor: `Hotel ${stamp}` });
     const kept = ((await call(advisor, 'GET', `/api/books?year=${bookYear}`)).data?.expenses || []).find((e) => e.id === tagged.data?.id);
     check(kept?.tripId === tripId && kept?.amountCents === 21000, 'a save that does not mention the trip leaves it on', JSON.stringify(kept));
-    await call(advisor, 'PUT', `/api/books/expenses/${tagged2.data?.id}`, { spentOn: isoDay(-1), amount: '50.50', category: 'meals', vendor: `Dinner ${stamp}`, tripId: '' });
+    await call(advisor, 'PUT', `/api/books/expenses/${tagged2.data?.id}`, { spentOn: inYear(-1), amount: '50.50', category: 'meals', vendor: `Dinner ${stamp}`, tripId: '' });
     const removed = ((await call(advisor, 'GET', `/api/books?year=${bookYear}`)).data?.expenses || []).find((e) => e.id === tagged2.data?.id);
     check(removed && removed.tripId === '', 'an empty trip takes the tag off', JSON.stringify(removed));
 
@@ -14900,13 +14908,13 @@ async function main() {
     const before = await market();
 
     // The channel on an expense: only marketing carries one, and only a real one.
-    const tagged = await call(advisor, 'POST', '/api/books/expenses', { spentOn: isoDay(-1), amount: '100.00', category: 'marketing', vendor: `Facebook ads ${stamp}`, channel: 'advertising' });
+    const tagged = await call(advisor, 'POST', '/api/books/expenses', { spentOn: inYear(-1), amount: '100.00', category: 'marketing', vendor: `Facebook ads ${stamp}`, channel: 'advertising' });
     cleanup('the tagged ad', () => call(advisor, 'DELETE', `/api/books/expenses/${tagged.data?.id}`));
-    const loose = await call(advisor, 'POST', '/api/books/expenses', { spentOn: isoDay(-1), amount: '25.00', category: 'marketing', vendor: `Flyers ${stamp}` });
+    const loose = await call(advisor, 'POST', '/api/books/expenses', { spentOn: inYear(-1), amount: '25.00', category: 'marketing', vendor: `Flyers ${stamp}` });
     cleanup('the untagged flyers', () => call(advisor, 'DELETE', `/api/books/expenses/${loose.data?.id}`));
-    const wrong = await call(advisor, 'POST', '/api/books/expenses', { spentOn: isoDay(-1), amount: '3.00', category: 'marketing', vendor: `Odd ${stamp}`, channel: 'walk_in' });
+    const wrong = await call(advisor, 'POST', '/api/books/expenses', { spentOn: inYear(-1), amount: '3.00', category: 'marketing', vendor: `Odd ${stamp}`, channel: 'walk_in' });
     cleanup('the odd channel', () => call(advisor, 'DELETE', `/api/books/expenses/${wrong.data?.id}`));
-    const notMarketing = await call(advisor, 'POST', '/api/books/expenses', { spentOn: isoDay(-1), amount: '4.00', category: 'supplies', vendor: `Pens ${stamp}`, channel: 'advertising' });
+    const notMarketing = await call(advisor, 'POST', '/api/books/expenses', { spentOn: inYear(-1), amount: '4.00', category: 'supplies', vendor: `Pens ${stamp}`, channel: 'advertising' });
     cleanup('the pens', () => call(advisor, 'DELETE', `/api/books/expenses/${notMarketing.data?.id}`));
     const listed = (await call(advisor, 'GET', `/api/books?year=${bookYear}`)).data?.expenses || [];
     const find = (r) => listed.find((e) => e.id === r.data?.id);
@@ -14914,11 +14922,11 @@ async function main() {
       'a marketing expense can name its channel, and a made-up one or any other kind of expense cannot',
       JSON.stringify([find(tagged)?.channel, find(loose)?.channel, find(wrong)?.channel, find(notMarketing)?.channel]));
 
-    await call(advisor, 'PUT', `/api/books/expenses/${tagged.data?.id}`, { spentOn: isoDay(-1), amount: '100.00', category: 'marketing', vendor: `Facebook ads ${stamp}` });
+    await call(advisor, 'PUT', `/api/books/expenses/${tagged.data?.id}`, { spentOn: inYear(-1), amount: '100.00', category: 'marketing', vendor: `Facebook ads ${stamp}` });
     const kept = ((await call(advisor, 'GET', `/api/books?year=${bookYear}`)).data?.expenses || []).find((e) => e.id === tagged.data?.id);
     check(kept?.channel === 'advertising', 'a save that does not mention the channel leaves it');
-    await call(advisor, 'PUT', `/api/books/expenses/${notMarketing.data?.id}`, { spentOn: isoDay(-1), amount: '4.00', category: 'marketing', vendor: `Pens ${stamp}`, channel: 'social' });
-    await call(advisor, 'PUT', `/api/books/expenses/${notMarketing.data?.id}`, { spentOn: isoDay(-1), amount: '4.00', category: 'supplies', vendor: `Pens ${stamp}`, channel: 'social' });
+    await call(advisor, 'PUT', `/api/books/expenses/${notMarketing.data?.id}`, { spentOn: inYear(-1), amount: '4.00', category: 'marketing', vendor: `Pens ${stamp}`, channel: 'social' });
+    await call(advisor, 'PUT', `/api/books/expenses/${notMarketing.data?.id}`, { spentOn: inYear(-1), amount: '4.00', category: 'supplies', vendor: `Pens ${stamp}`, channel: 'social' });
     const cleared = ((await call(advisor, 'GET', `/api/books?year=${bookYear}`)).data?.expenses || []).find((e) => e.id === notMarketing.data?.id);
     check(cleared?.channel === '', 'moving an expense out of marketing clears its channel');
 
@@ -15068,11 +15076,11 @@ async function main() {
     check(groupCat?.label === 'Group cruises' && ['meals', 'events'].every((k) => (groupCat.subs || []).some((x) => x.key === k)),
       'group cruises are a category of their own, with meals and group parties under it', JSON.stringify(groupCat));
 
-    const hotel = await call(advisor, 'POST', '/api/books/expenses', { spentOn: isoDay(-1), amount: '120.00', category: 'fam', subcategory: 'hotel', vendor: mark });
+    const hotel = await call(advisor, 'POST', '/api/books/expenses', { spentOn: inYear(-1), amount: '120.00', category: 'fam', subcategory: 'hotel', vendor: mark });
     cleanup('the hotel expense', () => call(advisor, 'DELETE', `/api/books/expenses/${hotel.data?.id}`));
-    const meals = await call(advisor, 'POST', '/api/books/expenses', { spentOn: isoDay(-1), amount: '30.00', category: 'fam', subcategory: 'meals', vendor: mark });
+    const meals = await call(advisor, 'POST', '/api/books/expenses', { spentOn: inYear(-1), amount: '30.00', category: 'fam', subcategory: 'meals', vendor: mark });
     cleanup('the meals expense', () => call(advisor, 'DELETE', `/api/books/expenses/${meals.data?.id}`));
-    const wrong = await call(advisor, 'POST', '/api/books/expenses', { spentOn: isoDay(-1), amount: '5.00', category: 'fuel', subcategory: 'hotel', vendor: mark });
+    const wrong = await call(advisor, 'POST', '/api/books/expenses', { spentOn: inYear(-1), amount: '5.00', category: 'fuel', subcategory: 'hotel', vendor: mark });
     cleanup('the fuel expense', () => call(advisor, 'DELETE', `/api/books/expenses/${wrong.data?.id}`));
     let read = (await call(advisor, 'GET', `/api/books?year=${bookYear}`)).data;
     const got = (id) => (read?.expenses || []).find((e) => e.id === id);
@@ -15083,14 +15091,14 @@ async function main() {
       'where it went breaks the category down by sub-account', JSON.stringify(famRow?.subs));
 
     // A save that does not mention it keeps it; moving to another category drops it.
-    await call(advisor, 'PUT', `/api/books/expenses/${hotel.data?.id}`, { spentOn: isoDay(-1), amount: '125.00', category: 'fam', vendor: mark });
+    await call(advisor, 'PUT', `/api/books/expenses/${hotel.data?.id}`, { spentOn: inYear(-1), amount: '125.00', category: 'fam', vendor: mark });
     read = (await call(advisor, 'GET', `/api/books?year=${bookYear}`)).data;
     check(got(hotel.data?.id)?.subcategory === 'hotel' && got(hotel.data?.id)?.amountCents === 12500, 'a save that does not mention the sub-account keeps it', JSON.stringify(got(hotel.data?.id)));
-    await call(advisor, 'PUT', `/api/books/expenses/${hotel.data?.id}`, { spentOn: isoDay(-1), amount: '125.00', category: 'fuel', vendor: mark });
+    await call(advisor, 'PUT', `/api/books/expenses/${hotel.data?.id}`, { spentOn: inYear(-1), amount: '125.00', category: 'fuel', vendor: mark });
     read = (await call(advisor, 'GET', `/api/books?year=${bookYear}`)).data;
     check(got(hotel.data?.id)?.category === 'fuel' && got(hotel.data?.id)?.subcategory === '', 'moving it to another category drops the sub-account', JSON.stringify(got(hotel.data?.id)));
-    await call(advisor, 'PUT', `/api/books/expenses/${hotel.data?.id}`, { spentOn: isoDay(-1), amount: '125.00', category: 'marketing', subcategory: 'ads', vendor: mark });
-    await call(advisor, 'PUT', `/api/books/expenses/${hotel.data?.id}`, { spentOn: isoDay(-1), amount: '125.00', category: 'marketing', subcategory: '', vendor: mark });
+    await call(advisor, 'PUT', `/api/books/expenses/${hotel.data?.id}`, { spentOn: inYear(-1), amount: '125.00', category: 'marketing', subcategory: 'ads', vendor: mark });
+    await call(advisor, 'PUT', `/api/books/expenses/${hotel.data?.id}`, { spentOn: inYear(-1), amount: '125.00', category: 'marketing', subcategory: '', vendor: mark });
     read = (await call(advisor, 'GET', `/api/books?year=${bookYear}`)).data;
     check(got(hotel.data?.id)?.subcategory === '', 'and a blank one clears it', JSON.stringify(got(hotel.data?.id)));
 
@@ -15134,6 +15142,10 @@ main()
     if (advisorId) {
       await call(admin, 'PUT', `/api/admin/advisors/${advisorId}/status`, { status: 'suspended' })
         .catch(() => {});
+    }
+    // GitHub shows only the first ten error notes of a run. This one warning carries every failure's name.
+    if (failed.length && process.env.CI) {
+      console.log(`::warning title=All failed checks::${failed.map((f) => f.slice(0, 140)).join(' || ').replace(/%/g, '%25').replace(/\r?\n/g, ' ')}`);
     }
     if (failed.length) {
       console.log(`\nWhat failed:\n${failed.map((f) => `  - ${f}`).join('\n')}`);
