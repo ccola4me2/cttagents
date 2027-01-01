@@ -2940,6 +2940,17 @@ export async function logActivity(env, userId, kind, subject, meta = null) {
   }
 }
 
+/**
+ * The person at the keyboard, by name. An owner working inside an advisor's account is the owner, not the advisor,
+ * which is what the owners' morning report needs to say.
+ */
+export function whoDidIt(user) {
+  if (!user) return '';
+  const [first, last, email] = user.acting_as
+    ? [user.real_first_name, user.real_last_name, user.real_email] : [user.first_name, user.last_name, user.email];
+  return [first, last].filter(Boolean).join(' ') || email || '';
+}
+
 /** What an owner is told when a reservation is cancelled with no reason given. */
 export const CANCEL_REASON_NEEDED = 'Say why it was cancelled.';
 
@@ -2954,7 +2965,7 @@ export function cleanCancelReason(v) {
  */
 export async function logCancelled(env, user, owner, booking, reason) {
   await logActivity(env, owner.id, 'booking.cancel',
-    byHand(`Cancelled booking for ${booking.client_name}`, user, owner), { id: booking.id, reason: reason || '' });
+    byHand(`Cancelled booking for ${booking.client_name}`, user, owner), { id: booking.id, reason: reason || '', by: whoDidIt(user) });
 }
 
 /** When and why a reservation was cancelled, from the log: { reason, at } or null for one cancelled before this was kept. */

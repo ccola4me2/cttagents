@@ -114,7 +114,16 @@ async function sendReportFor(env, o, today) {
   const { results: rows } = await env.DB.prepare(
     `SELECT b.id, b.user_id, b.client_name, b.supplier, b.product_name, b.destination, b.depart_date,
             b.gross_cents, b.commission_cents, b.personal, b.created_at, b.accepted_at,
-            u.first_name AS advisor_first, u.last_name AS advisor_last, u.email AS advisor_email
+            u.first_name AS advisor_first, u.last_name AS advisor_last, u.email AS advisor_email,
+            (SELECT json_extract(l.meta_json, '$.by') FROM activity_log l
+              WHERE l.user_id = b.user_id AND l.kind = 'booking.create' AND json_extract(l.meta_json, '$.id') = b.id
+              LIMIT 1) AS did_by,
+            (SELECT l.subject FROM activity_log l
+              WHERE l.user_id = b.user_id AND l.kind = 'booking.create' AND json_extract(l.meta_json, '$.id') = b.id
+              LIMIT 1) AS did_line,
+            EXISTS (SELECT 1 FROM activity_log i
+              WHERE i.user_id = b.user_id AND i.kind = 'inbox.autocreated'
+                AND json_extract(i.meta_json, '$.id') = b.id) AS did_auto
        FROM bookings b JOIN users u ON u.id = b.user_id
       WHERE u.agency_id = ? AND b.status IN ('booked', 'travelled')
         AND ((b.created_at >= ? AND b.created_at < ?) OR (b.accepted_at >= ? AND b.accepted_at < ?))
@@ -131,6 +140,7 @@ async function sendReportFor(env, o, today) {
                        AND json_extract(r.meta_json, '$.id') = b.id
                      ORDER BY r.created_at DESC LIMIT 1),
                     json_extract(a.meta_json, '$.reason')) AS cancel_reason,
+            json_extract(a.meta_json, '$.by') AS did_by, a.subject AS did_line,
             u.first_name AS advisor_first, u.last_name AS advisor_last, u.email AS advisor_email
        FROM activity_log a
        JOIN bookings b ON b.id = json_extract(a.meta_json, '$.id') AND b.user_id = a.user_id
@@ -140,6 +150,14 @@ async function sendReportFor(env, o, today) {
       ORDER BY a.created_at ASC
       LIMIT 200`
   ).bind(o.agency_id, from, until).all();
+  // Who did it, as the log has it: the name kept on the entry, or the ", by Name" that older entries carry when it
+  // was not the advisor. Nothing is said where the log does not say.
+  const named = (r) => r.did_by || (/, by (.+)$/.exec(r.did_line || '') || [])[1] || '';
+  const entered = (r) => {
+    if (r.accepted_at >= from && r.accepted_at < until) return 'Accepted by the client';
+    if (r.did_auto) return 'Entered automatically from a forwarded confirmation';
+    return named(r) ? `Entered by ${named(r)}` : '';
+  };
   const shape = (r) => ({
     id: r.id,
     client: r.client_name,
@@ -151,7 +169,7 @@ async function sendReportFor(env, o, today) {
     personal: Boolean(r.personal),
   });
   const seen = new Set();
-  const cancelled = (gone || []).filter((r) => !seen.has(r.id) && seen.add(r.id)).map((r) => ({ ...shape(r), reason: r.cancel_reason || '' }));
+  const cancelled = (gone || []).filter((r) => !seen.has(r.id) && seen.add(r.id)).map((r) => ({ ...shape(r), did: named(r) ? `Cancelled by ${named(r)}` : '', reason: r.cancel_reason || '' }));
 
   // A quiet day still sends a short "no new reservations" note, so a quiet inbox means a quiet day and not a broken report.
   return sendOwnerBookingReportEmail(env, {
@@ -159,7 +177,7 @@ async function sendReportFor(env, o, today) {
     firstName: o.first_name,
     agencyName: o.agency_name || '',
     dayIso: yesterday,
-    rows: (rows || []).map(shape),
+    rows: (rows || []).map((r) => ({ ...shape(r), did: entered(r) })),
     cancelled,
   });
 }

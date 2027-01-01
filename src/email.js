@@ -477,6 +477,7 @@ export function sendOwnerBookingReportEmail(env, { to, firstName, agencyName, da
         style="color:${BRAND_NAVY};font-weight:600;text-decoration:none;">${escapeHtml(r.client || 'No name')}</a>${
   r.personal ? ' <span style="color:#5c7286;">(personal)</span>' : ''}<br>
         <span style="color:#5c7286;font-size:13px;">${escapeHtml(r.trip)}${r.departs ? `, ${escapeHtml(usDate(r.departs))}` : ''}</span>${
+  r.did ? `<br><span style="color:#2f4459;font-size:13px;">${escapeHtml(r.did)}</span>` : ''}${
   r.reason ? `<br><span style="color:#9a3412;font-size:13px;">Reason: ${escapeHtml(r.reason)}</span>` : ''}</td>
       <td style="${cell}color:#2f4459;">${escapeHtml(r.advisor)}</td>
       <td style="${cell}text-align:right;white-space:nowrap;">${money(r.grossCents)}</td>

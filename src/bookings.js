@@ -886,7 +886,7 @@ export async function handleCreateBooking(request, env) {
     booking = await db.getBooking(env, booking.id, owner.id) || booking;
   }
   await db.logActivity(env, owner.id, 'booking.create',
-    db.byHand(`Added booking for ${booking.client_name}`, user, owner), { id: booking.id });
+    db.byHand(`Added booking for ${booking.client_name}`, user, owner), { id: booking.id, by: db.whoDidIt(user) });
   await fireTrigger(env, tenantFor(env, owner), 'booking.created', {
     bookingId: booking.id,
     contactId: booking.ghl_contact_id || null,
