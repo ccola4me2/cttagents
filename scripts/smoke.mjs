@@ -1749,6 +1749,18 @@ async function main() {
     check(blank && blank.status === 400, 'an empty note is not sent', `status ${blank?.status}`);
     const notTheirs = mine && await call(admin, 'POST', '/api/waiting/send', { kind: mine.kind, id: mine.id, subject: 'x', body: 'y' });
     check(notTheirs && notTheirs.status === 404, 'and nobody else can send it', `status ${notTheirs?.status}`);
+    // Free guide signups can be ticked and sent one note together, by their own advisor only.
+    const gRead = `Waiting Reader ${stamp}`;
+    await call(advisor, 'POST', '/api/leads', { name: gRead, email: `reader-${stamp}@example.com`, source: 'Form: Free Guide' });
+    const pick = await call(advisor, 'GET', '/api/waiting/group');
+    const reader = (pick.data?.people || []).find((p) => p.name === gRead);
+    check(reader && /\{\{first_name\}\}/.test(pick.data?.body || ''), 'a free guide signup can be picked, with a note to start from',
+      `${pick.status} ${pick.data?.error || ''}`);
+    check(!(pick.data?.people || []).some((p) => p.name === wName), 'and somebody who asked about a trip is not in that list');
+    const none = await call(advisor, 'POST', '/api/waiting/group', { ids: [], subject: 'a', body: 'b' });
+    check(none.status === 400, 'nobody ticked sends nothing', `status ${none.status}`);
+    const other = reader && await call(admin, 'POST', '/api/waiting/group', { ids: [reader.id], subject: 'a', body: 'b' });
+    check(other && other.status === 400, 'and somebody else cannot send to them', `status ${other?.status}`);
     const put = mine && await call(advisor, 'POST', '/api/waiting/later', { kind: mine.kind, id: mine.id });
     check(put && put.status === 200 && !(await find(advisor)), 'putting it off takes it off the list', `status ${put?.status}`);
   }

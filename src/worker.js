@@ -288,7 +288,8 @@ import {
   handleGetBrand, handleSaveBrand, handleUploadLogo, handleRemoveLogo, serveUserLogo,
 } from './userbrand.js';
 import { handleClientNoteDraft, handleClientNoteSend } from './clientnotes.js';
-import { handleWaiting, handleWaitingDraft, handleWaitingSend, handleWaitingLater } from './waiting.js';
+import { handleWaiting, handleWaitingDraft, handleWaitingSend, handleWaitingLater,
+  handleWaitingGroup, handleWaitingGroupSend } from './waiting.js';
 import { handleTaxList, handleTaxSave } from './advisortax.js';
 import { handleGetWaiverWording, handleSaveWaiverWording, handleResetWaiverWording } from './waiverwording.js';
 import {
@@ -1114,6 +1115,8 @@ async function routeApi(request, env, path, method) {
   if (path === '/api/waiting/draft' && method === 'GET') return handleWaitingDraft(request, env);
   if (path === '/api/waiting/send' && method === 'POST') return handleWaitingSend(request, env);
   if (path === '/api/waiting/later' && method === 'POST') return handleWaitingLater(request, env);
+  if (path === '/api/waiting/group' && method === 'GET') return handleWaitingGroup(request, env);
+  if (path === '/api/waiting/group' && method === 'POST') return handleWaitingGroupSend(request, env);
   if (clientNoteMatch && method === 'POST') return handleClientNoteSend(request, env, clientNoteMatch[1]);
   // What the agency holds for each advisor's year end 1099: an owner's, start to finish.
   if (path === '/api/admin/tax' && method === 'GET') return handleTaxList(request, env);

@@ -19,6 +19,14 @@
   .w-edit { margin-top:1rem; }
   .w-edit textarea { width:100%; min-height:17rem; }
   .w-acts { display:flex; gap:.5rem; flex-wrap:wrap; margin-top:.6rem; }
+  .w-chips { display:flex; gap:.4rem; flex-wrap:wrap; margin:.8rem 0 .5rem; }
+  .w-chip { font:inherit; font-size:.84rem; font-weight:600; cursor:pointer; border:1px solid var(--navy-200); background:#fff; color:var(--navy-700); border-radius:999px; padding:.35rem .9rem; }
+  .w-chip[aria-pressed="true"] { background:var(--navy-800); border-color:var(--navy-800); color:#fff; }
+  .w-people { max-height:20rem; overflow:auto; border:1px solid var(--navy-100); border-radius:10px; margin:0 0 .6rem; }
+  .w-person { display:flex; gap:.6rem; align-items:center; padding:.45rem .8rem; border-bottom:1px solid var(--navy-100); font-size:.9rem; cursor:pointer; }
+  .w-person input { width:auto; }
+  .w-person .n { flex:1 1 auto; min-width:0; }
+  .w-person .n small { color:var(--ink-400); }
 </style>
 </head>
 <body>
@@ -33,6 +41,7 @@
     <div class="content">
       <div class="notice notice-error" id="err" hidden></div>
       <div class="notice" id="said-so" hidden></div>
+      <section id="group" class="card card-pad" style="margin-bottom:.9rem;" hidden></section>
       <section id="list"><p class="spinner">Loading...</p></section>
     </div>
   </div>
@@ -146,15 +155,130 @@ async function send(item, box) {
   }
 }
 
-try {
-  const data = await api('/api/waiting');
-  items = data.items;
-  total = data.total;
-  draw();
-} catch (e) {
-  list.innerHTML = '';
-  showError(err, e);
+// ---- One note to several free guide signups -----------------------------------------------------------
+const group = document.getElementById('group');
+let people = [];
+let most = 50;
+let showing = 'fresh';
+const ticked = new Set();
+const FILTERS = [['fresh', 'No email yet'], ['booked', 'Already booked'], ['emailed', 'Had a group email'], ['all', 'Everyone']];
+const inFilter = (p, f) => (f === 'all' || (f === 'booked' ? p.booked : f === 'emailed' ? Boolean(p.emailed) : !p.emailed && !p.booked));
+
+function groupBanner() {
+  group.hidden = people.length < 2;
+  if (group.hidden) return;
+  group.innerHTML = `<div class="w-row"><div class="who"><b>${people.length} free guide signups are waiting</b>
+      <span>Send several of them the same short note at once.</span></div>
+    <button class="btn btn-primary btn-sm" type="button" data-pick>Pick people</button></div>`;
+  group.querySelector('[data-pick]').addEventListener('click', openGroup);
 }
+
+function openGroup() {
+  group.innerHTML = `<div class="w-row"><div class="who"><b>One note to several people</b>
+      <span>Tick who gets it. Up to ${most} at a time.</span></div>
+      <button class="btn btn-ghost btn-sm" type="button" data-shut>Close</button></div>
+    <div class="w-chips">${FILTERS.map(([id, name]) => `<button class="w-chip" type="button" data-filter="${id}" aria-pressed="${id === showing}">${name} (${people.filter((p) => inFilter(p, id)).length})</button>`).join('')}</div>
+    <div class="w-acts" style="margin:0 0 .5rem;">
+      <button class="btn btn-secondary btn-sm" type="button" data-all>Tick the first ${most} shown</button>
+      <button class="btn btn-ghost btn-sm" type="button" data-none>Untick all</button></div>
+    <div class="w-people" data-people></div>
+    <div class="field"><label>Subject</label><input type="text" data-gsubject maxlength="160"></div>
+    <div class="field"><label>Message</label><textarea data-gbody maxlength="4000" style="width:100%;min-height:15rem;"></textarea></div>
+    <p class="field-hint">{{first_name}} becomes each person's own first name. An unsubscribe line is added for you.</p>
+    <div class="w-acts"><button class="btn btn-primary btn-sm" type="button" data-gsend></button>
+      <button class="btn btn-ghost btn-sm" type="button" data-cancel hidden>No, go back</button></div>`;
+  group.querySelector('[data-gsubject]').value = group.dataset.subject;
+  group.querySelector('[data-gbody]').value = group.dataset.body;
+  group.querySelector('[data-shut]').addEventListener('click', () => { keepNote(); groupBanner(); });
+  group.querySelector('[data-all]').addEventListener('click', () => {
+    ticked.clear();
+    people.filter((p) => inFilter(p, showing)).slice(0, most).forEach((p) => ticked.add(p.id));
+    drawPeople();
+  });
+  group.querySelector('[data-none]').addEventListener('click', () => { ticked.clear(); drawPeople(); });
+  group.querySelectorAll('[data-filter]').forEach((b) => b.addEventListener('click', () => {
+    // Ticks do not carry across, so nobody is sent to from a list that is no longer on the screen.
+    showing = b.dataset.filter;
+    ticked.clear();
+    group.querySelectorAll('[data-filter]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+    drawPeople();
+  }));
+  group.querySelector('[data-gsend]').addEventListener('click', sendGroup);
+  group.querySelector('[data-cancel]').addEventListener('click', count);
+  drawPeople();
+}
+
+function keepNote() {
+  const s = group.querySelector('[data-gsubject]');
+  if (s) { group.dataset.subject = s.value; group.dataset.body = group.querySelector('[data-gbody]').value; }
+}
+
+function drawPeople() {
+  const shown = people.filter((p) => inFilter(p, showing));
+  const box = group.querySelector('[data-people]');
+  box.innerHTML = shown.length ? shown.map((p) => `<label class="w-person"><input type="checkbox" data-id="${esc(p.id)}" ${ticked.has(p.id) ? 'checked' : ''}>
+      <span class="n">${esc(p.name)} <small>${esc(p.email)}${p.came ? `, signed up ${esc(p.came)}` : ''}</small></span>
+      ${p.booked ? '<span class="w-tag quote">Already booked</span>' : ''}${p.emailed ? `<span class="w-tag">Emailed ${esc(p.emailed)}</span>` : ''}</label>`).join('')
+    : '<div class="w-person">Nobody here.</div>';
+  box.querySelectorAll('[data-id]').forEach((c) => c.addEventListener('change', () => {
+    if (c.checked) ticked.add(c.dataset.id); else ticked.delete(c.dataset.id);
+    count();
+  }));
+  count();
+}
+
+// The button says how many, and asks once more before anything goes.
+function count() {
+  const button = group.querySelector('[data-gsend]');
+  button.dataset.sure = '';
+  button.disabled = !ticked.size || ticked.size > most;
+  button.textContent = ticked.size > most ? `${ticked.size} ticked, ${most} is the most` : `Send to ${ticked.size} ${ticked.size === 1 ? 'person' : 'people'}`;
+  group.querySelector('[data-cancel]').hidden = true;
+}
+
+async function sendGroup() {
+  const button = group.querySelector('[data-gsend]');
+  if (!button.dataset.sure) {
+    button.dataset.sure = '1';
+    button.textContent = `Yes, send it to ${ticked.size}`;
+    group.querySelector('[data-cancel]').hidden = false;
+    return;
+  }
+  button.disabled = true;
+  err.hidden = true;
+  keepNote();
+  try {
+    const out = await api('/api/waiting/group', { method: 'POST', body: { ids: [...ticked],
+      subject: group.dataset.subject, body: group.dataset.body } });
+    ticked.clear();
+    await load();
+    say(`${out.queued} ${out.queued === 1 ? 'note is' : 'notes are'} on the way, about 25 every five minutes. See who got it, or stop it, under Emails.`);
+  } catch (e) {
+    count();
+    showError(err, e);
+    err.scrollIntoView({ block: 'center' });
+  }
+}
+
+async function load() {
+  try {
+    const data = await api('/api/waiting');
+    items = data.items;
+    total = data.total;
+    draw();
+    const g = await api('/api/waiting/group');
+    people = g.people;
+    most = g.most;
+    group.dataset.subject = group.dataset.subject || g.subject;
+    group.dataset.body = group.dataset.body || g.body;
+    groupBanner();
+  } catch (e) {
+    list.innerHTML = '';
+    showError(err, e);
+  }
+}
+
+await load();
 </script>
 </body>
 </html>

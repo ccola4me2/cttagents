@@ -458,13 +458,13 @@ export async function sendQueuedBroadcasts(env, { perPass = PER_PASS } = {}) {
   if (!env.RESEND_API_KEY) return { sent: 0, waiting: 'email is not configured' };
 
   const live = await env.DB.prepare(
-    `SELECT id, user_id, agency_id, subject, body FROM broadcasts
+    `SELECT id, user_id, agency_id, segment_id, subject, body FROM broadcasts
       WHERE status = 'sending' ORDER BY started_at LIMIT 1`
   ).first();
   if (!live) return { sent: 0 };
 
   const { results } = await env.DB.prepare(
-    `SELECT r.id, r.email, r.attempts, r.name, c.nickname
+    `SELECT r.id, r.email, r.attempts, r.name, r.client_id, c.nickname
        FROM broadcast_recipients r
        -- The owner is named on the join as well as implied by it. The
        -- client_id was written by one advisor's own scoped query when they
@@ -529,6 +529,9 @@ export async function sendQueuedBroadcasts(env, { perPass = PER_PASS } = {}) {
         });
       await mark(env, r.id, 'sent', null, (r.attempts || 0) + 1);
       sent += 1;
+      // A note Tully sent to several leads answers each of them, so they move on once theirs has gone. Kept to itself:
+      // a failure here must never look like a failed send, which would email them a second time.
+      if (live.segment_id === 'tully' && r.client_id) await reachedOut(env, live.user_id, r.client_id).catch((e) => console.error('reachedOut', e));
     } catch (e) {
       const why = String(e.message || e).slice(0, 200);
       const attempts = (r.attempts || 0) + 1;
@@ -571,6 +574,14 @@ export async function sendQueuedBroadcasts(env, { perPass = PER_PASS } = {}) {
   }
 
   return { sent, failed, skipped, remaining: left?.n || 0 };
+}
+
+async function reachedOut(env, userId, clientId) {
+  await env.DB.prepare(
+    `UPDATE clients SET lead_stage = 'contacted', lead_next_step = 'Wait for them to reply', lead_next_step_on = NULL,
+            updated_at = ? WHERE id = ? AND user_id = ? AND lead_stage = 'new'`
+  ).bind(now(), clientId, userId).run();
+  await db.logActivity(env, userId, 'lead.hello', 'Sent a group note from Tully', { id: clientId });
 }
 
 function mark(env, id, status, detail, attempts = 0) {

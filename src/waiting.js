@@ -10,10 +10,10 @@
 // writes only the middle: the greeting, the way to reply and the signature are put on here, and a draft that names a
 // price, a link or a number nobody gave it is thrown away for the agency's own wording.
 
-import { json, badRequest, notFound, clean, cleanText, now, readJson, PermanentError } from './util.js';
+import { json, badRequest, notFound, clean, cleanText, uid, now, readJson, PermanentError } from './util.js';
 import { requireUser } from './auth.js';
 import * as db from './db.js';
-import { isSuppressed } from './suppression.js';
+import { isSuppressed, normalise } from './suppression.js';
 import { fillWords, wordingFor, greeting, sendAdvisorNote, LEAD_HELLO, LEAD_FOLLOWUP } from './tripemails.js';
 import { dayInZone, zoneOfUser } from './eventzone.js';
 
@@ -26,6 +26,9 @@ const QUOTE_REST_DAYS = 7;
 const QUOTE_MOST = 3;
 const LATER_DAYS = 3;
 const SHOWN = 40;
+// One note to several free guide signups: how many at once, and the mark that tells the sender whose they are.
+const GROUP_MOST = 50;
+const GROUP_MARK = 'tully';
 
 const LATER_STEP = 'Write to them later';
 // Where the next thing to do is a phone call, another email is not offered.
@@ -43,7 +46,9 @@ async function dueLeads(env, user) {
   const today = todayOf(env, user);
   const { results } = await env.DB.prepare(
     `SELECT c.id, c.name, c.email, c.phone, c.source, c.lead_stage, c.lead_at, c.lead_asked_about, c.lead_next_step,
-            c.lead_next_step_on, c.lead_guide_status
+            c.lead_next_step_on, c.lead_guide_status,
+            (SELECT MAX(r.sent_at) FROM broadcast_recipients r
+              WHERE r.client_id = c.id AND r.user_id = c.user_id AND r.status = 'sent') AS group_at
        FROM clients c
       WHERE c.user_id = ? AND c.email IS NOT NULL AND c.email <> ''
         AND (
@@ -53,9 +58,13 @@ async function dueLeads(env, user) {
         )
         AND NOT EXISTS (SELECT 1 FROM bookings b WHERE b.client_id = c.id AND b.user_id = c.user_id
                            AND b.status IN ('booked', 'travelled'))
+        AND NOT EXISTS (SELECT 1 FROM broadcast_recipients q
+                          JOIN broadcasts bc ON bc.id = q.broadcast_id AND bc.user_id = q.user_id
+                         WHERE q.client_id = c.id AND q.user_id = c.user_id AND q.status = 'queued'
+                           AND bc.segment_id = ? AND bc.status = 'sending')
       ORDER BY c.lead_at DESC
       LIMIT 300`
-  ).bind(user.id, LATER_STEP, today, today, RING_STEP, RING_QUOTE_STEP).all();
+  ).bind(user.id, LATER_STEP, today, today, RING_STEP, RING_QUOTE_STEP, GROUP_MARK).all();
 
   return (results || []).map((c) => {
     const kind = c.lead_stage === 'new' ? 'hello' : 'followup';
@@ -64,8 +73,10 @@ async function dueLeads(env, user) {
     return {
       kind, id: c.id, clientId: c.id, name: c.name, email: c.email, phone: c.phone || '', guide,
       stage: c.lead_stage, asked: c.lead_asked_about || '',
+      guideStatus: c.lead_guide_status || '', came, groupAt: Number(c.group_at || 0),
       why: kind === 'hello'
-        ? `${guide ? 'Signed up for the free guide' : 'Got in touch'}${came ? ` ${came}` : ''}. No reply sent yet.`
+        ? `${guide ? 'Signed up for the free guide' : 'Got in touch'}${came ? ` ${came}` : ''}. ${c.group_at
+          ? `Got your group email ${sayDays(daysAgo(c.group_at))}.` : 'No reply sent yet.'}`
         : c.lead_stage === 'quoted' ? 'You sent a quote and the follow-up is due.' : 'You wrote and the follow-up is due.',
     };
   }).sort((a, b) => (a.kind === 'hello' && a.guide ? 1 : 0) - (b.kind === 'hello' && b.guide ? 1 : 0));
@@ -331,4 +342,86 @@ export async function handleWaitingLater(request, env) {
     ).bind(LATER_STEP, dayInZone(zoneOfUser(env, user), LATER_DAYS), now(), item.id, user.id).run();
   }
   return json({ ok: true });
+}
+
+/** The free guide signups who could go on one note together. */
+async function guidePeople(env, user, agencyId) {
+  const leads = (await dueLeads(env, user)).filter((l) => l.kind === 'hello' && l.guide);
+  const { results: stoppedRows } = await env.DB.prepare(
+    'SELECT email FROM email_suppression WHERE agency_id IS ? OR agency_id IS NULL'
+  ).bind(agencyId || null).all();
+  const stopped = new Set((stoppedRows || []).map((r) => normalise(r.email)));
+  // Whether they are already booked is in what they told the guide form, which matters more than anything else about them.
+  const { results: forms } = await env.DB.prepare(
+    `SELECT f.contact_id, f.data_json FROM form_submissions f
+       JOIN clients c ON c.id = f.contact_id AND c.user_id = ?
+      WHERE f.agency_id = ? AND c.lead_stage = 'new'
+      ORDER BY f.created_at`
+  ).bind(user.id, agencyId || null).all();
+  const booked = new Set();
+  for (const f of forms || []) if (/already booked/i.test(String(f.data_json || ''))) booked.add(f.contact_id);
+  return leads.filter((l) => !stopped.has(normalise(l.email))).map((l) => ({
+    id: l.id, name: l.name, email: l.email, came: l.came,
+    booked: l.guideStatus === 'booked' || booked.has(l.id),
+    emailed: l.groupAt ? sayDays(daysAgo(l.groupAt)) : '',
+  }));
+}
+
+/** The note they start from. It offers nothing to book, so it is safe for somebody who already has. */
+function groupNote(advisor) {
+  return {
+    subject: 'Any questions about your cruise plans, {{first_name}}?',
+    body: ['Hello {{first_name}},',
+      'Thank you for signing up with us. I wanted to check in and see whether you have any questions about your cruise plans.',
+      `Just reply to this email and I will take it from there.${advisor.phone ? `\nYou can also call me on ${advisor.phone}.` : ''}`,
+      ['Thank you,', nameOf(advisor), advisor.agency_name || ''].filter(Boolean).join('\n')].join('\n\n'),
+  };
+}
+
+/** GET /api/waiting/group : who can be sent one note together, and the note to start from. */
+export async function handleWaitingGroup(request, env) {
+  const { user, response } = await requireUser(request, env);
+  if (response) return response;
+  const advisor = await db.getUserById(env, user.id);
+  return json({ people: await guidePeople(env, user, advisor.agency_id), most: GROUP_MOST, ...groupNote(advisor) });
+}
+
+/**
+ * POST /api/waiting/group { ids, subject, body } : one note to the people the advisor ticked.
+ *
+ * Nothing is sent from here. It goes on the same queue as the Emails page, which paces itself, adds the unsubscribe line
+ * and shows who got it. Each person moves to Reached out only once theirs has actually gone.
+ */
+export async function handleWaitingGroupSend(request, env) {
+  const { user, response } = await requireUser(request, env);
+  if (response) return response;
+  const body = await readJson(request);
+  const ids = [...new Set(Array.isArray(body.ids) ? body.ids.map(String) : [])];
+  const subject = clean(body.subject, 160);
+  const text = cleanText(body.body, 4000);
+  if (!ids.length) return badRequest('Tick at least one person.');
+  if (ids.length > GROUP_MOST) return badRequest(`Send to ${GROUP_MOST} at a time at most.`);
+  if (!subject || !text) return badRequest('A note needs a subject and some words.');
+  const advisor = await db.getUserById(env, user.id);
+  const able = new Map((await guidePeople(env, user, advisor.agency_id)).map((p) => [p.id, p]));
+  const seen = new Set();
+  const chosen = ids.map((id) => able.get(id)).filter((p) => p && !seen.has(normalise(p.email)) && seen.add(normalise(p.email)));
+  if (!chosen.length) return badRequest('None of those are waiting any more. They may already have been sent.');
+
+  const id = uid();
+  const ts = now();
+  // All at once, so the sender never finds a message with nobody on it and calls it finished.
+  await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO broadcasts (id, user_id, agency_id, name, subject, body, segment_id, rules_json, status, total,
+              created_at, updated_at, started_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, '[]', 'sending', ?, ?, ?, ?)`
+    ).bind(id, user.id, advisor.agency_id || null, `Tully: note to free guide signups, ${todayOf(env, user)}`, subject, text,
+      GROUP_MARK, chosen.length, ts, ts, ts),
+    ...chosen.map((p) => env.DB.prepare(
+      `INSERT OR IGNORE INTO broadcast_recipients (id, broadcast_id, user_id, client_id, email, name, status)
+       VALUES (?, ?, ?, ?, ?, ?, 'queued')`
+    ).bind(uid(), id, user.id, p.id, normalise(p.email), p.name || null)),
+  ]);
+  return json({ ok: true, queued: chosen.length });
 }
