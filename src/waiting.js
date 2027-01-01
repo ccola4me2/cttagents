@@ -26,8 +26,10 @@ const QUOTE_REST_DAYS = 7;
 const QUOTE_MOST = 3;
 const LATER_DAYS = 3;
 const SHOWN = 40;
-// One note to several free guide signups: how many at once, and the mark that tells the sender whose they are.
-const GROUP_MOST = 50;
+// One note to several free guide signups: the most one note may go to (each person is one insert in a single batch, so this is
+// a ceiling that keeps the batch well inside D1's limits, not a number the advisor should ever meet), and the mark that tells
+// the sender whose they are.
+const GROUP_MOST = 500;
 const GROUP_MARK = 'tully';
 
 const LATER_STEP = 'Write to them later';
@@ -400,7 +402,7 @@ export async function handleWaitingGroupSend(request, env) {
   const subject = clean(body.subject, 160);
   const text = cleanText(body.body, 4000);
   if (!ids.length) return badRequest('Tick at least one person.');
-  if (ids.length > GROUP_MOST) return badRequest(`Send to ${GROUP_MOST} at a time at most.`);
+  if (ids.length > GROUP_MOST) return badRequest(`Send to ${GROUP_MOST} people at a time at most.`);
   if (!subject || !text) return badRequest('A note needs a subject and some words.');
   const advisor = await db.getUserById(env, user.id);
   const able = new Map((await guidePeople(env, user, advisor.agency_id)).map((p) => [p.id, p]));
